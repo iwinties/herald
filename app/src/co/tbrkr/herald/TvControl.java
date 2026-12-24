@@ -33,7 +33,8 @@ final class TvControl {
 
     static final Set<String> COMMANDS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             "play", "pause", "play_pause", "stop", "next", "previous",
-            "volume_up", "volume_down", "mute", "home", "back")));
+            "volume_up", "volume_down", "volume_set", "mute", "seek", "wake", "home", "back")));
+    static final int MAX_POSITION_MS = 86_400_000;
 
     private static final Set<String> BLOCKED_URI_SCHEMES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             "file", "content", "javascript", "data", "intent")));
@@ -61,10 +62,13 @@ final class TvControl {
     static final class MediaRequest {
         final String command;
         final String pkg;
+        /** position_ms of seek or level (0-100) of volume_set, else 0. */
+        final int value;
 
-        MediaRequest(String command, String pkg) {
+        MediaRequest(String command, String pkg, int value) {
             this.command = command;
             this.pkg = pkg;
+            this.value = value;
         }
     }
 
@@ -137,12 +141,13 @@ final class TvControl {
 
     static MediaRequest parseMedia(Map<String, Object> body) {
         if (body == null) throw new Api.Failure(400, "bad request");
+        Object rawCmd = body.get("command");
+        String number = "seek".equals(rawCmd) ? "position_ms" : "volume_set".equals(rawCmd) ? "level" : null;
         for (String key : body.keySet()) {
-            if (!"command".equals(key) && !"package".equals(key)) {
+            if (!"command".equals(key) && !"package".equals(key) && !key.equals(number)) {
                 throw new Api.Failure(400, "bad request");
             }
         }
-        Object rawCmd = body.get("command");
         if (!(rawCmd instanceof String) || !COMMANDS.contains(rawCmd)) {
             throw new Api.Failure(400, "bad command");
         }
@@ -154,8 +159,17 @@ final class TvControl {
             }
             pkg = (String) rawPkg;
         }
-        return new MediaRequest((String) rawCmd, pkg);
+        int value = 0;
+        if (number != null) {
+            try { value = Settings.integer(body.get(number), number, 0, "seek".equals(rawCmd) ? MAX_POSITION_MS : 100); }
+            catch (Settings.Invalid invalid) { throw new Api.Failure(400, "bad " + number); }
+        }
+        return new MediaRequest((String) rawCmd, pkg, value);
     }
+
+    /** The step of the TV's own scale nearest to a level of 0-100, and back. */
+    static int volumeStep(int level, int max) { return Math.round(level * max / 100f); }
+    static int volumeLevel(int step, int max) { return Math.round(100f * Math.max(0, Math.min(max, step)) / max); }
 
     static String sanitizeSingleLine(String raw, int maxLen) {
         if (raw == null || maxLen <= 0) return null;
@@ -250,6 +264,17 @@ final class TvControl {
             out.put("stream_music_max", max);
         }
         out.put("stream_music_muted", muted);
+        return out;
+    }
+
+    /** What the media player in Home Assistant may offer. A fixed volume has no level. */
+    static Map<String, Object> controlStatus(boolean canSeek, boolean fixed, int volume, int max, boolean muted) {
+        boolean exact = !fixed && max > 0;
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("can_seek", canSeek);
+        out.put("volume_set_supported", exact);
+        out.put("volume_level", exact ? (Object) volumeLevel(volume, max) : null);
+        out.put("muted", muted);
         return out;
     }
 

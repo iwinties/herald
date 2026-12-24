@@ -22,28 +22,16 @@ Apps2Samsung and TV-Store re-sign the unsigned `.tpk` locally with each user's o
 
 ## 1. Publishing to the Official `Apps2Samsung/tizen-community-packages` Catalog
 
-### Step 1: Build and version the unsigned `.tpk`
+### Step 1: Prepare both Samsung packages
 
-Build the verified unsigned Tizen package (`co.tbrkr.herald`, `api-version="9.0"`):
+Use the normal release build. It produces separate unsigned packages for Tizen 9+ and Tizen 4 through 8. The catalog only needs the public release assets. Keep the receiver source and signing material private.
 
-```bash
-bash tizen/receiver/build.sh
-```
+### Step 2: Check the release assets
 
-Copy `out/tizen/HeraldReceiver-unsigned.tpk` to a versioned release filename and generate its SHA-256 sidecar (replace `<version>` with the release version, e.g. `0.3.0`):
+Check the following names in the same published GitHub release. Replace `VERSION` with the Samsung receiver version. Each pattern must select a single package and skip all checksum files.
 
-```bash
-VERSION=0.3.0
-cp out/tizen/HeraldReceiver-unsigned.tpk "HeraldReceiver-${VERSION}-unsigned.tpk"
-sha256sum "HeraldReceiver-${VERSION}-unsigned.tpk" > "HeraldReceiver-${VERSION}-unsigned.tpk.sha256"
-```
-
-### Step 2: Attach assets to a public `iwinties/herald` GitHub Release
-
-Attach **both** files to the published (non-draft) GitHub Release on `iwinties/herald`:
-
-- `HeraldReceiver-<version>-unsigned.tpk`
-- `HeraldReceiver-<version>-unsigned.tpk.sha256`
+- HeraldReceiver-VERSION-unsigned.tpk for Tizen 9+
+- HeraldReceiver-VERSION-tizen40-unsigned.tpk for Tizen 4 through 8
 
 ### Step 3: Validate the catalog manifest locally
 
@@ -64,8 +52,10 @@ Key manifest settings in `iwinties__herald.json`:
 | `source` | `"release"` | Pulls prebuilt unsigned `.tpk` from `iwinties/herald` GitHub Releases |
 | `branch` | `"main"` | Required by `packages.schema.json` when `source` is `"release"` |
 | `cert_level` | `"public"` | Herald uses only Samsung Public privileges |
-| `flags` | `["closed-source"]` | Source for the Tizen binary is not in the public `iwinties/herald` mirror |
-| `assets[0]` | `match: "^HeraldReceiver-v?[0-9]+\\.[0-9]+\\.[0-9]+-unsigned[.]tpk$"`, `output_name: "Herald.tpk"` | Selects the versioned API 9.0 unsigned `.tpk` while ignoring `-tizen40-` and `.sha256` assets |
+| flags | closed-source, freemium | Receiver source is private. Core alerts and live cameras are free. TV Pro is optional. |
+| assets | Tizen 9+ and Tizen 4-8 | Two separate choices in one catalog entry. Only install the variant for your TV. |
+
+The independent repository below is a separate distribution path. A catalog submission does not update it.
 
 ---
 
@@ -142,7 +132,7 @@ Because of the 7-day ceiling, **re-sign and republish at least once every 7 days
 Recommended automation:
 
 1. Run a **daily scheduled CI job** (cron `0 6 * * *`) using the pinned signing private key from CI secrets.
-2. Re-run `generate_repo.py build` against the latest verified `HeraldReceiver-<version>-unsigned.tpk` (with `--published-at` preserved from the release date so only `generatedAt` advances).
+2. Re-run `generate_repo.py build` against the latest verified `HeraldReceiver-VERSION-unsigned.tpk` (with `--published-at` preserved from the release date so only `generatedAt` advances).
 3. Run `generate_repo.py verify --expected-fingerprint <pinned-64hex>` as a deploy gate.
 4. Upload the refreshed `repository.json.signed`, `repository.json`, and unchanged `repository.pem` to `https://herald.tbrkr.co/tizen/`.
 

@@ -7,6 +7,9 @@
       },
       "speaker_volume": {
         "name": "Speaker volume"
+      },
+      "page_width": {
+        "name": "{page} width"
       }
     },
     "switch": {
@@ -32,6 +35,20 @@
           "gaming": "Gaming",
           "guest": "Guest",
           "night": "Night"
+        }
+      },
+      "page_position": {
+        "name": "{page} position",
+        "state": {
+          "top_left": "Top left",
+          "top": "Top",
+          "top_right": "Top right",
+          "left": "Left",
+          "center": "Center",
+          "right": "Right",
+          "bottom_left": "Bottom left",
+          "bottom": "Bottom",
+          "bottom_right": "Bottom right"
         }
       }
     },
@@ -167,6 +184,22 @@
           "name": "Maximum wait",
           "description": "Only for deferred delivery. Defaults to 300 seconds."
         },
+        "live_text": {
+          "name": "Live text",
+          "description": "Shows the current time or the time left in the title and message, and keeps it up to date. Write clock or remaining in curly braces where you want it."
+        },
+        "countdown_until": {
+          "name": "Countdown until",
+          "description": "Needs live text. Enter a date and time, such as 2026-12-24 18:00, or a running timer, such as timer.dishwasher. Leave empty to count down to when the card closes."
+        },
+        "wake": {
+          "name": "Turn the TV on",
+          "description": "Turns the TV on first if it’s off. It stays on afterwards unless you also choose Turn the TV off afterwards."
+        },
+        "turn_off_after": {
+          "name": "Turn the TV off afterwards",
+          "description": "Needs Turn the TV on and a card that closes by itself. The TV turns off only if this action turned it on and nobody used it since. If Herald can’t be sure, the TV stays on. Android TVs need the Remote shortcut edition and ADB, set up under TV app updates. On Samsung and LG, Herald can’t see every press of the TV’s remote. LG turns off only from its Home screen, and Samsung stays on."
+        },
         "webos_playback": {
           "name": "webOS playback mode",
           "description": "Override the LG webOS playback setting for this action."
@@ -270,6 +303,9 @@
     },
     "tour_busy": {
       "message": "Another camera tour update is already in progress on this TV. Wait a moment and try again."
+    },
+    "pages_unavailable": {
+      "message": "This TV can’t show web pages now."
     }
   },
   "common": {
@@ -497,6 +533,8 @@
           "adb_remote": "Remote buttons (ADB)",
           "webos_playback": "Camera playback (webOS)",
           "lg_wake": "Start Herald on LG",
+          "pages": "Pinned web pages",
+          "tv_power": "Power",
           "offline_warnings": "Offline warnings"
         },
         "menu_option_descriptions": {
@@ -506,6 +544,8 @@
           "adb_recovery": "Turn remote keys back on over ADB.",
           "adb_remote": "Run automations alongside normal TV actions.",
           "webos_playback": "Choose Automatic, Protect current playback or Prefer video quality.",
+          "pages": "Keep a web page on the screen (Pro).",
+          "tv_power": "Turn the TV on for a card, and off afterwards.",
           "offline_warnings": "Warn when this TV stops answering."
         }
       },
@@ -713,6 +753,51 @@
         },
         "submit": "Save settings"
       },
+      "pages": {
+        "title": "Pinned web pages",
+        "description": "Keep a web page on **{name}**, such as a clock, a weather map or a dashboard. You can save up to four pages with Pro.\n\nEach page gets a switch, a position and a width on the TV’s device page. Most TVs show one page at a time. The TV never turns on for it.",
+        "menu_options": {
+          "pages_add": "Add a page",
+          "pages_edit": "Change a page",
+          "pages_remove": "Remove a page",
+          "tv_settings": "Back to TV settings"
+        }
+      },
+      "pages_add": {
+        "title": "Add a pinned page",
+        "data": {
+          "name": "Name",
+          "url": "Address"
+        },
+        "data_description": {
+          "name": "Up to 40 characters. The page’s switch gets this name.",
+          "url": "Starts with http or https. The TV opens the page without your sign-ins. Don’t use an address that contains a password or access token."
+        }
+      },
+      "pages_edit": {
+        "title": "Choose a page",
+        "data": {
+          "page": "Page"
+        }
+      },
+      "pages_change": {
+        "title": "Change this page",
+        "data": {
+          "name": "Name",
+          "url": "Address"
+        },
+        "data_description": {
+          "name": "Up to 40 characters. The page’s switch gets this name.",
+          "url": "Starts with http or https. The TV opens the page without your sign-ins. Don’t use an address that contains a password or access token."
+        }
+      },
+      "pages_remove": {
+        "title": "Remove a pinned page",
+        "description": "This removes the page’s switch, position and width. If the page is on the TV, it closes.",
+        "data": {
+          "page": "Page"
+        }
+      },
       "lg_wake": {
         "title": "Start Herald on this LG TV",
         "description": "LG doesn’t start Herald when the TV turns on. If **{name}** is also set up in Home Assistant’s LG webOS TV integration, Home Assistant can open Herald quietly when the TV is on and Herald isn’t answering. Nothing appears on screen. The TV needs Herald 0.2.5 or later.",
@@ -723,6 +808,19 @@
         "data_description": {
           "lg_wake_enabled": "Home Assistant tries up to three times each time the TV turns on.",
           "lg_wake_entity": "Leave empty to use the LG TV at the same address. Choose one if Home Assistant can’t match it."
+        },
+        "submit": "Save settings"
+      },
+      "tv_power": {
+        "title": "Power",
+        "description": "A card or camera monitor can turn **{name}** on when its action asks for it. Android TVs with a current Herald app do this themselves in standby. For other TVs, Home Assistant uses the TV’s entity, or a network packet to its MAC address. Turning an Android TV off after a card also needs ADB, which you set up under TV app updates.",
+        "data": {
+          "tv_power_entity": "TV entity",
+          "tv_power_mac": "MAC address"
+        },
+        "data_description": {
+          "tv_power_entity": "Leave empty to use the TV at the same address. Choose one if Home Assistant can’t match it.",
+          "tv_power_mac": "Used when the entity can’t turn the TV on, for example 00:00:5E:00:53:01. Leave empty to use the address Home Assistant knows for the TV."
         },
         "submit": "Save settings"
       },
@@ -1326,6 +1424,7 @@
       "design_update_typography": "Update Herald on your TV for individual text settings, or use the Free version of this design in Studio.",
       "design_update_icons": "Update Herald on your TV to 0.8.0 or later for always-visible corner icons, or choose When focused in Studio.",
       "design_update_stops": "Update Herald on your TV for custom gradient stops, or choose Reset stops in Studio.",
+      "design_update_look": "Update Herald on your TV for an exact card width or button borders, or set them back to their defaults in Studio.",
       "design_pro": "Activate Pro on this TV or choose Use Free settings in Design Studio.",
       "confirm_design": "Check the TV and design, then tick the confirmation box.",
       "design_entities": "Choose a different supported entity for each control.",
@@ -1353,6 +1452,13 @@
       "shortcuts_paused": "Remote shortcuts are paused. Turn off Pause remote shortcuts on the TV or in Home Assistant, then try again.",
       "learning": "The TV is already waiting for a button. Try again in a moment.",
       "tv_unreachable": "Can’t reach Herald. Check that your TV is on and Herald is receiving, then try again.",
+      "page_name": "Use one line of up to 40 characters.",
+      "page_name_taken": "Another page on this TV already has this name.",
+      "page_url": "Enter a full web address that starts with http or https.",
+      "pages_full": "This TV already has four pages. Remove one first.",
+      "pages_pro": "Pinned web pages need Herald Pro on this TV.",
+      "pages_update": "Update the TV app to use pinned web pages.",
+      "pages_no_web": "This TV can’t show web pages.",
       "monitor_id": "Use 1–64 letters, numbers, underscores, periods or hyphens. Don’t start with a period.",
       "monitor_sensor": "Choose a binary sensor for each camera.",
       "monitor_duplicate": "Choose a different entity for the second camera or sensor.",
@@ -1382,7 +1488,8 @@
       "tour_wall_preload": "Multi-camera wall tours only support On demand preload.",
       "tour_duplicate_camera": "Choose each camera only once.",
       "tour_confirm": "Select the confirmation box to delete this camera tour.",
-      "webos_only": "webOS camera playback settings apply only to LG webOS TVs."
+      "webos_only": "webOS camera playback settings apply only to LG webOS TVs.",
+      "invalid_mac": "Enter the MAC address of the TV, for example 00:00:5E:00:53:01."
     }
   },
   "issues": {

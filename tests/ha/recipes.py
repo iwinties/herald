@@ -1,8 +1,10 @@
-"""Run the unmodified non-blueprint examples with two paired receivers in HA."""
+"""Run the unmodified non-blueprint examples and the appliance blueprint with two paired receivers in HA."""
+import asyncio
 from datetime import UTC, datetime, timedelta
 import json
 from pathlib import Path
 import re
+import shutil
 import sys
 import time
 from unittest.mock import patch
@@ -479,4 +481,201 @@ async def exercise_studio_templates(hass, a, b, x, y, tv, peer, raw_samples):
     print("PASS Studio three-camera watch with Free manual fallback, real tour service, no auto-start or broadcast")
 
 
+async def appliance(hass, a, b, root, restart):
+    """The appliance blueprint through short but real waiting times, and a real restart of Home Assistant."""
+    from homeassistant import bootstrap
+    from homeassistant.core import callback
+
+    name = "appliance_finished.yaml"
+    source = Path(__file__).parents[2] / "blueprints/automation/herald" / name
+    folder = Path(hass.config.config_dir) / "blueprints/automation/herald"
+    folder.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, folder)
+    tv = (await pair(hass, a)).runtime_data.device_id
+    await pair(hass, b)
+
+    # Seconds. Wide enough for a busy machine that stalls for a moment.
+    end = again = 0.8
+
+    def automation(alias, **inputs):
+        return {"id": alias, "alias": alias, "use_blueprint": {"path": "herald/" + name, "input": {
+            "power_sensor": f"sensor.{alias}_power", "running_helper": f"input_boolean.{alias}",
+            "target_tvs": [tv], "start_time": {"milliseconds": 100}, "end_time": {"milliseconds": int(end * 1000)},
+            **inputs}}}
+
+    machines = {
+        "washer": {},
+        "dryer": {"turn_on": True, "turn_off": True, "repeat_card": True, "repeat_minutes": again / 60,
+                  "repeat_times": 2, "card_title": "Dryer", "card_icon": "mdi:tumble-dryer"},
+        "dishwasher": {"turn_on": True, "turn_off": True, "target_tvs": [], "card_title": "7"},
+        "kettle": {"turn_off": True},
+    }
+    config = {
+        "input_boolean": {alias: {} for alias in machines},
+        "automation": [automation(alias, **inputs) for alias, inputs in machines.items()],
+    }
+    sent = []
+
+    def prepare():
+        @callback
+        def called(event):
+            if (event.data["domain"], event.data["service"]) == ("herald", "show_card"):
+                sent.append(event.data["service_data"])
+
+        hass.bus.async_listen("call_service", called)
+
+    def power(alias, value):
+        hass.states.async_set(f"sensor.{alias}_power", str(value), {"device_class": "power"})
+
+    def running(alias):
+        return hass.states.get("input_boolean." + alias).state == "on"
+
+    def shown(alias, receiver=a):
+        return [body for body in receiver.seen("POST", "cards") if body.get("id") == f"bp_done_{alias}"]
+
+    async def cycle(alias):
+        power(alias, 500)
+        await until(lambda: running(alias))
+
+    for alias in machines:
+        power(alias, 1)
+    (Path(hass.config.config_dir) / "configuration.yaml").write_text(yaml.safe_dump(config))
+    for component in config:
+        if component in hass.config.components:
+            await hass.services.async_call(component, "reload", blocking=True)
+        else:
+            assert await async_setup_component(hass, component, config)
+    await hass.async_block_till_done()
+    prepare()
+    assert all(hass.states.is_state("automation." + alias, "on") for alias in machines), \
+        hass.states.async_all("automation")
+
+    power("washer", 500)
+    power("washer", 1)
+    await asyncio.sleep(end + 0.4)
+    assert not running("washer") and not a.seen("POST", "cards")
+    await cycle("washer")
+    power("washer", 2)
+    await until(lambda: shown("washer"))
+    assert not running("washer") and len(shown("washer")) == 1 and not b.seen("POST", "cards")
+    card = shown("washer")[0]
+    assert (card["title"], card["message"], card["icon"]) == (
+        "Washing machine", "The laundry is done.", "mdi:washing-machine"), card
+    assert [(btn["id"], btn["label"]) for btn in card["buttons"]] == [("done", "Done")], card
+    assert card["style"]["duration"] == 30 and not {"wake", "turn_off_after"} & set(sent[-1]), (card, sent)
+    power("washer", 7)
+    power("washer", 1)
+    await asyncio.sleep(end + 0.4)
+    assert len(shown("washer")) == 1
+    print("PASS a normal cycle shows one card with Done, and a short peak or a change in standby shows none")
+
+    await cycle("washer")
+    power("washer", 2)
+    await asyncio.sleep(0.1)
+    power("washer", 300)
+    await asyncio.sleep(end + 0.4)
+    assert running("washer") and len(shown("washer")) == 1
+    print("PASS a short dip during a cycle is not the end")
+
+    for lost in ("unavailable", "unknown"):
+        power("washer", lost)
+        await asyncio.sleep(end + 0.4)
+        assert running("washer") and len(shown("washer")) == 1, lost
+    back = time.monotonic()
+    power("washer", 2)
+    await until(lambda: len(shown("washer")) == 2)
+    assert time.monotonic() - back >= end, "the end time starts when the sensor is back"
+    assert not running("washer")
+    print("PASS an unavailable or unknown sensor never ends a cycle, and the end counts once it is back")
+
+    await cycle("dryer")
+    power("dryer", 1)
+    await until(lambda: len(shown("dryer")) == 3)
+    await asyncio.sleep(again + 0.4)
+    assert len(shown("dryer")) == 3 and len({body["id"] for body in shown("dryer")}) == 1
+    assert sent[-1]["wake"] is True and "turn_off_after" not in sent[-1], sent[-1]
+    await cycle("dryer")
+    power("dryer", 1)
+    await until(lambda: len(shown("dryer")) == 4)
+    a.emit("card.button", id="another_card", button="done")
+    a.emit("card.button", id=shown("dryer")[-1]["id"], button="other")
+    await until(lambda: len(shown("dryer")) == 5)
+    a.emit("card.button", id=shown("dryer")[-1]["id"], button="done")
+    await asyncio.sleep(again + 0.4)
+    assert len(shown("dryer")) == 5 and hass.states.get("automation.dryer").attributes["current"] == 0
+    print("PASS the card repeats up to its limit, and Done ends the repeats")
+
+    await cycle("dryer")
+    power("dryer", 1)
+    await until(lambda: len(shown("dryer")) == 6)
+    await cycle("dryer")
+    await asyncio.sleep(again + 0.4)
+    assert running("dryer") and len(shown("dryer")) == 6
+    print("PASS a new cycle ends the repeats of the last one")
+
+    await cycle("dishwasher")
+    power("dishwasher", 1)
+    await until(lambda: shown("dishwasher") and shown("dishwasher", b))
+    assert sent[-1]["wake"] is True and sent[-1]["turn_off_after"] is True and "device_id" not in sent[-1], sent[-1]
+    assert shown("dishwasher")[0]["title"] == "7"
+    await cycle("kettle")
+    a.next["POST", "cards"] = (503, {"ok": False, "error": "TV is busy"})
+    power("kettle", 1)
+    await until(lambda: shown("kettle"))
+    await hass.async_block_till_done()
+    assert not running("kettle") and not {"wake", "turn_off_after"} & set(sent[-1]), sent[-1]
+    print("PASS turning the TV on and off is only asked for with its switches, without repeats")
+
+    async def start(**powers):
+        """Restart Home Assistant with the automations in its configuration and these sensor values."""
+        nonlocal hass
+        setup = bootstrap.async_from_config_dict
+
+        async def configured(base, new):
+            nonlocal hass
+            hass = new
+            for alias in machines:
+                power(alias, powers.get(alias, 1))
+            result = await setup({**base, **config}, new)
+            prepare()
+            return result
+
+        a.calls.clear()
+        with patch.object(bootstrap, "async_from_config_dict", configured):
+            hass = await restart()
+        assert hass.states.is_state("automation.washer", "on")
+
+    power("dryer", 1)
+    await until(lambda: not running("dryer"))
+    a.emit("card.button", id=shown("dryer")[-1]["id"], button="done")
+    await cycle("washer")
+    await start(washer=2)
+    assert running("washer") and not shown("washer")
+    await until(lambda: shown("washer"))
+    await asyncio.sleep(end + 0.4)
+    assert not running("washer") and len(shown("washer")) == 1 and not shown("dryer") and not shown("kettle")
+    print("PASS a cycle that ended while Home Assistant restarted is announced once")
+
+    await cycle("washer")
+    await start(washer=2)
+    power("washer", 400)
+    await asyncio.sleep(end + 0.4)
+    assert running("washer") and not shown("washer")
+    power("washer", 2)
+    await until(lambda: shown("washer"))
+    await cycle("washer")
+    await start(washer="unavailable")
+    await asyncio.sleep(end + 0.4)
+    assert running("washer") and not shown("washer")
+    power("washer", 2)
+    await until(lambda: shown("washer"))
+    await asyncio.sleep(end + 0.4)
+    assert len(shown("washer")) == 1 and not running("washer")
+    print("PASS after a restart a cycle that still runs or a sensor that is late does not count as finished")
+
+
 run(exercise)
+# The second Home Assistant has a folder of its own, and Python still knows the integration from the first one.
+for module in [name for name in sys.modules if name.partition(".")[0] == "custom_components"]:
+    del sys.modules[module]
+run(appliance, cast=True)

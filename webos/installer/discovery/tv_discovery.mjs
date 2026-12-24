@@ -1013,6 +1013,7 @@ export function probeHeraldReceiver(host, { port = 7979, timeoutMs = 2500 } = {}
           name,
           certSha256: leafSha256,
           pinSha256,
+          busy: json.busy === true,
           error: null,
         });
       });

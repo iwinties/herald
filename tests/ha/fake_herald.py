@@ -174,6 +174,7 @@ class FakeHerald:
             {"package": "com.example.music", "label": "Music", "leanback": True},
         ]
         self.tv_artwork = None
+        self.media_confirmed = True
         self.version = "0.2.0" if plain else "0.3.0"
         self.password = "SENTINEL-MQTT"
         self.settings = {
@@ -241,6 +242,9 @@ class FakeHerald:
             "media_headers_v1": True,
             "animated_gif_v1": True,
             "focus_ring_v1": True,
+            "card_width_v1": True,
+            "button_border_v1": True,
+            "live_text_v1": True,
             "chip_alt_v1": True,
             "chip_lit_v1": True,
             "tv_state_v1": True,
@@ -316,6 +320,12 @@ class FakeHerald:
         )
         self.wake.set()
         self.wake = asyncio.Event()
+
+    def screen(self, on):
+        """The TV's screen goes on or off. Remembers when, for the ADB power report."""
+        self.flags["screen_on"] = on
+        self.screen_at = time.monotonic()
+        self.emit("screen", on=on)
 
     def restart(self):
         self.stream = secrets.token_hex(8)
@@ -743,7 +753,26 @@ class FakeHerald:
             if self.flags.get("pro") is False:
                 suffix = "" if self.flags.get("edition") == "play" else " (https://herald.tbrkr.co)"
                 return fail(402, f"Herald Pro required for TV media control{suffix}")
-            return ok(command=body.get("command"), method="transport", package=body.get("package"))
+            if body.get("command") == "wake":
+                if self.flags.get("screen_wake_v1") is not True:
+                    return fail(409, "wake not supported")
+                self.screen(True)
+            state = self.flags["tv"]
+            if body.get("command") == "seek":
+                if state.get("can_seek") is not True:
+                    return fail(409, "seek not supported")
+                if type(body.get("position_ms")) is not int or not 0 <= body["position_ms"] <= 86400000:
+                    return fail(400, "bad command")
+            if body.get("command") == "volume_set":
+                if state.get("volume_set_supported") is not True:
+                    return fail(409, "volume not supported")
+                if type(body.get("level")) is not int or not 0 <= body["level"] <= 100:
+                    return fail(400, "bad command")
+                state["volume_level"] = body["level"]
+            extra = {} if self.media_confirmed is None else {"confirmed": self.media_confirmed}
+            if body.get("command") == "volume_set":
+                extra["volume_level"] = body["level"]
+            return ok(command=body.get("command"), method="transport", package=body.get("package"), **extra)
         if group == "tours":
             if self.flags.get("viewing_mode") == "guest":
                 if method == "GET":
@@ -1108,6 +1137,8 @@ class FakeHerald:
                 "remaining_s": 10,
             }
             self.cards[key] = row
+            if body.get("wake") is True and self.flags.get("screen_on") is False:
+                self.screen(True)
             self.emit("card.shown", id=key, category=row["category"], ms=1)
             reply = dict(id=key, category=row["category"], state="showing", reason=None)
             if body.get("buttons") and "max_card_buttons" in self.flags:
@@ -1254,6 +1285,17 @@ class FakeHerald:
             self.diagnostics_last_probe = deepcopy(probe_obj)
             return ok(schema="herald_diag_v1", probe=probe_obj)
         return fail(404, "unknown path")
+
+
+async def add_without_setup(hass, entry):
+    """Add another integration's entry without running its code, which needs a real TV.
+
+    The entry stays enabled: Home Assistant 2026.12 counts entities of a disabled entry as disabled.
+    """
+    from unittest.mock import AsyncMock, patch
+
+    with patch.object(hass.config_entries, "async_setup", AsyncMock(return_value=True)):
+        await hass.config_entries.async_add(entry)
 
 
 async def fixture_entry(hass, domain):

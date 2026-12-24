@@ -68,7 +68,7 @@ decoy() {
   cat > "$d/res/xml/decoy.xml" <<'XML'
 <?xml version="1.0" encoding="utf-8"?>
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFeedbackType="feedbackHaptic"
     android:accessibilityEventTypes="typeAllMask"
     android:canRequestFilterKeyEvents="true"
     android:canRetrieveWindowContent="true" />
@@ -114,9 +114,9 @@ unqualified_filter_xml() {
   sed -i 's|android:canRequestFilterKeyEvents="true"|canRequestFilterKeyEvents="true"|' \
     "$d/res/xml/remote_keys_service.xml"
 }
-# Wrong feedback type (feedbackSpoken instead of feedbackGeneric).
+# Wrong feedback type (feedbackSpoken instead of feedbackHaptic).
 feedback_spoken_xml() {
-  sed -i 's|feedbackGeneric|feedbackSpoken|' "$d/res/xml/remote_keys_service.xml"
+  sed -i 's|feedbackHaptic|feedbackSpoken|' "$d/res/xml/remote_keys_service.xml"
 }
 # Missing settingsActivity on xml/remote_keys_service.
 no_settings_xml() {

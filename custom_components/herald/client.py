@@ -93,6 +93,7 @@ SAFE_ERRORS = {
     "bad wait_s",
     "revision changed",
     "screen off",
+    "seek not supported",
     "settings store failed",
     "shortcut off",
     "shortcuts paused",
@@ -117,6 +118,9 @@ SAFE_ERRORS = {
     "unknown invite",
     "unknown look",
     "unknown path",
+    "volume not changed",
+    "volume not supported",
+    "wake not supported",
     "wrong code",
     "wrong secret",
 }

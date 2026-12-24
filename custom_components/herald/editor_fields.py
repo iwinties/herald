@@ -22,6 +22,13 @@ def valid_stops(value):
     return True
 
 
+def valid_width(value):
+    """An exact card width: auto, 20-100 percent of the screen or 384px-1920px on a 1920-pixel-wide screen."""
+    if isinstance(value, str):
+        return value == "auto" or bool(re.fullmatch(r"[1-9][0-9]{2,3}px", value)) and 384 <= int(value[:-2]) <= 1920
+    return type(value) is int and 20 <= value <= 100
+
+
 FONT = "sans condensed serif mono light thin"
 WEIGHT = "thin extralight light normal medium semibold bold extrabold black"
 TYPOGRAPHY = {}
@@ -130,12 +137,13 @@ MOTION = (
     "slide_auto_fade slide_left_fade slide_right_fade slide_top_fade slide_bottom_fade "
     "grow shrink grow_fade shrink_fade"
 )
-# Each entry is a default plus an enum, a color, or [min, max, step].
+# Each entry is a default plus an enum, a color, a width, or [min, max, step].
 GROUPS = {
     "Layout": {
         "layout": ["card", "card text strip pill edge_glow"],
         "placement": ["top_right", "top_left top top_right left center right bottom_left bottom bottom_right fullscreen"],
         "size": ["medium", "small medium large full"],
+        "width": ["auto", "width"],
         "padding": ["normal", PADDING],
         "edge_margin": [3, [0, 10, 1]],
         "corner": ["small", RADIUS],
@@ -183,6 +191,9 @@ GROUPS = {
         "button_text_color": ["#DCE3EA", "color"],
         "button_focus_background": ["#526579", "color"],
         "button_focus_text_color": ["#F3F6F8", "color"],
+        "button_border": ["none", BORDER],
+        "button_border_color": ["auto", "auto-color"],
+        "button_focus_border_color": ["auto", "auto-color"],
         "focus_ring": ["normal", "normal strong large"],
     },
     "Cameras": {

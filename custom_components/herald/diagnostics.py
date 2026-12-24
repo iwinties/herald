@@ -10,7 +10,7 @@ import re
 import time
 from collections.abc import Mapping
 
-from . import adb_remote, allowances, lg_wake, pro
+from . import adb_remote, allowances, lg_wake, pro, tv_power
 from .client import SAFE_ERRORS, ApiError
 from .const import DOMAIN, PORT, SPEAKERS
 
@@ -117,7 +117,7 @@ def visible_tv(tv):
 def receiver_status(source):
     result = fields(
         source,
-        flags="ok screen_on overlay_allowed battery_exempt tts_ready audio_busy sound_playing pro animated_gif_v1 tv_state_v1 tv_control_v1 media_target_v1 monitor_buttons_v1 camera_crop_v1 floating_icons_v1 button_receipts_v1 diagnostics_v1 stream_push_v1 remote_pairing_v1 viewing_v1",
+        flags="ok screen_on overlay_allowed battery_exempt tts_ready audio_busy sound_playing pro animated_gif_v1 tv_state_v1 tv_control_v1 media_target_v1 monitor_buttons_v1 camera_crop_v1 floating_icons_v1 button_receipts_v1 diagnostics_v1 stream_push_v1 remote_pairing_v1 viewing_v1 screen_wake_v1",
         numbers="api tls_failures event_seq quiet_seconds temp_files clips images chips cards_visible cards_queued settings_revision max_card_buttons",
         pro_source=("free", "license", "play"),
         edition=("standard", "remote_shortcut", "play", "tizen", "webos"),
@@ -222,7 +222,7 @@ def receiver_status(source):
             flags=(
                 "usage_stats_supported usage_stats_allowed "
                 "notification_listener_supported notification_listener_allowed notification_listener_connected "
-                "app_launch_supported volume_fixed navigation_supported stream_music_muted"
+                "app_launch_supported volume_fixed navigation_supported stream_music_muted can_seek volume_set_supported"
             ),
             numbers="stream_music_volume stream_music_max",
         )
@@ -970,6 +970,11 @@ async def async_get_config_entry_diagnostics(hass, entry):
         result["adb_restart"] = getattr(box, "adb_restart", None)
         if isinstance(box.data, dict) and box.data.get("edition") == "webos":
             result["lg_wake"] = lg_wake.get(hass).status(entry)
+        options = getattr(entry, "options", None) or {}
+        result["tv_power"] = {
+            "entity_set": bool(options.get(tv_power.ENTITY_OPTION)),
+            "mac_set": bool(options.get(tv_power.MAC_OPTION)),
+        }
         adb_mon = getattr(box, "adb_remote", None)
         if adb_mon is not None and (
             adb_remote.configured(box) is not None

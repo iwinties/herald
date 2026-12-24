@@ -140,6 +140,17 @@ The second command saves the permission across restarts.
 
 Open **Herald → Setup → Test card**. When you see the card over your show, [pair your phone](#connect-a-phone) or [send a message from Home Assistant](HOME_ASSISTANT.md#send-your-first-message).
 
+### Staying alive on TCL TVs
+
+Some TCL TVs close apps in the background and stop them from starting with the TV. If alerts stop after a while or after a restart, allow Herald to start by itself in the TV’s own settings (the name differs by model, for example **Auto start** or **Safety Guard → App permissions**). From a computer you can use:
+
+```sh
+adb shell cmd appops set co.tbrkr.herald android:auto_start allow
+adb shell dumpsys deviceidle whitelist +co.tbrkr.herald
+```
+
+Home Assistant sends both commands by itself with every update or restart over ADB. Other brands answer the first command with an error, which is harmless.
+
 ### Staying alive on Fire OS
 
 - **Doze exemption:** Fire TV has no battery optimization screen for Herald. From a computer, exempt Herald from Doze with:
@@ -157,7 +168,7 @@ Sideloaded Fire TV APKs activate Herald Pro through web checkout at `herald.tbrk
 
 ## Samsung Tizen
 
-**Preview** · Tizen 4.0 or later (2018+) · Herald `0.4.3` · Installer `0.1.3`
+**Preview** · Tizen 4.0 or later (2018+) · Herald `0.5.0` · Installer `0.1.4`
 
 You’ll need a free Samsung account and a TV on the same network as the installer.
 
@@ -223,7 +234,7 @@ Some sets can decode only one video stream at a time. If an image freezes when y
 
 <a id="lg-webos-preview"></a>
 
-**Preview** · webOS TV 22 or later · Herald `0.2.9` · Installer `0.1.8`
+**Preview** · webOS TV 22 or later · Herald `0.3.0` · Installer `0.1.9`
 
 Use the **Overlay** package for alerts, cameras and pairing. It’s the default. **Store Preview** is a separate gallery that replaces the receiver and can’t receive alerts.
 
@@ -317,9 +328,9 @@ Check that the fingerprint matches the one on the TV before you enter the six-di
 Update in place to keep your pairings, settings and [original Free limits](MIGRATION.md#keep-your-original-free-limits).
 
 - Use the installer for [Samsung](#update-samsung) or [LG](#update-lg). [Check daily updates](#samsung-tizen-and-lg-webos-installers).
-- Update the **Home Assistant** integration to `0.11.9` in **Settings → Updates** (2026.11+) or HACS (2026.10), then restart Home Assistant. Updating the integration alone leaves your TV app unchanged.
+- Update the **Home Assistant** integration to `0.12.0` in **Settings → Updates** (2026.11+) or HACS (2026.10), then restart Home Assistant. Updating the integration alone leaves your TV app unchanged.
 
-[What changed in 0.11.9](../CHANGELOG.md#0119)
+[What changed in 0.12.0](../CHANGELOG.md#0120)
 
 ### Android and Fire TV updates
 
@@ -337,8 +348,8 @@ Keep your installed edition. Herald itself never needs **Install unknown apps**.
 **Keep Herald installed while you update.** A TV that ran Herald before the new limits keeps [Original Free](MIGRATION.md#keep-your-original-free-limits) across updates as long as it retains its app data. Clearing storage, removing the app or resetting the TV can erase its original limits, settings and pairings. Restoring a purchase restores paid access. It can’t restore lost local data.
 
 - **Android TV, Google TV and Fire TV** need an update with a compatible app ID and signing identity. Update a Play installation in Google Play. For APKs, use your installed edition’s update path (`adb install -r`, Downloader or Home Assistant ADB updates). The Remote Keys add-on updates separately.
-- **Samsung** needs the same author signing profile. Installer `0.1.3` warns before any removal or reinstall. If the installer reports an author mismatch, choose **Cancel** and locate the original profile. Selecting reinstall can remove the existing app.
-- **LG** needs a working Developer Mode session or your existing Homebrew setup. Renew Developer Mode before expiry. LG can remove sideloaded apps when it expires, even when daily installer updates are enabled. Installer `0.1.8` warns before any uninstall with **Cancel** as the safe choice.
+- **Samsung** needs the same author signing profile. Installer `0.1.4` warns before any removal or reinstall. If the installer reports an author mismatch, choose **Cancel** and locate the original profile. Selecting reinstall can remove the existing app.
+- **LG** needs a working Developer Mode session or your existing Homebrew setup. Renew Developer Mode before expiry. LG can remove sideloaded apps when it expires, even when daily installer updates are enabled. Installer `0.1.9` warns before any uninstall with **Cancel** as the safe choice.
 
 After updating, check one existing automation on each TV. New Free TVs start with two buttons per card or monitor, three status chips, two active Quick Controls and three saved custom Looks. If a previously used TV reports a storage problem, retry with its data intact.
 
@@ -348,13 +359,13 @@ After updating, check one existing automation on each TV. New Free TVs start wit
 
 On each paired TV’s Home Assistant entry, open **Configure → TV settings → TV app updates (ADB)**. Turn on **Allow Home Assistant to update this TV over ADB** and [authorize the connection](HOME_ASSISTANT.md#updates-and-recovery). Leave network debugging available on your trusted network.
 
-**Keep Herald updated daily, including prereleases** is on by default for new and existing authorized TVs. Home Assistant checks GitHub about a minute after setup or restart and then daily. It retries offline TVs and temporary download failures after an hour. It installs only a newer official APK for the installed Standard or Remote shortcut edition. A published prerelease can put the TV ahead of the integration. HACS updates the integration separately.
+**Keep Herald updated daily, including prereleases** is on by default for new and existing authorized TVs. Home Assistant checks GitHub about a minute after setup or restart and then daily. It retries offline TVs and temporary download failures after an hour. An update waits while Herald shows a card, camera, HUD or pairing code or plays a sound. It looks again every 10 minutes and installs after 24 hours at the latest. TVs are updated one after another. It installs only a newer official APK for the installed Standard or Remote shortcut edition. A published prerelease can put the TV ahead of the integration. HACS updates the integration separately.
 
 Clear the daily option for manual updates only, even when the TV is offline. One-click installs and restart recovery stay available. An update can interrupt Herald. An installation already sent to Android may finish. ADB debugging alone, remote buttons and shortcut recovery do not authorize installs. Google Play manages its edition. Update the [Remote Keys add-on](#herald-remote-keys-add-on) separately.
 
 ### Samsung Tizen and LG webOS installers
 
-The installers check eligible TVs daily by default, including published prereleases. Leave the installer running. In Home Assistant, check **Start on boot**. You can close the browser tab.
+The installers check eligible TVs daily by default, including published prereleases. Leave the installer running. In Home Assistant, check **Start on boot**. You can close the browser tab. An update waits while Herald shows a card, camera, HUD or pairing code or plays a sound. It looks again every 10 minutes and installs after 24 hours at the latest. Older TV apps can’t report this and update right away.
 
 - **Samsung** needs Developer Mode, a running copy of Herald and one matching signing profile. If the installer finds several, choose the TV and profile yourself. Renew expired certificates manually.
 - **LG** needs a saved, verified connection through Developer Mode or Homebrew. Keep Developer Mode renewed even if daily updates are on. If LG removes Herald when the session expires, you’ll need to reinstall it.

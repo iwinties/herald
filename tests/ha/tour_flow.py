@@ -1040,8 +1040,8 @@ async def _exercise_flows(hass, a, entry, box, options_mgr, tc, baseline_tv_call
     assert mg["step_id"] == "monitor_guide"
     options_mgr.async_abort(mg["flow_id"])
 
-    # 11. All 6 locales load cleanly in real HA, starter names validate, and German runtime UI renders.
-    for lang in ("de", "en", "es", "fr", "it", "ru"):
+    # 11. All 7 locales load cleanly in real HA, starter names validate, and German runtime UI renders.
+    for lang in ("de", "en", "es", "fr", "it", "nl", "ru"):
         exc_tr = await translation.async_get_translations(
             hass, lang, "exceptions", ["herald"]
         )
@@ -1067,7 +1067,7 @@ async def _exercise_flows(hass, a, entry, box, options_mgr, tc, baseline_tv_call
     assert _suggested_value(de_starter["data_schema"], "name") == "Drei-Kamera-Überwachung"
     assert _suggested_value(de_starter["data_schema"], "tour_id") == "watch_three_2"
     options_mgr.async_abort(de_starter["flow_id"])
-    print("PASS preservation, zero remote/camera calls and 6-locale HA runtime checks")
+    print("PASS preservation, zero remote/camera calls and 7-locale HA runtime checks")
 
 
 run(exercise)

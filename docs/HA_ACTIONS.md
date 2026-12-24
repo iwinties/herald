@@ -34,12 +34,14 @@ For a custom gradient, set `style.surface` to `gradient`, `sweep` or `radial`. A
 | Target one TV | Pass its Herald notify entity in `entity_id` or select its device. `herald.set_audio`, viewing, panel and tour actions require explicit targets; untargeted cards/monitors go to all paired TVs. |
 | Change TV audio or DND | Call `herald.set_audio` with explicit target(s) and `volume_tv`, `chime`, `dnd`, or (with `speaker` output) `volume_speaker` / `speaker_at_night`. Or use per-TV entities (`announcement_volume`, `speaker_volume`, `announcement_chime`, `speaker_at_night`, `viewing_mode`). |
 | Hold a routine card | For a silent text or still-image card without actions, use `delivery: on_pause` or `next_available` with `wait_s: 120` (TV Pro). [Link playback first](HOME_ASSISTANT.md#viewing-modes). |
+| Turn the TV on first | Set `wake: true` on `herald.show_card` or `herald.show_monitor`. On a card that closes by itself, `turn_off_after: true` turns the TV off again if nobody used it. [What each TV can do](HOME_ASSISTANT.md#turn-the-tv-on-for-a-card) |
 | Choose a mode or supply playback | `herald.set_viewing_mode` uses `mode`. `herald.set_viewing_context` publishes one expiring snapshot. [Setup and examples](HOME_ASSISTANT.md#viewing-modes) |
 | Switch a saved panel | `herald.select_quick_controls_panel` with `panel_id`. [Choose the ID](QUICK_CONTROLS.md#saved-panels) |
 | Run a tour | `herald.run_camera_tour` with `tour_id` and `action`. Choose `source: tv` only for tours saved on that TV. [Camera tours](CAMERAS.md#saved-camera-tours) |
 | Target a speaker or override Cast volume | Put Cast media players in `speakers`. Pass `volume` (`0`–`100`) to temporarily set Cast volume (`volume / 100`) for that call only, restoring the previous level afterward. |
 | Show and speak a card | Set `announce: true` on `herald.show_card`, or omit `announce` in a speaking category (`category.announce: true`; unknown categories fall back to `general`). Override text with `announce_text`, or silence with `announce: false`. Deferred, camera-control and media-only cards automatically send `announce: false`, and inferred category Cast playback fails closed if any targeted TV is in Guest mode or unreadable. |
 | Bypass quiet viewing or DND | Set `urgent: true` (or use `doorbell` / `high` / `critical` on spoken cards) to bypass default Cinema/Gaming/Night (`quiet`) and DND (`dnd`). Guest (`privacy`) silences all audio. |
+| Show a clock or the time left | Set `live_text: true` on `herald.show_card` and write `{clock}` or `{remaining}` in the title or message. [Example](#show-the-time-left) |
 | Change speech timing | On a spoken card, `announce_timing: now` shows the card immediately. Use `with_voice` to show it when speech starts. |
 | Play a recording | Supply one of `message`, `media` or base64 `audio` to `herald.announce`. For a sound without the announcement chime, use `herald.play_sound`. |
 | Change the voice or chime | Set `tts` for a single call, or [configure a shared voice](VOICE.md). Set `chime: false` for a silent introduction. |
@@ -50,6 +52,25 @@ For a custom gradient, set `style.surface` to `gradient`, `sweep` or `radial`. A
 | Frame the subject | Set `video.crop` or `streams[].crop` with `x`, `y` and `zoom`. [Frame a camera](CAMERAS.md#frame-a-camera). |
 | Inspect delivery | Set `response_variable: delivery` on the action. Each selected target reports its result. Without a response variable, all-target failure raises an error and partial failures are logged. |
 | Restore a saved configuration | Choose the TV and `snapshot` timestamp with `herald.restore_settings`. Omit the timestamp for the newest snapshot. |
+
+## Show the time left
+
+With `live_text: true`, a card replaces `{clock}` with the time in the TV’s own 12 or 24-hour format and `{remaining}` with the time left. The TV updates both while the card is on screen. This card follows a dishwasher timer:
+
+```yaml
+action: herald.show_card
+data:
+  entity_id: notify.living_room_tv
+  id: dishwasher
+  title: Dishwasher
+  message: "Done in {remaining}"
+  live_text: true
+  countdown_until: timer.dishwasher
+```
+
+`countdown_until` takes a running timer or a date and time, such as `"2026-12-24 18:00"`. A time without a zone is in Home Assistant’s time zone. Without `countdown_until`, `{remaining}` counts down to when the card closes and stays empty on a card that has no end. A timer that is idle or paused is an error, so start it first. Home Assistant reads the timer when it sends the card. If the timer changes later, send the card again with the same `id`.
+
+A spoken card leaves both out of the speech. Live text needs TV app `0.12.0` or later (Samsung `0.5.0`, LG `0.3.0`). On an older one the action fails with a message to update.
 
 ## Camera buttons in Home Assistant
 

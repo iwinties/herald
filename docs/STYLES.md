@@ -103,7 +103,7 @@ Use **Move and resize light** to place the artwork. Choose **Center** to keep th
 
 These 30 Pro Looks give cards, status chips and Quick Controls their own shapes and focus cues. Try Index for stacked file tabs, Aperture for a radial dial or Whisper for a compact icon strip. You can edit and preview them in Studio for free. Applying them on a TV requires Pro and a receiver with `look_motifs_v1`.
 
-Use `background` and `opacity` for the base. Set `motif_color`, `motif_secondary_color` or `motif_surface_color` to customize the artwork. Keep `auto` to let the Look choose each color. [Try the three color examples](EXAMPLES.md#recolor-a-sculpted-look-or-use-radial-quick-controls).
+Use `background` and `opacity` for the base. Set `motif_color`, `motif_secondary_color` or `motif_surface_color` to customize the artwork. Keep `auto` to let the Look choose each color. [Try the three color examples](EXAMPLES.md#recolor-a-sculpted-look-or-use-radial-quick-controls). These Looks draw their own frame, so `border` does not show on them. Button borders do.
 
 Choose `still` for `motif_motion` to stop decorative movement. Choose **Panel → Layout → Look layout** and **Appearance → Quick Controls cards** to use the suggested arrangement. The final column opens the editable panel for each Look. [Compare six panel examples](QUICK_CONTROLS.md#try-a-sculpted-panel). The [API reference](API.md) lists the available motif and navigation options.
 
@@ -216,6 +216,7 @@ Colors are `#RRGGBB` or, from TV app 0.7.4, `#AARRGGBB` (alpha first: `00` trans
 |---|---|---|
 | placement | top_left, top, top_right, left, center, right, bottom_left, bottom, bottom_right, fullscreen | top_right |
 | size | small (24% of screen width), medium (32%), large (44%), full (screen width). Fullscreen uses the screen bounds. | medium |
+| width | `auto` (follows `size`), 20-100 (% of the screen) or `384px`-`1920px` (counted on a 1920-wide screen, so it looks the same on every TV). For the `card` and `text` layouts. [Exact width](#exact-width) | auto |
 | text_size | small, medium, large, xlarge (title/body 2.4/1.8, 3.0/2.2, 3.8/2.8, 4.6/3.4% of height) | medium |
 | accent | #RRGGBB bar, facing the screen center on side and corner cards, else on the left | Category accent |
 | background | #RRGGBB. An #AARRGGBB alpha sets `opacity`. | #000000 |
@@ -266,6 +267,8 @@ Colors are `#RRGGBB` or, from TV app 0.7.4, `#AARRGGBB` (alpha first: `00` trans
 | button_style, button_shape, button_spacing | solid, outline, underline, raised (Pro adds glass, neon, cut, keycap, ticket); square, rounded, pill; compact, normal, roomy | solid, rounded, normal |
 | button_background, button_text_color | #RRGGBB fill and label of an unselected action | #303A46, #DCE3EA |
 | button_focus_background, button_focus_text_color | #RRGGBB fill and label of the selected action | #526579, #F3F6F8 |
+| button_border | none, thin, medium, thick line inside each action (2, 4 or 6 px at 1080p). Replaces the line of `button_style: outline`. | none |
+| button_border_color, button_focus_border_color | `auto`, #RRGGBB or #AARRGGBB of an unselected and the selected action. Auto uses the text color at 60% and keeps the usual focus ring. | auto |
 | focus_ring | `normal`, `strong`, `large`: thicker double-contrast ring and slight lift on card and chip buttons (0.7.5+) | normal |
 | label, padding | none or category (uppercase name); compact, normal or roomy inner spacing | none, normal |
 | image_position | bottom, left, right (still images below or beside copy on non-camera cards) | bottom |
@@ -381,6 +384,18 @@ For an illustrated status chip, leave the button unset. Adding a button gives th
 
 ![Glass chips for a watered garden, open garage and washer countdown beside the clock](images/status-chips.webp)
 
+### Exact width
+
+`size` picks one of four widths. `width` sets your own, for the `card` and `text` layouts:
+
+```yaml
+style:
+  width: 60        # 60% of the screen
+  # width: 900px   # 900 px on a 1920-wide screen, in proportion on others
+```
+
+`auto` returns to `size`. Strips, pills and fullscreen cards ignore `width`. A camera card keeps its picture shape and at most half the screen height, so it can end up narrower than you asked. Night, gaming and cinema modes shrink an exact width to three quarters, never below 384 px. This needs TV app `0.12.0` or later (Samsung `0.5.0`, LG `0.3.0`), which reports `card_width_v1`.
+
 ### Card motion and the On Air ticker
 
 In **More options** of a custom Look or category, set how cards arrive, leave, draw attention, expand and minimize (**Inherit** clears one, **Preview motion** tries it). Cards fade out in 180 ms unless **Disappear instantly**; slides name their edge; attention plays once; system animation settings win. On Air has no outer margin and scrolls long messages after a pause. Omit the title for a ticker, set `text_animation: none` for static text or raise `edge_margin` to lift it. [Ticker demo](images/field-ticker.mp4)
@@ -415,7 +430,7 @@ Pill keeps its capsule for text; media, web, metrics or buttons switch it to lar
 
 ![First and second action selected, buttons paused during playback, and a custom mint action](images/remote-states.webp)
 
-On the TV, **Preview buttons** in a custom Look or category tries two sample actions. `button_spacing` sets gaps above, between, inside and after buttons. `focus_ring: strong` or `large` (**Remote focus ring**) is readable from 3 m. One action can override the four palette colors in its own `style`; shape and spacing apply to the row. [Home Assistant example](HOME_ASSISTANT.md#actions)
+On the TV, **Preview buttons** in a custom Look or category tries two sample actions. `button_spacing` sets gaps above, between, inside and after buttons. `focus_ring: strong` or `large` (**Remote focus ring**) is readable from 3 m. One action can override the four palette colors and the two border colors in its own `style`; shape, spacing and border thickness apply to the row. [Home Assistant example](HOME_ASSISTANT.md#actions)
 
 | Remote and focus | Behavior |
 |---|---|

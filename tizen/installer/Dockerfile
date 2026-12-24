@@ -15,7 +15,7 @@ RUN dotnet publish app/Herald.TizenInstaller.csproj \
     /p:DebugType=None
 
 # Home Assistant Add-on target (build from tizen/installer/ context):
-#   docker build --target ha-addon -t ghcr.io/iwinties/herald-tizen-installer-amd64:0.1.3 .
+#   docker build --target ha-addon -t ghcr.io/iwinties/herald-tizen-installer-amd64:0.1.4 .
 FROM ${BUILD_FROM} AS ha-addon
 WORKDIR /app
 

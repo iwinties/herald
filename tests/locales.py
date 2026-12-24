@@ -124,7 +124,7 @@ def main():
     assert expected_camera_placeholders == sorted(
         ["{outcome}", "{preparation}", "{still}", "{timing}", "{transport}", "{backup}", "{previous}"]
     ), expected_camera_placeholders
-    for lang in ("en", "de", "es", "fr", "it", "ru"):
+    for lang in ("en", "de", "es", "fr", "it", "nl", "ru"):
         loc_tree = load_json(HA / f"translations/{lang}.json")
         check_services(loc_tree, lang)
         loc = dict(flatten(loc_tree))
@@ -144,7 +144,7 @@ def main():
                 assert loc_tree["services"][service]["description"] != ha_tree["services"][service]["description"], (
                     lang, service, "description"
                 )
-    print(f"PASS 6-locale HA parity ({len(ha)} strings each): en, de, es, fr, it, ru")
+    print(f"PASS 7-locale HA parity ({len(ha)} strings each): en, de, es, fr, it, nl, ru")
     # These copy checks moved here with the corresponding text from Setup.java.
     for word in ("before pairing", "fingerprints", "Play edition", "revoke access", "Uninstall Herald",
                  "usage-day", "reminder", "never leaves the TV", "turn off Pro reminders",
@@ -178,7 +178,7 @@ def main():
     assert settings_activity.count("addProFreeFooter(") >= 4  # helper declaration + Play/unavailable/sideload Free routes
     assert tv["ready"] == "Ready" and tv["need_overlay"] == "Allow overlay access first"
     for language, sample in (("en", "Setup"), ("de", "Einrichtung"), ("fr", "Configuration"),
-                             ("ru", "Настройка"), ("it", "Configurazione")):
+                             ("nl", "Instellen"), ("ru", "Настройка"), ("it", "Configurazione")):
         catalog = strings(HA / f"translations/{language}.json")
         android = resources("" if language == "en" else "-" + language)
         suffix = "" if language == "en" else "-" + language

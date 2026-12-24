@@ -581,6 +581,7 @@ public sealed partial class InstallerWorkflow
                     current.CertSha256 != update.Target.Pin || current.Version != update.InstalledVersion ||
                     !update.StillEnabled())
                     throw new InvalidDataException("Receiver or enrollment changed before upload.");
+                if (update.WaitWhileBusy && current.Busy == true) throw new TvShowingException();
             }
 
             // 7. Push device-profile.xml for Tizen <= 4.0 TVs ("Permit to install applications"), then push signed package and install.
@@ -808,6 +809,12 @@ public sealed partial class InstallerWorkflow
         catch (OperationCanceledException)
         {
             Emit("failed", 0, "Install cancelled.");
+            throw;
+        }
+        catch (TvShowingException ex)
+        {
+            // Thrown before anything is uploaded. The schedule tries again.
+            Emit("failed", 0, ex.Message);
             throw;
         }
         catch (Exception ex)

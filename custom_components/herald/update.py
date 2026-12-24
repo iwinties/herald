@@ -19,6 +19,9 @@ _LOGGER = logging.getLogger(__name__)
 FIRST_CHECK = 60
 RETRY_INTERVAL = 3600
 CHECK_INTERVAL = 24 * 3600
+# An automatic update waits while Herald shows or plays something. A page or card that never closes can't hold it.
+BUSY_INTERVAL = 600
+BUSY_LIMIT = timedelta(hours=24)
 RELEASE_URL = "https://github.com/iwinties/herald/releases/tag/v{}"
 
 
@@ -41,6 +44,7 @@ class AppUpdate(BoxEntity, UpdateEntity):
         self._revision = 0
         self._next_check = None
         self._outcome = None
+        self._waiting_since = None
 
     def _automatic_settings(self):
         box = self.coordinator
@@ -97,7 +101,7 @@ class AppUpdate(BoxEntity, UpdateEntity):
             return
         self._settings = settings
         self._revision += 1
-        self._release = self._outcome = None
+        self._release = self._outcome = self._waiting_since = None
         if self._timer:
             self._timer()
             self._timer = None
@@ -146,7 +150,8 @@ class AppUpdate(BoxEntity, UpdateEntity):
             if not current:
                 outcome = "attention"
                 return
-            target = await adb_updater.async_latest_apk(self.hass, edition)
+            waiting = self._waiting_since
+            target = self._release if waiting else await adb_updater.async_latest_apk(self.hass, edition)
             if not authorized() or self._install_lock.locked():
                 return
             self._release = target
@@ -157,10 +162,17 @@ class AppUpdate(BoxEntity, UpdateEntity):
                 # Home Assistant's update entity tracks the user's skipped version.
                 outcome = "skipped"
             elif still_allowed():
-                await self._install(target.version, edition, automatic_allowed=still_allowed)
+                # One TV at a time, so an alert during an update still reaches the others.
+                async with self.hass.data[DOMAIN].setdefault("adb_update_lock", asyncio.Lock()):
+                    await self._install(
+                        target.version, edition, automatic_allowed=still_allowed,
+                        wait_while_busy=not waiting or dt_util.utcnow() - waiting < BUSY_LIMIT,
+                    )
                 outcome = "updated"
         except adb_updater.AdbUpdateError as exc:
-            if exc.code not in ("download_failed", "adb_connect_failed", "identity_mismatch", "update_changed"):
+            if exc.code == "tv_busy":
+                outcome = "waiting"
+            elif exc.code not in ("download_failed", "adb_connect_failed", "identity_mismatch", "update_changed"):
                 outcome = "attention"
             if authorized() and exc.code in ("adb_connect_failed", "adb_auth_required"):
                 await self.coordinator.async_note_adb(exc)
@@ -170,7 +182,11 @@ class AppUpdate(BoxEntity, UpdateEntity):
         finally:
             if authorized():
                 self._outcome = outcome
-                self._schedule(RETRY_INTERVAL if outcome == "retry" else CHECK_INTERVAL)
+                if outcome == "waiting":
+                    self._waiting_since = self._waiting_since or dt_util.utcnow()
+                elif outcome != "retry":
+                    self._waiting_since = None
+                self._schedule({"retry": RETRY_INTERVAL, "waiting": BUSY_INTERVAL}.get(outcome, CHECK_INTERVAL))
                 self.async_write_ha_state()
 
     def _is_independently_versioned(self) -> bool:
@@ -243,7 +259,7 @@ class AppUpdate(BoxEntity, UpdateEntity):
         except adb_updater.AdbUpdateError as exc:
             raise HomeAssistantError(exc.message) from None
 
-    async def _install(self, target_version, configured_edition, *, automatic_allowed=None):
+    async def _install(self, target_version, configured_edition, *, automatic_allowed=None, wait_while_busy=False):
         opts = self.coordinator.entry.options or {}
         release = self._release
         async with self._install_lock:
@@ -269,6 +285,7 @@ class AppUpdate(BoxEntity, UpdateEntity):
                     progress_cb=_on_progress,
                     release_tag=release.tag if release and target_version == release.version else None,
                     automatic_allowed=automatic_allowed,
+                    wait_while_busy=wait_while_busy,
                 )
                 await self.coordinator.async_note_adb()
                 await self.coordinator.async_refresh()

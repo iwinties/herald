@@ -72,7 +72,7 @@ final class AnnounceSpec {
         if (doc.containsKey("request_id") && !CardSpec.key(doc.get("request_id"))) throw CardSpec.bad("request id");
         requestId = (String) doc.get("request_id");
         if (audio != null && audio.length > 2097152) throw new Api.Failure(413, "audio too large");
-        text = derived ? SpokenCards.spokenText(owner.title, owner.message)
+        text = derived ? SpokenCards.spokenText(owner.spoken(owner.title), owner.spoken(owner.message))
                 : trimmed == null ? null : SpokenCards.cut(trimmed, 500);
         if (spokenCard && !owner.idGiven && requestId != null) owner = owner.withId(requestId);
         card = spokenCard ? owner.silent() : nested;

@@ -53,6 +53,12 @@ final class TickerText extends TextView {
         line = null;
         this.start = 0;
     }
+    /** New digits in the same text. The scroll goes on where it is. */
+    void swap(CharSequence text) {
+        long kept = start;
+        setText(text);
+        start = kept;
+    }
     @Override public void setTypeface(android.graphics.Typeface face) {
         super.setTypeface(face);
         line = null;

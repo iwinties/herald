@@ -8,6 +8,9 @@ import { isPreviousHeraldHook } from "../transport/ssh_transport.mjs";
 import { DEFAULT_RELEASE_REPO } from "../transport/release_client.mjs";
 
 const HOUR = 3_600_000;
+// An update waits while Herald shows or plays something, but a page or card that never closes can't hold it forever.
+const BUSY_RETRY = HOUR / 6;
+const BUSY_LIMIT = 24 * HOUR;
 // Waits after startup attempts one to four. The fifth starts the cooldown.
 const RECOVERY_DELAYS = [60_000, 60_000, 120_000, 240_000];
 // Older receivers treat every launch as a press of the Home icon and open Settings.
@@ -28,6 +31,9 @@ function newer(a, b) {
 }
 function blocked(message) {
   throw Object.assign(new Error(message), { code: "UPDATE_BLOCKED", statusCode: 409 });
+}
+function waitForIdle() {
+  throw Object.assign(new Error("Herald is showing or playing something on this TV."), { code: "TV_SHOWING" });
 }
 function hostIdentity(workflow, target) {
   if (!target.saved) blocked("Select a saved TV with Herald installed.");
@@ -203,6 +209,15 @@ export class AutomaticUpdates {
     }
   }
 
+  // Older receivers don't report busy, and an unreachable one shows nothing that can be cut off.
+  async waitWhileBusy(target, r) {
+    if (r.waitingSince && this.now() - r.waitingSince >= BUSY_LIMIT) return;
+    const w = this.workflow;
+    const port = target.heraldPort ?? w.probeOptions.heraldPort ?? 7979;
+    const probe = await w.probeHeraldReceiverFn(target.host, { port, timeoutMs: 1500 });
+    if (probe.ok && probe.busy === true) waitForIdle();
+  }
+
   async check(tv, r) {
     const w = this.workflow;
     if (!isOfficialRepo(w.defaultRepo) || !versionOK(r.version)) blocked("Verify update settings.");
@@ -229,6 +244,7 @@ export class AutomaticUpdates {
 
     if (this.stopping || w.store.readUpdateSettings(tv)?.consent !== r.consent) blocked("Update cancelled.");
 
+    await this.waitWhileBusy(target, r);
     // install() holds the manual job lock while downloading, validating and writing.
     // Allow an offline opt-out even while a fetch is in flight.
     const result = await w.update({ tv, launch: false, automatic: {
@@ -237,6 +253,7 @@ export class AutomaticUpdates {
         if (this.stopping || pkg.id !== HERALD_APP_ID || pkg.profileKind !== "overlay" || pkg.version !== candidate ||
             (await installed(w, resolved, r.pin)) !== current || w.store.readUpdateSettings(tv)?.consent !== r.consent ||
             this.stopping || identity(w, resolved) !== r.pin) blocked("TV, consent or package changed during update.");
+        await this.waitWhileBusy(target, r);
       },
     } });
     if (!result.install.ok) blocked("Installation did not complete.");
@@ -364,6 +381,8 @@ export class AutomaticUpdates {
         // Never persist raw transport errors, credentials, download URLs or console output.
         if (err.code === "UPDATE_REPAIR_REQUIRED") {
           outcome = { status: "repair", version: err.installedVersion };
+        } else if (err.code === "TV_SHOWING") {
+          outcome = { status: "waiting", verifyPending: r.status === "pending" || r.verifyPending === true };
         } else if (ATTENTION_ERRORS.has(err.code)) {
           outcome = { status: "attention" };
         } else if (r.status === "pending" || r.verifyPending) {
@@ -376,8 +395,11 @@ export class AutomaticUpdates {
       // An access failure can interrupt verification. Resume it after access returns.
       const verifyPending = outcome.verifyPending === true ||
         (outcome.status === "attention" && (r.status === "pending" || r.verifyPending === true));
-      await store.writeUpdateSettings(tv, { ...r, ...outcome, lastCheck: now, verifyPending,
-        nextCheck: now + (outcome.status === "retry" ? HOUR : 24 * HOUR) }, r);
+      const waitingSince = outcome.status === "waiting" ? r.waitingSince ?? now
+        : outcome.status === "retry" ? r.waitingSince : undefined;
+      const wait = { waiting: BUSY_RETRY, retry: HOUR }[outcome.status] ?? 24 * HOUR;
+      await store.writeUpdateSettings(tv, { ...r, ...outcome, lastCheck: now, verifyPending, waitingSince,
+        nextCheck: now + wait }, r);
     }
   }
 

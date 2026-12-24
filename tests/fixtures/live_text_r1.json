@@ -1,0 +1,70 @@
+{
+  "about": "Live text in cards (PLAN-20261223-pipup-ideas T12-T14). Every receiver runs these cases; check_live_text.py holds the reference rules.",
+  "parse": [
+    {"card": {}, "ok": true},
+    {"card": {"live_text": true}, "ok": true},
+    {"card": {"live_text": false}, "ok": true},
+    {"card": {"live_text": true, "countdown_until": 0}, "ok": true},
+    {"card": {"live_text": true, "countdown_until": 1798027200}, "ok": true},
+    {"card": {"live_text": true, "countdown_until": 4102444800}, "ok": true},
+    {"card": {"live_text": true, "countdown_until": 4102444801}, "ok": false, "error": "bad countdown_until"},
+    {"card": {"live_text": true, "countdown_until": -1}, "ok": false, "error": "bad countdown_until"},
+    {"card": {"live_text": true, "countdown_until": 1798027200.5}, "ok": false, "error": "bad countdown_until"},
+    {"card": {"live_text": true, "countdown_until": "1798027200"}, "ok": false, "error": "bad countdown_until"},
+    {"card": {"live_text": true, "countdown_until": null}, "ok": false, "error": "bad countdown_until"},
+    {"card": {"countdown_until": 1798027200}, "ok": false, "error": "bad countdown_until"},
+    {"card": {"live_text": false, "countdown_until": 1798027200}, "ok": false, "error": "bad countdown_until"},
+    {"card": {"live_text": "true"}, "ok": false, "error": "bad live_text"},
+    {"card": {"live_text": 1}, "ok": false, "error": "bad live_text"},
+    {"card": {"live_text": null}, "ok": false, "error": "bad live_text"}
+  ],
+  "remaining": [
+    {"now_ms": 1000000, "countdown_until": 1010, "closes_ms": null, "seconds": 10},
+    {"now_ms": 1000001, "countdown_until": 1010, "closes_ms": null, "seconds": 10},
+    {"now_ms": 1000999, "countdown_until": 1010, "closes_ms": null, "seconds": 10},
+    {"now_ms": 1001000, "countdown_until": 1010, "closes_ms": null, "seconds": 9},
+    {"now_ms": 1000000, "countdown_until": 1010, "closes_ms": 1003000, "seconds": 10},
+    {"now_ms": 1000000, "countdown_until": null, "closes_ms": 1003000, "seconds": 3},
+    {"now_ms": 1000500, "countdown_until": null, "closes_ms": 1003000, "seconds": 3},
+    {"now_ms": 1003000, "countdown_until": null, "closes_ms": 1003000, "seconds": 0},
+    {"now_ms": 1020000, "countdown_until": 1010, "closes_ms": null, "seconds": 0},
+    {"now_ms": 1000000, "countdown_until": 0, "closes_ms": 1003000, "seconds": 0},
+    {"now_ms": 1000000, "countdown_until": null, "closes_ms": null, "seconds": null}
+  ],
+  "render": [
+    {"text": "Dishwasher done", "clock": "16:05", "remaining": 10, "out": "Dishwasher done"},
+    {"text": "It is {clock}", "clock": "16:05", "remaining": null, "out": "It is 16:05"},
+    {"text": "It is {clock}", "clock": "4:05 PM", "remaining": null, "out": "It is 4:05 PM"},
+    {"text": "Closes in {remaining}", "clock": "16:05", "remaining": 9, "out": "Closes in 0:09"},
+    {"text": "Closes in {remaining}", "clock": "16:05", "remaining": 60, "out": "Closes in 1:00"},
+    {"text": "{remaining} left", "clock": "16:05", "remaining": 754, "out": "12:34 left"},
+    {"text": "{remaining} left", "clock": "16:05", "remaining": 3600, "out": "1:00:00 left"},
+    {"text": "{remaining} left", "clock": "16:05", "remaining": 86399, "out": "23:59:59 left"},
+    {"text": "{remaining} left", "clock": "16:05", "remaining": 86400, "out": "1d 0h left"},
+    {"text": "{remaining} left", "clock": "16:05", "remaining": 100000, "out": "1d 3h left"},
+    {"text": "{remaining}", "clock": "16:05", "remaining": 0, "out": "0:00"},
+    {"text": "Open {remaining}", "clock": "16:05", "remaining": null, "out": "Open "},
+    {"text": "{clock} and {clock}, {remaining}", "clock": "09:30", "remaining": 5, "out": "09:30 and 09:30, 0:05"},
+    {"text": "{Clock} {remaining_s} {clock", "clock": "09:30", "remaining": 5, "out": "{Clock} {remaining_s} {clock"},
+    {"text": "", "clock": "09:30", "remaining": 5, "out": ""}
+  ],
+  "widest": [
+    {"text": "It is {clock}", "clock": "16:05", "remaining": null, "digit": "8", "out": "It is 88:88"},
+    {"text": "It is {clock}", "clock": "4:05 PM", "remaining": null, "digit": "8", "out": "It is 88:88 PM"},
+    {"text": "Room 12: {remaining}", "clock": "16:05", "remaining": 754, "digit": "8", "out": "Room 12: 88:88"},
+    {"text": "{remaining}", "clock": "16:05", "remaining": 9, "digit": "8", "out": "8:88"},
+    {"text": "{remaining}", "clock": "16:05", "remaining": 3600, "digit": "8", "out": "8:88:88"},
+    {"text": "{remaining}", "clock": "16:05", "remaining": 86399, "digit": "8", "out": "88:88:88"},
+    {"text": "{remaining}", "clock": "16:05", "remaining": 86400, "digit": "8", "out": "88:88:88"},
+    {"text": "{remaining}", "clock": "16:05", "remaining": 9000000, "digit": "8", "out": "88:88:88"},
+    {"text": "{remaining}", "clock": "16:05", "remaining": 9040000, "digit": "8", "out": "888d 88h"},
+    {"text": "Open {remaining}", "clock": "16:05", "remaining": null, "digit": "8", "out": "Open "}
+  ],
+  "spoken": [
+    {"text": "Laundry done at {clock}", "out": "Laundry done at"},
+    {"text": "Oven {remaining} left", "out": "Oven left"},
+    {"text": "{clock} Dinner", "out": "Dinner"},
+    {"text": "{remaining}", "out": ""},
+    {"text": "Two  spaces stay", "out": "Two  spaces stay"}
+  ]
+}

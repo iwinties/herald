@@ -15,7 +15,7 @@ import android.graphics.drawable.Drawable;
 /** Pro faces, drawn inside the original action hit area. Also used by floating icons. */
 final class ButtonFace extends Drawable {
     private final String finish;
-    private final int fill, text, contrast, line, ring;
+    private final int fill, text, contrast, line, ring, border, edge;
     private final float radius;
     private final boolean selected, strong;
     private final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -25,16 +25,20 @@ final class ButtonFace extends Drawable {
     private int alpha = 255;
 
     ButtonFace(String finish, int fill, int text, float radius, int line, int focusLine,
-            String focusRing, boolean selected) {
+            String focusRing, boolean selected, int border, Integer edge) {
         this.finish = finish;
         this.fill = fill;
         this.text = text;
         this.radius = radius;
         this.line = line;
         this.selected = selected;
-        strong = !"normal".equals(focusRing);
-        ring = selected ? (strong ? focusLine : line) : 0;
-        contrast = Color.luminance(fill) > .179f ? Color.BLACK : Color.WHITE;
+        this.border = selected ? 0 : border;
+        this.edge = edge == null ? 0 : edge;
+        boolean ownRing = selected && edge != null;
+        strong = ownRing || !"normal".equals(focusRing);
+        int width = "normal".equals(focusRing) ? line : focusLine;
+        ring = selected ? (ownRing ? Math.max(width, border) : width) : 0;
+        contrast = ownRing ? edge : Color.luminance(fill) > .179f ? Color.BLACK : Color.WHITE;
         pen.setStrokeJoin(Paint.Join.ROUND);
     }
 
@@ -102,7 +106,7 @@ final class ButtonFace extends Drawable {
         Rect bounds = getBounds();
         if (alpha == 0 || bounds.isEmpty()) return;
         float opacity = Color.alpha(fill)/255f;
-        if (opacity == 0 && !selected) return;
+        if (opacity == 0 && !selected && border == 0) return;
         int saved = canvas.save();
         canvas.translate(bounds.left,bounds.top);
         canvas.clipPath(outline);
@@ -150,6 +154,7 @@ final class ButtonFace extends Drawable {
                 }
                 break;
         }
+        if (border > 0) edge(canvas, edge, 1, border);
         if (selected) {
             if (strong) edge(canvas, SurfaceStyle.focusBackingColor(contrast), 1, ring + Math.max(2,ring/3));
             edge(canvas,contrast,strong ? 1 : .85f,ring);

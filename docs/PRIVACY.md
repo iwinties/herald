@@ -118,7 +118,7 @@ On Android 12 or later, Herald asks for **Nearby devices** when you turn this on
 
 ## What others on the network can see
 
-While Herald is receiving, devices on your network can discover the service and port. Even before pairing, anyone who can reach `GET /v1/info` over HTTPS can read the TV’s name, identifier, model, version, pairing availability and public certificate fingerprints. This request needs no code or token.
+While Herald is receiving, devices on your network can discover the service and port. Even before pairing, anyone who can reach `GET /v1/info` over HTTPS can read the TV’s name, identifier, model, version, pairing availability and public certificate fingerprints. They can also read `busy`, which says whether Herald itself is showing a card, camera, HUD or pairing code or playing a sound, so updates can wait. It never says what is shown, whether the TV is on or whether another app is playing. This request needs no code or token.
 
 Compare the certificate fingerprint on the TV before pairing a client. The native API uses HTTPS. Full-access clients can send cards and announcements, read status and settings, and receive events such as button presses. On every platform, five wrong pairing codes or secrets start a 60-second lockout.
 
@@ -126,8 +126,8 @@ Compare the certificate fingerprint on the TV before pairing a client. The nativ
 |---|---|---|
 | **Android TV and Google TV** | Overlay permission. Optional Accessibility, Usage Access and Notification Access on the Remote shortcut edition or the add-on, as described below. Google Play billing on the Play edition. | No `QUERY_ALL_PACKAGES`, no `REQUEST_INSTALL_PACKAGES`, no screen reading, no notification text. |
 | **Amazon Fire TV** | The same as Android TV. Overlay access and Accessibility are granted over local ADB when the TV has no settings screen for them. | No Amazon In-App Purchasing and no Amazon account data. |
-| **Samsung Tizen** | Local storage for its identity, settings, client token hashes, caches and the free Look import receipt. Samsung TV control for the app list and launch where the TV allows it. | No Android permissions, no Apple Bluetooth (ANCS) alerts, no contact with Samsung servers. The installer, not the TV, holds your Samsung certificate. |
-| **LG webOS** | A local Node.js service with the same stored data. TV control where the TV’s permissions allow it, and remote keys only on rooted TVs. | No Android permissions and no Apple Bluetooth (ANCS) alerts. Developer Mode renewal runs in the installer, not on the TV. |
+| **Samsung Tizen** | Local storage for its identity, settings, client token hashes, caches and the free Look import receipt. Samsung TV control for the app list and launch where the TV allows it. What an app says it is playing (title, artist, series, season and episode) and the volume. Full-access clients can read these, and there is no separate switch. | No Android permissions, no Apple Bluetooth (ANCS) alerts, no contact with Samsung servers. The installer, not the TV, holds your Samsung certificate. |
+| **LG webOS** | A local Node.js service with the same stored data. TV control where the TV’s permissions allow it, and remote keys only on rooted TVs. What an app says it is playing (title and artist) and the volume. Full-access clients can read these, and there is no separate switch. Guest mode hides the title and artist. | No Android permissions and no Apple Bluetooth (ANCS) alerts. Developer Mode renewal runs in the installer, not on the TV. |
 
 Samsung and LG TVs keep a small receipt for a free API import (`_look_import`, the Look ID, first save time and a style hash) in their settings, including after the Look is deleted. The 24-hour edit window starts at the first successful save. Local copies of Free Looks use storage without spending an import.
 
@@ -135,10 +135,11 @@ Samsung and LG TVs keep a small receipt for a free API import (`_look_import`, t
 
 Full-access clients can list apps the TV can launch. Herald uses targeted Android `<queries>` intent filters and never requests `QUERY_ALL_PACKAGES`. With Pro, clients can open apps and deep links or send media and volume commands.
 
-The Remote shortcut edition offers two optional permissions. Standard and Google Play omit both.
+The Remote shortcut edition offers three optional permissions. Standard and Google Play omit them.
 
 - **Usage Access** (`GET_USAGE_STATS`) lets Herald read the current app’s package and label while the screen is on and share them with full-access clients.
 - **Notification Access** lets Herald use Android’s `MediaSessionManager` to report active `MediaSession` details and compressed artwork to paired clients. The TV app uses this permission only for media sessions. It never reads, stores or sends personal notification text.
+- **Watch Next** (`READ_TV_LISTINGS`) is off until you grant it with ADB. Herald then reads the TV’s Watch Next list, at most every 30 seconds while the screen is on, and keeps only rows from the last 24 hours in memory. For the app on screen it shares the title, series, season, episode, length, position and picture address with full-access clients. Nothing goes anywhere else. To turn it off, run `adb shell pm revoke co.tbrkr.herald android.permission.READ_TV_LISTINGS`.
 
 ### Servers you choose
 
@@ -308,7 +309,7 @@ Neither layer records camera names, Home Assistant entity IDs, card IDs, stream 
 
 The installers run on your Home Assistant host or your own computer. They communicate with the TV over your local network. For automatic updates they check the official Herald releases on GitHub and verify package checksums before installation.
 
-**[Automatic TV updates](SETUP.md#automatic-tv-updates)** are on by default (since Samsung installer `0.1.1` and LG installer `0.1.2`; current releases **Samsung `0.1.3`** and **LG `0.1.8`** also warn before any removal or reinstall) for eligible new and existing installations. The Samsung installer uses local discovery to match running Herald receivers with saved signing profiles. The LG installer checks saved TVs with verified SSH host keys. The installer checks GitHub daily for compatible packages, including published prereleases. GitHub receives ordinary requests from the installer host. The installer retries unavailable TVs after an hour.
+**[Automatic TV updates](SETUP.md#automatic-tv-updates)** are on by default (since Samsung installer `0.1.1` and LG installer `0.1.2`; current releases **Samsung `0.1.4`** and **LG `0.1.9`** also warn before any removal or reinstall) for eligible new and existing installations. The Samsung installer uses local discovery to match running Herald receivers with saved signing profiles. The LG installer checks saved TVs with verified SSH host keys. The installer checks GitHub daily for compatible packages, including published prereleases. GitHub receives ordinary requests from the installer host. The installer retries unavailable TVs after an hour.
 
 The TV address, installed version, schedule and check result stay on the installer host. Samsung also stores the TV identifier, receiver certificate fingerprint and signing profile name. LG stores a fingerprint of the saved SSH connection. **Turn off** stops updates and clears the schedule. To remember your choice, Samsung retains the TV address and identifier, and LG retains an off setting with the saved TV. The signing profile or saved SSH connection remains available for manual use.
 

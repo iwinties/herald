@@ -1,0 +1,260 @@
+blueprint:
+  name: "Herald · Appliance finished"
+  description: >-
+    Show a card when your washing machine, dryer or dishwasher is done. A smart plug or
+    another power sensor shows when it runs. First create a toggle helper for this
+    appliance under **Settings → Devices & services → Helpers**. It remembers a running
+    cycle, also when Home Assistant restarts. Works with Herald Free.
+  domain: automation
+  source_url: https://github.com/iwinties/herald/blob/main/blueprints/automation/herald/appliance_finished.yaml
+  input:
+    power_sensor:
+      name: Power sensor
+      description: The power the appliance uses now, in watts.
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+              device_class: power
+    running_helper:
+      name: Running helper
+      description: >-
+        A toggle helper that only this automation uses. It is on while the appliance runs.
+      selector:
+        entity:
+          filter:
+            - domain: input_boolean
+    target_tvs:
+      name: Herald TVs
+      description: Leave blank for all connected TVs.
+      default: []
+      selector:
+        device:
+          integration: herald
+          multiple: true
+    card_title:
+      name: Title
+      default: Washing machine
+      selector:
+        text: {}
+    card_message:
+      name: Message
+      default: The laundry is done.
+      selector:
+        text: {}
+    card_icon:
+      name: Icon
+      default: mdi:washing-machine
+      selector:
+        icon: {}
+    card_duration:
+      name: Show the card for
+      default: 30
+      selector:
+        number: {min: 5, max: 300, step: 5, unit_of_measurement: s}
+    detection:
+      name: When it runs and when it is done
+      icon: mdi:flash
+      collapsed: true
+      input:
+        start_power:
+          name: Start above
+          description: Keep this higher than the power at the end.
+          default: 10
+          selector:
+            number: {min: 0.5, max: 3000, step: 0.5, mode: box, unit_of_measurement: W}
+        start_time:
+          name: Start after
+          description: The appliance runs once the power stayed above the start power this long.
+          default: {minutes: 1}
+          selector:
+            duration: {}
+        end_power:
+          name: Done below
+          description: Set this a little above what the appliance uses in standby.
+          default: 5
+          selector:
+            number: {min: 0.5, max: 3000, step: 0.5, mode: box, unit_of_measurement: W}
+        end_time:
+          name: Done after
+          description: >-
+            The appliance is done once the power stayed below that value this long. Choose
+            more time if the card appears during a pause in the program.
+          default: {minutes: 3}
+          selector:
+            duration: {}
+    tv_power:
+      name: Turn the TV on
+      icon: mdi:television
+      collapsed: true
+      input:
+        turn_on:
+          name: Turn the TV on for the card
+          description: When this is off, a TV with its screen off stays off.
+          default: false
+          selector:
+            boolean: {}
+        turn_off:
+          name: Turn the TV off afterwards
+          description: >-
+            Only when the card turned the TV on and nobody used the TV since. This has no
+            effect while the card repeats.
+          default: false
+          selector:
+            boolean: {}
+    reminders:
+      name: Repeat the card
+      icon: mdi:repeat
+      collapsed: true
+      input:
+        repeat_card:
+          name: Repeat until someone selects Done
+          default: false
+          selector:
+            boolean: {}
+        repeat_minutes:
+          name: Repeat every
+          default: 10
+          selector:
+            number: {min: 1, max: 120, unit_of_measurement: min}
+        repeat_times:
+          name: Repeat at most
+          description: The repeats also end when the next cycle starts.
+          default: 6
+          selector:
+            number: {min: 1, max: 24, unit_of_measurement: times}
+
+# A press of Done or a new cycle replaces a run that still repeats the card.
+mode: restart
+max_exceeded: silent
+
+trigger_variables:
+  running_helper: !input running_helper
+  card_id: "{{ 'bp_done_' ~ running_helper.split('.')[1][:50] }}"
+
+variables:
+  target_devices: !input target_tvs
+  card_title: !input card_title
+  card_message: !input card_message
+  card_icon: !input card_icon
+  card_duration: !input card_duration
+  turn_on: !input turn_on
+  turn_off: !input turn_off
+  repeat_card: !input repeat_card
+  repeat_times: !input repeat_times
+
+triggers:
+  - trigger: numeric_state
+    entity_id: !input power_sensor
+    above: !input start_power
+    for: !input start_time
+    id: started
+  - trigger: numeric_state
+    entity_id: !input power_sensor
+    below: !input end_power
+    for: !input end_time
+    id: finished
+  # The power can already be low when Home Assistant starts. Then it doesn't cross the limit again.
+  - trigger: homeassistant
+    event: start
+    id: restarted
+  - trigger: event
+    event_type: herald_event
+    event_data:
+      type: card.button
+      id: "{{ card_id }}"
+      button: done
+    id: confirmed
+
+conditions:
+  - or:
+      - condition: trigger
+        id: confirmed
+      - and:
+          - condition: trigger
+            id: started
+          - condition: state
+            entity_id: !input running_helper
+            state: "off"
+      - and:
+          - condition: trigger
+            id: [finished, restarted]
+          - condition: state
+            entity_id: !input running_helper
+            state: "on"
+          - condition: numeric_state
+            entity_id: !input power_sensor
+            below: !input end_power
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: started
+        sequence:
+          - action: input_boolean.turn_on
+            target:
+              entity_id: !input running_helper
+      - conditions:
+          - condition: trigger
+            id: confirmed
+        sequence:
+          - stop: Done was selected on a TV
+    default:
+      - if:
+          - condition: trigger
+            id: restarted
+        then:
+          # Ends early when the appliance runs again or the sensor is lost. The finished trigger takes over then.
+          - wait_for_trigger:
+              - trigger: numeric_state
+                entity_id: !input power_sensor
+                above: !input end_power
+              - trigger: state
+                entity_id: !input power_sensor
+                to: [unavailable, unknown]
+            timeout: !input end_time
+            continue_on_timeout: true
+      - or:
+          - not:
+              - condition: trigger
+                id: restarted
+          - and:
+              - condition: state
+                entity_id: !input running_helper
+                state: "on"
+              - condition: numeric_state
+                entity_id: !input power_sensor
+                below: !input end_power
+      # First the helper, so a TV that doesn't answer never leads to a second announcement.
+      - action: input_boolean.turn_off
+        target:
+          entity_id: !input running_helper
+      - repeat:
+          count: "{{ 1 + (repeat_times | int if repeat_card else 0) }}"
+          sequence:
+            - if: "{{ repeat.index > 1 }}"
+              then:
+                - delay:
+                    minutes: !input repeat_minutes
+            - action: herald.show_card
+              continue_on_error: true
+              data: >-
+                {% set d = {
+                  'id': card_id,
+                  'icon': card_icon | string,
+                  'title': card_title | string,
+                  'message': card_message | string,
+                  'style': {'duration': card_duration | int},
+                  'buttons': [{'id': 'done', 'label': 'Done'}]
+                } %}
+                {% if target_devices | length > 0 %}
+                  {% set d = dict(d, device_id=target_devices) %}
+                {% endif %}
+                {% if turn_on %}
+                  {% set d = dict(d, wake=true) %}
+                  {% if turn_off and not repeat_card %}
+                    {% set d = dict(d, turn_off_after=true) %}
+                  {% endif %}
+                {% endif %}
+                {{ d }}

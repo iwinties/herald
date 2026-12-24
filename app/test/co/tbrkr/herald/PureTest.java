@@ -42,7 +42,7 @@ public final class PureTest {
     static File testRoot;
     public static void main(String[] args) throws Exception {
         testRoot = Files.createTempDirectory("herald-fixtures").toFile();
-        try { hudFocusTrace(); webCardRules(); focusReachTrace(); panelTrace(); editorTrace(); placementTrace(); viewingTrace(); settingsShowcase(); usageReporter(); runTests(); } finally { deleteTree(testRoot); }
+        try { hudFocusTrace(); webCardRules(); lookFieldRules(); liveTextRules(); wakeRules(); focusReachTrace(); panelTrace(); editorTrace(); placementTrace(); viewingTrace(); settingsShowcase(); usageReporter(); runTests(); } finally { deleteTree(testRoot); }
     }
 
     private static int[] box(Object value) {
@@ -726,6 +726,257 @@ public final class PureTest {
         check(!preview[0] && tv.cards.interruptsSettings(), "real card closes preview on arrival");
         eq("arrival", tv.cards.showing().get(0).spec.id, "alert stays visible after preview closes");
         System.out.println("PASS settings-only showcase cadence, exclusions, live interruption and durable dismissal");
+    }
+
+    /** A clock and countdown in card text, the cases Samsung and LG follow too (tests/fixtures/check_live_text.py). */
+    @SuppressWarnings("unchecked")
+    private static void liveTextRules() throws Exception {
+        File dir = new File(System.getProperty("herald.fixtures", "tests/fixtures"));
+        Map<String,Object> doc = Json.parse(Files.readString(new File(dir, "live_text_r1.json").toPath()));
+        Fake tv = new Fake();
+        int cases = 0;
+        for (Map<String,Object> c : (List<Map<String,Object>>)doc.get("parse")) {
+            Map<String,Object> card = Json.fields("title", "Left {remaining}");
+            card.putAll((Map<String,Object>)c.get("card"));
+            Reply reply = tv.route("POST", "cards", card);
+            if (Boolean.TRUE.equals(c.get("ok"))) ok(reply);
+            else error(reply, 400, (String)c.get("error"));
+            cases++;
+        }
+        for (Map<String,Object> c : (List<Map<String,Object>>)doc.get("remaining")) {
+            Object until = c.get("countdown_until"), closes = c.get("closes_ms"), want = c.get("seconds");
+            long now = ((Number)c.get("now_ms")).longValue();
+            Long end = LiveText.end(until == null ? null : (Long)((Number)until).longValue(), closes == null ? null : (Long)((Number)closes).longValue());
+            Long left = LiveText.seconds(now, end);
+            eq(want == null ? null : (Long)((Number)want).longValue(), left, "seconds left " + c);
+            // The next tick is exactly when the shown number changes.
+            long wait = LiveText.next(now, end, true);
+            check(wait >= 1 && wait <= 1000, "tick " + c);
+            if (left != null && left > 0) {
+                eq(left, LiveText.seconds(now + wait - 1, end), "same until the tick " + c);
+                eq((Long)(left - 1), LiveText.seconds(now + wait, end), "one less at the tick " + c);
+            }
+            cases++;
+        }
+        for (Map<String,Object> c : (List<Map<String,Object>>)doc.get("render")) {
+            Long left = c.get("remaining") == null ? null : (Long)((Number)c.get("remaining")).longValue();
+            eq(c.get("out"), LiveText.render((String)c.get("text"), (String)c.get("clock"), LiveText.remaining(left)), "live text " + c);
+            cases++;
+        }
+        for (Map<String,Object> c : (List<Map<String,Object>>)doc.get("widest")) {
+            Long left = c.get("remaining") == null ? null : (Long)((Number)c.get("remaining")).longValue();
+            String digit = (String)c.get("digit");
+            eq(c.get("out"), LiveText.render((String)c.get("text"), LiveText.wideClock((String)c.get("clock"), digit),
+                    LiveText.wideRemaining(left, digit)), "reserved room " + c);
+            cases++;
+        }
+        for (Map<String,Object> c : (List<Map<String,Object>>)doc.get("spoken")) {
+            eq(c.get("out"), LiveText.spoken((String)c.get("text")), "spoken " + c);
+            cases++;
+        }
+        check(cases >= 50, "live text cases " + cases);
+        eq(60000L - 123L, LiveText.next(120123L, null, false), "a clock alone waits for the next minute");
+        // Line breaks belong to the widest text: "Ready at 88:88 or" + "in 88:88 minutes".
+        eq("Ready at {clock} or\nin {remaining} minutes", LiveText.broken("Ready at {clock} or in {remaining} minutes", "88:88", "88:88", new int[]{18}), "a break stays");
+        eq("{clock}\nand more", LiveText.broken("{clock} and more", "88:88", "", new int[]{6}), "a break after a token");
+        eq("One\nTwo {clock}", LiveText.broken("One\nTwo {clock}", "88:88", "", new int[]{4}), "a written line break is kept once");
+        eq("No break {clock}", LiveText.broken("No break {clock}", "88:88", "", new int[0]), "one line");
+        // Speech leaves the tokens out, and a card without live_text keeps its braces.
+        CardSpec live = new CardSpec(Json.fields("title", "Done at {clock}", "live_text", true), tv.settings);
+        CardSpec plain = new CardSpec(Json.fields("title", "Done at {clock}"), tv.settings);
+        eq("Done at", live.spoken(live.title), "spoken live title");
+        eq("Done at {clock}", plain.spoken(plain.title), "spoken plain title");
+    }
+
+    /** A card with wake: true turns the TV on, but only when it would really show. */
+    private static void wakeRules() throws Exception {
+        Fake f = new Fake();
+        f.wakeable = true;
+        f.screen = false;
+        f.cards.screen(false);
+        // Two cards, one start. Both show with their full time once the screen is on.
+        f.post("door", "wake", true, "category", "doorbell");
+        f.post("wash", "wake", true, "category", "info");
+        state(f, "door", "waiting", null);
+        state(f, "wash", "waiting", null);
+        eq(1, f.wakes, "one start for two cards");
+        f.now += 3000;
+        f.screen = true;
+        f.cards.tick();
+        state(f, "door", "showing", null);
+        state(f, "wash", "showing", null);
+        f.attach();
+        eq((long) (int) f.cards.showing().get(0).spec.style.fields.get("duration"), f.cards.rows().get(0).get("remaining_s"), "full time after the wake");
+        f.post("on", "wake", true, "category", "media");
+        eq(1, f.wakes, "no start while the screen is on");
+        f.cards.clear(Json.fields("all", true));
+
+        // The screen stays off: a second try after 10 seconds, the end after 15.
+        f = new Fake();
+        f.wakeable = true;
+        f.screen = false;
+        f.cards.screen(false);
+        f.post("late", "wake", true);
+        f.now += 9999; f.cards.tick();
+        eq(1, f.wakes, "no second start yet");
+        f.now += 1; f.cards.tick();
+        eq(2, f.wakes, "second start");
+        f.now += 4999; f.cards.tick();
+        state(f, "late", "waiting", null);
+        f.now += 1; f.cards.tick();
+        state(f, "late", "skipped", "screen_off");
+        f.now += 60000; f.cards.tick();
+        eq(2, f.wakes, "nothing left to wake for");
+
+        // A card that stays open waits for the screen as before, and never turns it on again after someone turned it off.
+        f.post("alarm", "wake", true, "style", Json.fields("duration", 0));
+        eq(3, f.wakes, "sticky start");
+        f.now += 20000; f.cards.tick(); f.cards.tick();
+        state(f, "alarm", "waiting", null);
+        int before = f.wakes;
+        f.now += 60000; f.cards.tick();
+        eq(before, f.wakes, "a sticky card stops asking");
+        f.screen = true; f.cards.tick();
+        state(f, "alarm", "showing", null);
+        f.post("fresh", "wake", true, "category", "media", "style", Json.fields("duration", 0));
+        f.screen = false; f.cards.tick();
+        f.now += 11000; f.cards.tick();
+        eq(before, f.wakes, "turned off by hand stays off");
+
+        // Cards the TV would not show anyway.
+        for (Object[] row : new Object[][] {
+                {"dnd", Json.fields("display", Json.fields("dnd", true)), Json.fields(), "dnd"},
+                {"night", Json.fields("display", Json.fields("night_start", "00:00", "night_end", "23:59")),
+                        Json.fields("style", Json.fields("night", "hide")), "night"},
+                {"hidden", Json.fields(), Json.fields("style", Json.fields("show_here", false)), "hidden"},
+                {"playing", Json.fields(), Json.fields("style", Json.fields("over_playback", "skip")), "over_playback"}}) {
+            Fake tv = new Fake();
+            tv.wakeable = true;
+            tv.playing = "playing".equals(row[0]);
+            @SuppressWarnings("unchecked") Map<String,Object> patch = (Map<String,Object>) row[1], card = (Map<String,Object>) row[2];
+            if (!patch.isEmpty()) tv.settings.put(patch);
+            tv.screen = false;
+            tv.cards.screen(false);
+            card.putAll(Json.fields("id", "x", "title", "Fixture", "wake", true));
+            tv.cards.post(new CardSpec(card, tv.settings));
+            check("skipped".equals(tv.cards.detail("x").get("state")), row[0] + " is skipped");
+            eq(0, tv.wakes, row[0] + " never turns the TV on");
+        }
+        Fake guest = new Fake();
+        guest.wakeable = true;
+        ok(guest.route("PUT", "viewing", Json.fields("revision", 0, "selection", "guest")));
+        guest.screen = false;
+        guest.cards.screen(false);
+        Map<String,Object> secret = guest.post("secret", "wake", true, "category", "camera", "priority", "normal");
+        eq("skipped privacy", secret.get("state") + " " + secret.get("reason"), "guest mode");
+        eq(0, guest.wakes, "privacy never turns the TV on");
+
+        // Without the overlay permission Home Assistant uses another way.
+        Fake plain = new Fake();
+        eq(false, ok(plain.route("GET", "status", Json.fields())).get("screen_wake_v1"), "no wake support");
+        plain.wakeable = true;
+        eq(true, ok(plain.route("GET", "status", Json.fields())).get("screen_wake_v1"), "wake support");
+        plain.wakeable = false;
+        plain.screen = false;
+        plain.cards.screen(false);
+        plain.post("late", "wake", true);
+        state(plain, "late", "skipped", "screen_off");
+        eq(0, plain.wakes, "nothing to start");
+        error(plain.route("POST", "cards", Json.fields("title", "x", "wake", "yes")), 400, "bad wake");
+        ok(plain.route("POST", "cards", Json.fields("title", "x", "wake", false)));
+        check(new MonitorSpec(Json.fields("streams", List.of("rtsp://cam/1"), "wake", true), plain.settings).streams.get(0).wake, "a camera can wake the TV");
+    }
+
+    /** Exact width and button borders, the cases Samsung and LG follow too (tests/fixtures/check_look_fields.py). */
+    @SuppressWarnings("unchecked")
+    private static void lookFieldRules() throws Exception {
+        File dir = new File(System.getProperty("herald.fixtures", "tests/fixtures"));
+        Map<String,Object> doc = Json.parse(Files.readString(new File(dir, "look_fields_r1.json").toPath()));
+        Map<String,Object> errors = (Map<String,Object>)doc.get("errors");
+        int cases = 0;
+        Fake tv = new Fake();
+        for (Map<String,Object> c : (List<Map<String,Object>>)doc.get("parse")) {
+            Reply reply = tv.route("POST", "cards", Json.fields("title", "Hello", "style", Json.fields((String)c.get("field"), c.get("value"))));
+            if (Boolean.TRUE.equals(c.get("ok"))) ok(reply);
+            else error(reply, 400, (String)errors.get("style"));
+            cases++;
+        }
+        for (Map<String,Object> c : (List<Map<String,Object>>)doc.get("parse_button")) {
+            Reply reply = tv.route("POST", "cards", Json.fields("title", "Hello", "buttons", List.of(Json.fields("id", "open", "label", "Open",
+                    "style", Json.fields((String)c.get("field"), c.get("value"))))));
+            if (Boolean.TRUE.equals(c.get("ok"))) ok(reply);
+            else error(reply, 400, (String)errors.get("button"));
+            cases++;
+        }
+        Style plain = Style.defaults("none", "#FFFFFF", 10, "queue", "medium", "normal");
+        java.util.function.Function<Object,Object> width = v -> plain.merge(Json.fields("width", v), "style").fields.get("width");
+        for (Map<String,Object> c : (List<Map<String,Object>>)doc.get("width")) {
+            int px = LookFields.cardWidth(width.apply(c.get("width")), (String)c.get("layout"), Boolean.TRUE.equals(c.get("fullscreen")), number(c, "screen"));
+            eq(c.get("px") == null ? 0 : number(c, "px"), px, "width " + c);
+            cases++;
+        }
+        for (Map<String,Object> c : (List<Map<String,Object>>)doc.get("smaller")) {
+            eq(c.get("to"), LookFields.smaller(width.apply(c.get("width"))), "smaller " + c);
+            cases++;
+        }
+        for (Map<String,Object> c : (List<Map<String,Object>>)doc.get("line")) {
+            eq(number(c, "px"), LookFields.line((String)c.get("border"), number(c, "height")), "line " + c);
+            cases++;
+        }
+        for (Map<String,Object> c : (List<Map<String,Object>>)doc.get("card")) {
+            Map<String,Object> request = (Map<String,Object>)c.get("request");
+            Style look = c.containsKey("look") ? plain.merge((Map<String,Object>)c.get("look"), "look")
+                    : tv.settings.resolve("general", (String)c.get("look_id"), null);
+            eq(c.get("border"), LookFields.implied(look.merge(request, "style"), request).fields.get("border"), "card " + c);
+            cases++;
+        }
+        for (Map<String,Object> c : (List<Map<String,Object>>)doc.get("button")) {
+            Map<String,Object> request = (Map<String,Object>)c.get("request"), own = (Map<String,Object>)c.get("button");
+            Map<String,Object> style = LookFields.implied(plain.merge((Map<String,Object>)c.get("look"), "look").merge(request, "style"), request).fields;
+            eq(c.get("border"), LookFields.buttonBorder(style, request, own), "button " + c);
+            eq(c.get("color"), String.format("#%08X", LookFields.borderColor(style, own)), "border color " + c);
+            Integer focus = LookFields.focusColor(style, own);
+            eq(c.get("focus_color"), focus == null ? null : String.format("#%08X", focus), "ring color " + c);
+            cases++;
+        }
+
+        // The request's own colour counts end to end, a stored Look's never does, and night takes a quarter off.
+        CardSpec bordered = new CardSpec(Json.fields("title", "Hello", "style", Json.fields("border_color", "#2ECC71")), tv.settings);
+        eq("thin", bordered.style.fields.get("border"), "border colour alone");
+        CardSpec quiet = new CardSpec(Json.fields("title", "Hello", "look", "sidecar"), tv.settings);
+        eq("none", quiet.style.fields.get("border"), "Sidecar keeps no border");
+        int[][] origin = new int[1][2];
+        CardFrame.place("top_right", 1920, 1080, new int[][]{{1901, 200}}, new boolean[]{false}, 0, new int[][]{{0,0,0,0}}, origin, new int[]{3});
+        eq(0, origin[0][0], "a very wide card stays on the screen");
+        for (String key : List.of("width", "button_border", "button_border_color", "button_focus_border_color"))
+            check(!Entitlements.PRO_STYLE_KEYS.contains(key), key + " is free");
+        System.out.println("PASS look fields: " + cases + " shared cases for exact width and button borders");
+    }
+
+    private static int number(Map<String,Object> row, String key) { return ((Number)row.get(key)).intValue(); }
+
+    /** Public busy: Herald's own cards, pairing code and audio. Another app's playback must never show there. */
+    private static void busyInfo() throws IOException {
+        Fake tv = new Fake();
+        eq(false, busy(tv), "nothing to cut off");
+        tv.playing = true;
+        eq(false, busy(tv), "another app's playback stays private");
+        tv.playing = false;
+        tv.speaking = true;
+        eq(true, busy(tv), "Herald speaks");
+        tv.speaking = false;
+        tv.pairingShown = true;
+        eq(true, busy(tv), "pairing code");
+        tv.pairingShown = false;
+        tv.post("arrival", "urgent", true);
+        eq(true, busy(tv), "alert");
+        tv.cards.clear(Json.fields("all", true));
+        eq(false, busy(tv), "alert closed");
+        System.out.println("PASS an update can wait for what Herald shows, without telling what the TV plays");
+    }
+
+    private static Object busy(Fake tv) throws IOException {
+        return Json.parse(tv.request("GET", "/v1/info", "", "").body).get("busy");
     }
 
     private static void usageReporter() {
@@ -1506,6 +1757,7 @@ public final class PureTest {
         focusRingStyle();
         cameraPerfTests();
         tlsTests();
+        busyInfo();
         cameraTls();
         setupTests();
         shortcutStatus();
@@ -5194,7 +5446,7 @@ public final class PureTest {
     // ---- http ----
 
     static void httpNoBody() throws IOException {
-        ByteArrayInputStream in = stream("GET /status HTTP/1.1\r\nHost: 192.168.30.90:5002\r\nAccept: */*\r\n\r\nNEXT");
+        ByteArrayInputStream in = stream("GET /status HTTP/1.1\r\nHost: 10.0.0.90:5002\r\nAccept: */*\r\n\r\nNEXT");
         Http.Request r = Http.readHead(in);
         eq("GET", r.method, "method");
         eq("/status", r.target, "target");
@@ -5686,6 +5938,8 @@ public final class PureTest {
         }
         boolean enabled = true, screen = true, overlay = true, show = true, pairingShown;
         @Override public boolean pairingVisible() { return pairingShown; }
+        boolean speaking;
+        @Override public boolean audioBusy() { return speaking; }
         int paintedConfirmations;
         long now = 1800000000123L;
         String saved, displayed, shownName, paired;
@@ -5881,6 +6135,10 @@ public final class PureTest {
         }
         public boolean screenOn() { return screen; }
         public boolean overlayAllowed() { return overlay; }
+        boolean wakeable;
+        int wakes;
+        @Override public boolean canWake() { return wakeable; }
+        @Override public void wake() { wakes++; }
         public boolean pairingAllowed() { return enabled && settings.pairingAllowed(); }
         final CameraProfiles cameraProfiles = new CameraProfiles(null, json -> {});
         public CameraProfiles cameraProfiles() { return cameraProfiles; }
@@ -5964,7 +6222,7 @@ public final class PureTest {
         eq(Json.fields("ok", true, "app", "herald", "version", "0.1.0", "edition", "standard", "api", 2.0,
                 "tls", true, "cert_sha256", f.certSha256(), "pin_sha256", f.pinSha256(),
                 "id", "device", "name", "Living Room", "model", "model", "pairing", true, "companion_v1", true,
-                "remote_pairing_v1", true),
+                "remote_pairing_v1", true, "busy", false),
                 ok(f.request("GET", "/v1/info", "", "")), "public info");
     }
 
@@ -6411,7 +6669,7 @@ public final class PureTest {
         Map<String, Object> status = ok(f.request("GET", "/v1/status", bearer(f.issue("client")), ""));
         String keys = "ok version api tls_failures id name stream screen_on overlay_allowed battery_exempt tts_ready outputs "
                 + "audio_busy last_audio temp_files sound_playing quiet_seconds cards_visible cards_queued hud_open last_card "
-                + "chips chip_actions_v1 panels_v1 viewing_v1 tours_v1 viewing_mode viewing_source viewing_selection no_safe_slot style_v2 style_v3 gradient_stops_v1 typography_v1 surface_detail_v1 look_motifs_v1 style_v4 floating_icons_v1 button_receipts_v1 shared_replies_v1 style_v5 focus_hold_v1 monitor_select_v1 monitor_motion_v1 max_card_buttons free_card_buttons allowances_v1 monitor_buttons_v1 camera_crop_v1 media_target_v1 active_monitors shortcut_status_v1 media_headers_v1 animated_gif_v1 web_cards_v2 webview_available focus_ring_v1 chip_alt_v1 chip_lit_v1 tv_state_v1 tv_control_v1 remote_pairing_v1 diagnostics_v1 pro pro_source pro_deactivated companion_pro edition video_schemes video_transports clips images settings_revision mqtt ntfy compat event_seq";
+                + "chips chip_actions_v1 panels_v1 viewing_v1 tours_v1 viewing_mode viewing_source viewing_selection no_safe_slot style_v2 style_v3 gradient_stops_v1 typography_v1 surface_detail_v1 look_motifs_v1 style_v4 floating_icons_v1 button_receipts_v1 shared_replies_v1 style_v5 focus_hold_v1 monitor_select_v1 monitor_motion_v1 max_card_buttons free_card_buttons allowances_v1 monitor_buttons_v1 camera_crop_v1 media_target_v1 active_monitors shortcut_status_v1 media_headers_v1 animated_gif_v1 web_cards_v2 webview_available focus_ring_v1 button_border_v1 card_width_v1 live_text_v1 screen_wake_v1 chip_alt_v1 chip_lit_v1 tv_state_v1 tv_control_v1 remote_pairing_v1 diagnostics_v1 pro pro_source pro_deactivated companion_pro edition video_schemes video_transports clips images settings_revision mqtt ntfy compat event_seq";
         eq(java.util.Set.of(keys.split(" ")), status.keySet(), "all documented keys");
         eq("normal", status.get("viewing_selection"), "default viewing selection");
         eq(6, ((Number) status.get("max_card_buttons")).intValue(), "receiver button capacity");
@@ -6613,7 +6871,8 @@ public final class PureTest {
             expected.get(i).putAll(Json.fields("button_style", "solid", "button_shape", "rounded", "button_spacing", "normal",
                     "button_background", "#303A46", "button_text_color", "#DCE3EA",
                     "button_focus_background", "#526579", "button_focus_text_color", "#F3F6F8",
-                    "focus_ring", "normal"));
+                    "focus_ring", "normal", "button_border", "none", "button_border_color", "auto",
+                    "button_focus_border_color", "auto", "width", "auto"));
             expected.get(i).putAll(Style.CHIP_FOCUS_DEFAULTS);
             expected.get(i).putAll(Style.CAMERA_DEFAULTS);
             expected.get(i).putAll(Style.CARD_STYLE_DEFAULTS);
@@ -10926,12 +11185,58 @@ public final class PureTest {
             }
         }
 
-        // (b) parseMedia all 11 valid commands and 400 rejections.
+        // Watch Next: the newest row of the app in front, at most a day old, with whatever columns the TV has.
+        long day = WatchNext.MAX_AGE_MS, engaged = 1_800_000_000_000L;
+        List<Map<String, Object>> rows = List.of(
+                Json.fields("package_name", "tv.other", "last_engagement_time_utc_millis", "" + engaged, "title", "Other"),
+                Json.fields("package_name", "tv.show", "last_engagement_time_utc_millis", "" + (engaged - 5000), "title", "Older"),
+                Json.fields("package_name", "tv.show", "last_engagement_time_utc_millis", "" + (engaged - 1000), "type", "3",
+                        "title", "The Series", "episode_title", "Pilot\nPart 1", "season_display_number", "2", "episode_display_number", "5",
+                        "duration_millis", "1800000", "last_playback_position_millis", "60000", "poster_art_uri", "https://img.example/p.jpg"),
+                Json.fields("package_name", "tv.film", "last_engagement_time_utc_millis", "" + (engaged - day), "title", "A Film",
+                        "season_display_number", "Extras", "duration_millis", "0", "poster_art_uri", "content://tv.film/p"),
+                Json.fields("package_name", "tv.old", "last_engagement_time_utc_millis", "" + (engaged - day - 1), "title", "Yesterday"),
+                Json.fields("package_name", "tv.bare", "title", "No time"),
+                Json.fields("package_name", "tv.empty", "last_engagement_time_utc_millis", "" + engaged));
+        eq(Json.fields("package", "tv.show", "title", "Pilot Part 1", "series", "The Series", "season", 2, "episode", 5,
+                "duration_ms", 1800000L, "position_ms", 60000L, "artwork_url", "https://img.example/p.jpg"),
+                WatchNext.pick(rows, "tv.show", engaged), "newest episode");
+        eq(Json.fields("package", "tv.film", "title", "A Film"), WatchNext.pick(rows, "tv.film", engaged), "a film without a season or picture");
+        for (String app : new String[] {"tv.old", "tv.bare", "tv.empty", "tv.none", null})
+            eq(null, WatchNext.pick(rows, app, engaged), "nothing for " + app);
+
+        // (b) parseMedia all 14 valid commands and 400 rejections.
         String[] allCommands = {
                 "play", "pause", "play_pause", "stop", "next", "previous",
-                "volume_up", "volume_down", "mute", "home", "back"
+                "volume_up", "volume_down", "mute", "wake", "home", "back"
         };
-        eq(11, TvControl.COMMANDS.size(), "11 media commands");
+        eq(14, TvControl.COMMANDS.size(), "14 media commands");
+        for (Object[] row : new Object[][] {{"seek", "position_ms", 86400000}, {"volume_set", "level", 100}}) {
+            String command = (String) row[0], field = (String) row[1];
+            int max = (int) row[2];
+            for (Object value : new Object[] {0, max, (double) max})
+                eq(((Number) value).intValue(), TvControl.parseMedia(Json.fields("command", command, field, value)).value, field + " " + value);
+            for (Object value : new Object[] {-1, max + 1, 1.5, "5", true, null}) {
+                try {
+                    TvControl.parseMedia(Json.fields("command", command, field, value));
+                    check(false, "expected bad " + field + " for " + value);
+                } catch (Api.Failure f) {
+                    eq(400, f.status, field + " status");
+                    eq("bad " + field, f.getMessage(), field + " error for " + value);
+                }
+            }
+        }
+        // 0-100 to the TV's own steps and back.
+        eq(0, TvControl.volumeStep(0, 15), "volume off");
+        eq(15, TvControl.volumeStep(100, 15), "full volume");
+        eq(5, TvControl.volumeStep(30, 15), "4.5 rounds up");
+        eq(4, TvControl.volumeStep(29, 15), "4.35 rounds down");
+        for (int step = 0; step <= 25; step++)
+            eq(step, TvControl.volumeStep(TvControl.volumeLevel(step, 25), 25), "a reported level sets the same step");
+        eq(Json.fields("can_seek", true, "volume_set_supported", true, "volume_level", 60, "muted", false),
+                TvControl.controlStatus(true, false, 9, 15, false), "exact volume");
+        eq(Json.fields("can_seek", false, "volume_set_supported", false, "volume_level", null, "muted", false),
+                TvControl.controlStatus(false, true, 9, 15, false), "a fixed volume has no level");
         for (String cmd : allCommands) {
             TvControl.MediaRequest r1 = TvControl.parseMedia(Json.fields("command", cmd));
             eq(cmd, r1.command, "media cmd " + cmd);
@@ -10943,7 +11248,11 @@ public final class PureTest {
                 {Json.fields("command", "bogus"), "bad command"},
                 {Json.fields(), "bad command"},
                 {Json.fields("command", "play", "package", "badpkg"), "bad package"},
-                {Json.fields("command", "play", "extra", true), "bad request"}
+                {Json.fields("command", "play", "extra", true), "bad request"},
+                {Json.fields("command", "seek"), "bad position_ms"},
+                {Json.fields("command", "volume_set"), "bad level"},
+                {Json.fields("command", "play", "position_ms", 5), "bad request"},
+                {Json.fields("command", "seek", "position_ms", 5, "level", 5), "bad request"}
         }) {
             @SuppressWarnings("unchecked")
             Map<String, Object> body = (Map<String, Object>) tc[0];

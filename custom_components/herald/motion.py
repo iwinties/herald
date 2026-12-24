@@ -8,7 +8,7 @@ from homeassistant.core import SupportsResponse
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
-from . import push_stream, services, webrtc
+from . import push_stream, services, tv_power, webrtc
 from .client import ApiError
 from .const import DOMAIN
 
@@ -145,6 +145,7 @@ def register(hass):
                 raise ServiceValidationError("Choose one distinct camera per sensor and a valid home camera")
             for camera in cameras:
                 await services.check_camera(hass, camera, call.context.user_id)
+        tv_power.touched(hass.data[DOMAIN]["boxes"].get(i) for i in ids)
         results = await asyncio.gather(*(_run(hass, i, data, call.context.user_id) for i in ids))
         return dict(zip(ids, results, strict=True))
 

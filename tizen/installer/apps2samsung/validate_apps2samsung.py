@@ -592,16 +592,19 @@ def run_tests(*, verbose: bool = True) -> bool:
     assert pkg_doc["source"] == "release"
     assert pkg_doc["branch"] == "main"
     assert pkg_doc["cert_level"] == "public"
-    assert pkg_doc["flags"] == ["closed-source"]
-    assert pkg_doc["assets"] == [
-        {"match": r"^HeraldReceiver-v?[0-9]+\.[0-9]+\.[0-9]+-unsigned[.]tpk$", "output_name": "Herald.tpk"}
-    ]
-    asset_rx = re.compile(pkg_doc["assets"][0]["match"])
-    assert asset_rx.search("HeraldReceiver-0.3.0-unsigned.tpk")
-    assert asset_rx.search("HeraldReceiver-v1.2.3-unsigned.tpk")
-    assert not asset_rx.search("HeraldReceiver-0.3.0-tizen40-unsigned.tpk")
-    assert not asset_rx.search("HeraldReceiver-0.3.0-unsigned.tpk.sha256")
-    assert not asset_rx.search("Herald.wgt")
+    assert pkg_doc["flags"] == ["closed-source", "freemium"]
+    assert "Free" in pkg_doc["description"] and "optional TV Pro" in pkg_doc["description"]
+    modern, legacy = pkg_doc["assets"]
+    assert (modern["variant"], modern["output_name"]) == ("Tizen 9+", "Herald.tpk")
+    assert (legacy["variant"], legacy["output_name"]) == ("Tizen 4-8", "Herald-tizen40.tpk")
+    for version in ("0.4.3", "v1.2.3"):
+        for suffix, expected in (("", modern), ("-tizen40", legacy)):
+            filename = f"HeraldReceiver-{version}{suffix}-unsigned.tpk"
+            matches = [a for a in pkg_doc["assets"] if re.search(a["match"], filename)]
+            assert matches == [expected]
+            for bad in ("Herald.wgt", filename + ".sha256", "other-" + filename,
+                        filename.replace(version, "debug"), filename.replace("-unsigned", "")):
+                assert not any(re.search(a["match"], bad) for a in pkg_doc["assets"]), bad
     record("community_manifest_iwinties__herald_valid")
 
     # 2. Negative tests for packages.schema.json

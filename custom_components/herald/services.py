@@ -26,13 +26,13 @@ from homeassistant.helpers.network import get_url
 from homeassistant.helpers.service import async_set_service_schema
 from homeassistant.util import dt
 
-from . import allowances, camera_actions, camera_health, const, panel_action, panels, pro, push_stream, tours, usage, viewing, webos_playback, webrtc
+from . import allowances, camera_actions, camera_health, const, panel_action, panels, pro, push_stream, tours, tv_power, usage, viewing, webos_playback, webrtc
 from .colors import uses_alpha_color
 from .client import SAFE_ERRORS, ApiError, CallToAll
 from .const import DOMAIN, MAX_CLIP, MAX_IMAGE
 from .editor_fields import (
     BUTTONS, CHIP_TYPOGRAPHY, DETAILS, EFFECTS, MOTIFS, NAV_LAYOUTS, PRO_BUTTONS, TYPOGRAPHY,
-    uses_card_effects, uses_motifs, valid_detail, valid_stops,
+    uses_card_effects, uses_motifs, valid_detail, valid_stops, valid_width,
 )
 from .preview import prepare_preview
 from .quick_controls import BUILTIN_LOOKS
@@ -134,6 +134,27 @@ STYLE_V6 = {"focus_while_shown": bool}
 STYLE_FOCUS_RING = {"focus_ring": vol.In(["normal", "strong", "large"])}
 
 
+def card_width(value):
+    """The TV reads a percentage as a number. The action editor and templates can send it as text."""
+    if isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{1,2}", value) or isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if not valid_width(value):
+        raise vol.Invalid("Use auto, 20 to 100 (percent of the screen) or 384px to 1920px")
+    return value
+
+
+# Exact card width and button borders (tests/fixtures/look_fields_r1.json); TVs report card_width_v1 and button_border_v1.
+STYLE_WIDTH = {"width": card_width}
+STYLE_BUTTON_BORDER = {
+    "button_border": vol.In(["none", "thin", "medium", "thick"]),
+    "button_border_color": vol.Any("auto", COLOR),
+    "button_focus_border_color": vol.Any("auto", COLOR),
+}
+# One button's own colors win over the card style. The TV checks its other fields.
+OWN_BORDER = {"border_color": COLOR, "focus_border_color": COLOR}
+BUTTON = vol.Schema({"style": vol.Schema(OWN_BORDER, extra=vol.ALLOW_EXTRA)}, extra=vol.ALLOW_EXTRA)
+
+
 def _type_field(key, rule):
     if isinstance(rule, list):
         lo, hi, step = rule
@@ -156,7 +177,7 @@ CARD_EFFECTS = {
     "button_style": vol.In([*BUTTONS.split(), *PRO_BUTTONS]),
 }
 STYLE_TYPOGRAPHY = {k: _type_field(k, rule) for k, (_, rule) in TYPOGRAPHY.items()}
-CARD_STYLE = {**STYLE_V2, **STYLE_V3, **STYLE_V4, **STYLE_V6, **STYLE_FOCUS_RING, **STYLE_TYPOGRAPHY, **STYLE_DETAILS, **STYLE_MOTIFS, **CARD_EFFECTS}
+CARD_STYLE = {**STYLE_V2, **STYLE_V3, **STYLE_V4, **STYLE_V6, **STYLE_FOCUS_RING, **STYLE_WIDTH, **STYLE_BUTTON_BORDER, **STYLE_TYPOGRAPHY, **STYLE_DETAILS, **STYLE_MOTIFS, **CARD_EFFECTS}
 CHIP_STYLE_V2 = {k: STYLE_V2[k] for k in ("chip_size", "chip_padding")}
 CHIP_STYLE_V3 = {k: STYLE_V3[k] for k in ("blur", "surface", "gradient_stops")}
 DISPLAY_V2_KEYS = {"clock_pill", "clock_date", "clock_seconds", "chip_max_visible", "chip_layout", "hud_on_card"}
@@ -207,6 +228,20 @@ METER = vol.Schema({
     "style": vol.In(["bar", "ticks", "segmented"]),
 })
 
+def countdown_source(value):
+    """A timer to read when the card is sent, or a date and time as Unix seconds."""
+    if isinstance(value, str) and re.fullmatch(r"timer\.[a-z0-9_]+", value):
+        return value
+    try:
+        # A time without a zone is in Home Assistant's own.
+        seconds = int(dt.as_local(dt.parse_datetime(value) if isinstance(value, str) else value).timestamp())
+    except (AttributeError, OverflowError, TypeError, ValueError):
+        seconds = -1
+    if not 0 <= seconds <= 4102444800:
+        raise vol.Invalid("Use a date and time, such as 2026-12-24 18:00, or a running timer")
+    return seconds
+
+
 # MotionPresets.TRANSITIONS in the TV app.
 TRANSITIONS = vol.In([
     "none", "fade", "slide_auto", "slide_left", "slide_right", "slide_top", "slide_bottom",
@@ -251,11 +286,15 @@ FIELDS = {
         "category": str,
         "title": str,
         "message": str,
+        "live_text": bool,
+        "countdown_until": countdown_source,
         "from": str,
-        "buttons": vol.All([dict], vol.Length(max=6)),
+        "buttons": vol.All([BUTTON], vol.Length(max=6)),
         "camera_controls": camera_actions.CONTROLS,
         "camera_navigation_first": bool,
         "first_reply": bool,
+        "wake": bool,
+        "turn_off_after": bool,
         "camera_toggle": bool,
         "metrics": [dict],
         "web": dict,
@@ -275,10 +314,11 @@ FIELDS = {
         "start": vol.In(["minimized", "expanded"]),
         "streams": vol.All(cv.ensure_list, vol.Length(min=0, max=16), [vol.Any(str, dict)]),
         "urls": vol.All(cv.ensure_list, vol.Length(min=0, max=16), [str]),
-        "buttons": vol.All(cv.ensure_list, vol.Length(min=1, max=6), [dict]),
+        "buttons": vol.All(cv.ensure_list, vol.Length(min=1, max=6), [BUTTON]),
         "camera_controls": camera_actions.CONTROLS,
         "camera_navigation_first": bool,
         "first_reply": bool,
+        "wake": bool,
         "webos_playback": vol.In(const.WEBOS_PLAYBACK_MODES),
         "id": KEY, "title": str, "category": str, "look": str, "icon": str,
         "style": vol.Schema(CARD_STYLE, extra=vol.ALLOW_EXTRA),
@@ -412,7 +452,7 @@ FIELDS = {
         "media": str,
         "audio": str,
         "card": vol.Schema({
-            "style": vol.Schema({**STYLE_TYPOGRAPHY, **STYLE_DETAILS, **CARD_EFFECTS}, extra=vol.ALLOW_EXTRA),
+            "style": vol.Schema({**STYLE_WIDTH, **STYLE_BUTTON_BORDER, **STYLE_TYPOGRAPHY, **STYLE_DETAILS, **CARD_EFFECTS}, extra=vol.ALLOW_EXTRA),
         }, extra=vol.ALLOW_EXTRA),
         "show": bool,
         "from": str,
@@ -477,6 +517,14 @@ async def request(box, stage, method, path, body=None, retry=False):
         if exc.status == 402 and "allowances_v1" in (box.data or {}):
             box.hass.async_create_task(box.async_refresh_allowances())
         raise Failure(stage, exc.error, exc.status, exc.lost) from None
+
+
+def note_unconfirmed(box, reply):
+    """Whether a player took a media command. None from an older TV app, which doesn't say."""
+    confirmed = reply.get("confirmed") if isinstance(reply, dict) else None
+    if confirmed is False:
+        _LOGGER.warning("%s: The TV app sent the key but no player confirmed it.", box.entry.title)
+    return confirmed if isinstance(confirmed, bool) else None
 
 
 async def cached(box, path):
@@ -1037,6 +1085,9 @@ STOPS_MESSAGE = "Update the TV app to use custom gradient stops"
 TYPOGRAPHY_MESSAGE = "update the TV app to use individual typography"
 CHIP_ALT_MESSAGE = "update the TV app to use a second pair of arrows on a chip"
 FOCUS_RING_MESSAGE = "update the TV app to use the focus_ring style option"
+CARD_WIDTH_MESSAGE = "update the TV app to use an exact card width"
+BUTTON_BORDER_MESSAGE = "update the TV app to use button borders"
+LIVE_TEXT_MESSAGE = "update the TV app to show live text"
 NO_WEB_MESSAGE = "This TV can’t show web pages. Use a picture or a Metrics card"
 NO_LOCAL_URL_MESSAGE = (
     "Home Assistant has no local address for the TV. Set one in Settings → System → Network → Home Assistant URL"
@@ -1136,10 +1187,25 @@ async def _require_style(box, style, *, persistent=False):
         await require_flag(box, "typography_v1", TYPOGRAPHY_MESSAGE)
     if "focus_ring" in style:
         await require_flag(box, "focus_ring_v1", FOCUS_RING_MESSAGE)
+    if STYLE_WIDTH.keys() & style.keys():
+        await require_flag(box, "card_width_v1", CARD_WIDTH_MESSAGE)
+    if STYLE_BUTTON_BORDER.keys() & style.keys():
+        await require_flag(box, "button_border_v1", BUTTON_BORDER_MESSAGE)
     if persistent and style.get("camera_buttons") == "floating":
         await require_flag(box, "floating_icons_v1", "Update the TV app to 0.8.0 to save always-visible corner icons")
     if persistent and CHIP_FOCUS_STYLE.keys() & style.keys():
         await require_flag(box, "chip_actions_v1", "Update the TV app to use chip actions and reminder windows")
+
+
+async def _require_button_colors(box, data):
+    """A border color on a single button, also on the buttons of one camera in a monitor."""
+    for part in (data, *(data.get("streams") or [])):
+        buttons = part.get("buttons") if isinstance(part, dict) else None
+        for button in buttons if isinstance(buttons, list) else []:
+            style = button.get("style") if isinstance(button, dict) else None
+            if isinstance(style, dict) and OWN_BORDER.keys() & style.keys():
+                await require_flag(box, "button_border_v1", BUTTON_BORDER_MESSAGE)
+                return
 
 
 async def _prepare_card_payload(hass, box, data, preview, *, playback_meta=None):
@@ -1154,6 +1220,9 @@ async def _prepare_card_payload(hass, box, data, preview, *, playback_meta=None)
         raise Failure("prepare", str(exc)) from None
     style = data.get("style") or {}
     await _require_style(box, style)
+    await _require_button_colors(box, data)
+    if {"live_text", "countdown_until"} & data.keys():
+        await require_flag(box, "live_text_v1", LIVE_TEXT_MESSAGE)
     if uses_alpha_color(data):
         await require_style_v5(box)
     if _uses_media_headers(data):
@@ -1208,6 +1277,7 @@ async def card_action(hass, box, data, preview):
     )
     playback_meta = {}
     card = await _prepare_card_payload(hass, box, data, preview, playback_meta=playback_meta)
+    card = tv_power.outgoing(box, card)
     try:
         reply = await send_bound(box, "cards", card, retry=isinstance(card.get("announce"), dict))
     except Exception:
@@ -1280,6 +1350,25 @@ async def _preflight(box, name, data):
         raise Failure("prepare", str(exc)) from None
 
 
+async def _wake(box, name, data):
+    """Turn a TV on before anything is prepared for it. None when it was on already."""
+    if not box.last_update_success:
+        # The limits it reported while it was on. Don't turn a TV on for a card it will refuse.
+        try:
+            if allowances.resolve(box.data).advertised:
+                camera_actions.prepare(data, box.data, monitor=name == "show_monitor")
+        except allowances.RefreshRequired:
+            pass
+        except allowances.Locked as exc:
+            raise Failure("prepare", pro.pro_required_message(box, str(exc)), 402) from None
+        except ValueError as exc:
+            raise Failure("prepare", str(exc)) from None
+    try:
+        return await box.power.async_ready()
+    except tv_power.PowerError as exc:
+        raise Failure("prepare", str(exc)) from None
+
+
 async def simple(hass, box, name, data, preview, *, monitor_auto_push=None):
     if name in ("show_monitor", "set_chip", "set_display"):
         data = await _resolve_look(box, data, "chip_look" if name == "set_display" else "look")
@@ -1294,6 +1383,8 @@ async def simple(hass, box, name, data, preview, *, monitor_auto_push=None):
             raise Failure("prepare", "update the TV app to use the HUD")
     if name in ("show_monitor", "save_look", "set_chip"):
         await _require_style(box, data.get("style") or {}, persistent=name == "save_look")
+    if name == "show_monitor":
+        await _require_button_colors(box, data)
     if name == "set_display" and (DISPLAY_V2_KEYS & data.keys() or data.get("hud_close_visibility") == "never"):
         await require_style_v2(box)
     if name in ("show_monitor", "save_look", "set_chip", "set_display") and uses_alpha_color(data):
@@ -1382,7 +1473,7 @@ async def simple(hass, box, name, data, preview, *, monitor_auto_push=None):
             except Exception:
                 webrtc.sent(box, bound_mon, "refused")
                 raise
-            result = await send_bound(box, "monitors", bound_mon)
+            result = await send_bound(box, "monitors", tv_power.outgoing(box, bound_mon))
             box.camera_controls.sent(data, result)
             if "reply_session" in data:
                 await hass.data[DOMAIN]["shared_replies"].catch_up(box, data)
@@ -1436,7 +1527,8 @@ async def simple(hass, box, name, data, preview, *, monitor_auto_push=None):
                 box, "media_target_v1",
                 "update the TV app to target playback without sending a system media key",
             )
-        return await request(box, "request", "POST", "tv/media", data)
+        reply = await request(box, "request", "POST", "tv/media", data)
+        return {**reply, "confirmed": note_unconfirmed(box, reply)}
     if name == "set_display":
         if not data:
             raise Failure("prepare", "select a display option")
@@ -1635,12 +1727,21 @@ def cut(text, units):
     return raw.decode("utf-16-le", "surrogatepass")
 
 
+def without_tokens(text):
+    """Live text keeps changing on the TV, so speech leaves the clock and the time left out (live_text_r1.json)."""
+    if "{clock}" not in text and "{remaining}" not in text:
+        return text
+    return re.sub(r" {2,}", " ", text.replace("{clock}", "").replace("{remaining}", "")).strip()
+
+
 def spoken_text(data):
+    # Without live_text a card shows these words as they are, and so does its speech.
+    plain = without_tokens if data.get("live_text") is True else str
     if "announce_text" in data:
-        text = data["announce_text"].strip(JAVA_SPACE)
+        text = plain(data["announce_text"]).strip(JAVA_SPACE)
     else:
-        title = cut(data.get("title", ""), 120).strip(JAVA_SPACE)
-        message = cut(data.get("message", ""), 1000).strip(JAVA_SPACE)
+        title = cut(plain(data.get("title", "")), 120).strip(JAVA_SPACE)
+        message = cut(plain(data.get("message", "")), 1000).strip(JAVA_SPACE)
         if title and message:
             text = title + (" " if title.endswith((".", "!", "?")) else ". ") + message
         else:
@@ -1746,6 +1847,17 @@ async def prepare_speech(hass, source, data, boxes, *, chime):
     return dict(zip(boxes, payloads, strict=True)), once(cast_clip)
 
 
+def countdown_end(hass, entity_id):
+    """When a running timer ends, in Unix seconds. The TV counts down to it on its own."""
+    timer = hass.states.get(entity_id)
+    if timer is None or timer.state != "active":
+        raise ServiceValidationError(f"{entity_id} is not running. Start the timer first or enter a date and time")
+    try:
+        return countdown_source(timer.attributes.get("finishes_at"))
+    except vol.Invalid:
+        raise ServiceValidationError(f"{entity_id} has no end time") from None
+
+
 def _has_spoken_text(data):
     try:
         spoken_text(data)
@@ -1777,6 +1889,14 @@ def _effective_category_announces(box, raw_category):
         return None
     announce = entry.get("announce")
     return announce if type(announce) is bool else None
+
+
+def _stays_open(box, data):
+    """Whether this card waits for a person to close it, by its own style or its category's."""
+    categories = getattr(box, "categories", None) or {}
+    category = categories.get(data.get("category")) or categories.get("general") or {}
+    style = {**(category.get("style") or {}), **(data.get("style") or {})}
+    return style.get("duration") == 0 and not style.get("sticky_cap")
 
 
 async def _inferred_cast_suppression(tv_replies, quiet_boxes, quiet_replies):
@@ -2061,6 +2181,11 @@ def register(hass):
             raise ServiceValidationError("A chip occurrence requires a button")
         if call.service == "launch_app" and "package" not in data and "uri" not in data:
             raise ServiceValidationError("Specify package, uri, or both")
+        if call.service == "show_card" and "countdown_until" in data:
+            if data.get("live_text") is not True:
+                raise ServiceValidationError("Turn on live_text to use countdown_until")
+            if isinstance(data["countdown_until"], str):
+                data["countdown_until"] = countdown_end(hass, data["countdown_until"])
         available = hass.data[DOMAIN]["boxes"]
         options = hass.data[DOMAIN]["speakers"].options
         preview = "not_requested"
@@ -2162,7 +2287,33 @@ def register(hass):
                     await check_camera(hass, entity, call.context.user_id)
             data["streams"] = [source if isinstance(source, dict) else {} for source in sources]
 
+        turn_off_after = data.pop("turn_off_after", False)
+        if turn_off_after:
+            if data.get("wake") is not True:
+                raise ServiceValidationError("turn_off_after needs wake: true")
+            if any(_stays_open(box, data) for box in boxes.values()):
+                raise ServiceValidationError("turn_off_after needs a card that closes by itself")
+            data.setdefault("id", "wake_" + uuid4().hex)
+
         all_boxes = boxes
+        tv_power.touched(boxes.values())
+        wakes, asleep = {}, {}
+        if data.get("wake"):
+            replies = await asyncio.gather(
+                *(_wake(box, call.service, data) for box in boxes.values()), return_exceptions=True
+            )
+            for key, reply in zip(boxes, replies, strict=True):
+                if isinstance(reply, BaseException):
+                    asleep[key] = (reply if isinstance(reply, Failure) else
+                                   Failure("prepare", "preparation failed")).reply
+                else:
+                    wakes[key] = reply
+            boxes = {key: boxes[key] for key in wakes}
+            if asleep and len(boxes) < 2:
+                # One TV left: its card needs no shared answer.
+                data.pop("first_reply", None)
+            # The person asked for these TVs, on or off, so a failure is worth a warning.
+            offline = frozenset()
         denied = {}
         if (call.service in ("show_card", "show_monitor", "save_look", "restore_settings", "set_quick_controls")
                 or call.service == "set_chip" and "timer_entity" not in data
@@ -2284,6 +2435,9 @@ def register(hass):
                 raise ServiceValidationError("No loaded Herald TVs were selected")
         if data.pop("first_reply", False):
             hass.data[DOMAIN]["shared_replies"].start(data, boxes, bool(ids), call.service == "show_monitor")
+        if turn_off_after:
+            for key, box in boxes.items():
+                box.power.follow(wakes[key], data["id"])
         if call.service in ("announce", "play_sound") or (
             call.service == "show_card" and data.get("announce")
         ):
@@ -2369,8 +2523,11 @@ def register(hass):
                 guarded(simple(hass, b, call.service, data, preview)) for b in boxes.values()
             ]
             result = dict(zip(boxes, await asyncio.gather(*jobs), strict=True))
-        if denied:
-            result = {**denied, **result}
+        if turn_off_after:
+            for key, box in boxes.items():
+                box.power.delivered(data["id"], result[key].get("ok") is True)
+        if denied or asleep:
+            result = {**asleep, **denied, **result}
         if all_boxes:
             result = {
                 key: result[key]

@@ -2,7 +2,7 @@
 
 Move existing automations to Herald one at a time. Jump to [TvOverlay](#moving-from-tvoverlay), [PiPup](#moving-from-pipup) or [Notifications for Android TV and Fire TV](#moving-from-nfandroidtv) (`nfandroidtv`). The PiPup examples also cover forks such as `mhoogenbosch/PiPup` and `alex-savin/PiPup` and the `ha-pipup` integration.
 
-Herald runs on Android TV and Google TV (Android 8+) and Amazon Fire TV (Fire OS 7 and 8), with previews for Samsung Tizen (`0.4.3`) and LG webOS (`0.2.9`). It pairs with Home Assistant 2026.10+ over local HTTPS.
+Herald runs on Android TV and Google TV (Android 8+) and Amazon Fire TV (Fire OS 7 and 8), with previews for Samsung Tizen (`0.5.0`) and LG webOS (`0.3.0`). It pairs with Home Assistant 2026.10+ over local HTTPS.
 
 ## Keep your original Free limits
 
@@ -25,7 +25,7 @@ The 10 Free built-in Looks use no slots. Copy and edit a Free Look on the TV (**
 
 ### Upgrade checklist
 
-1. Note the TV’s edition and your update method. Keep the app installed. On Android and Fire TV, use a compatible package and signing identity (`install -r`, Downloader, Home Assistant ADB updates or Google Play). On Samsung, keep the original author profile and choose **Cancel** if installer `0.1.3` warns of a mismatch or removal. On LG, renew Developer Mode before it expires and choose **Cancel** on any removal prompt in installer `0.1.8`. [See update methods](SETUP.md#keeping-your-free-limits).
+1. Note the TV’s edition and your update method. Keep the app installed. On Android and Fire TV, use a compatible package and signing identity (`install -r`, Downloader, Home Assistant ADB updates or Google Play). On Samsung, keep the original author profile and choose **Cancel** if installer `0.1.4` warns of a mismatch or removal. On LG, renew Developer Mode before it expires and choose **Cancel** on any removal prompt in installer `0.1.9`. [See update methods](SETUP.md#keeping-your-free-limits).
 2. Update the receiver in place. Update the integration and phone apps separately. The TV saves a local record of which Free limits apply. Uninstalling, clearing app data, losing a Developer Mode installation or resetting the device can erase it, along with settings and pairings. Exporting settings or restoring a purchase can’t copy that record to a fresh installation.
 3. Check each TV in Herald or read the authenticated [status response](API.md#installation-limits). `existing` means Original Free, `current` means New Free. On an older receiver without that field, keep using its original capabilities. If the app reports a storage error, fix the storage problem and restart Herald with the data intact.
 4. Test an existing automation on one TV. In a mixed group, check the smallest limit before sending. For example, a two-button camera monitor can use **Expand + Dismiss** or **Dismiss + one reply**. A phone question can offer two answers. To use a larger layout, select just the TVs that support it or review a Free copy in Studio.
@@ -187,7 +187,10 @@ Keep one working automation while testing Herald on a different port. Replace `p
 | `messageColor` | `style.text_color` | `#RRGGBB` or `#AARRGGBB`. |
 | `backgroundColor` | `style.background` | `#RRGGBB` or `#AARRGGBB` (alpha sets `style.opacity`). |
 | `titleSize`, `messageSize` | `style.text_size` | Named scale: `small`, `medium`, `large`, or `xlarge`. |
-| `media.image.uri` (and `width`) | `image: {url: ...}` + `style.size` | Or use `image.camera`, `image.path`, `image.media`, `image.data`, or `image.icon`. Width follows `style.size` (`small`, `medium`, `large`, `full`). |
+| `popup_width` | `style.width` | Add `px`: `popup_width: 640` becomes `width: 640px`. `0` becomes `auto`. A value below 384 becomes `384px`. Pixels count on a 1920-pixel-wide screen, so a card looks the same on every TV. |
+| `border_color` with `border_width` | `style.border_color` with `style.border` | A `border_width` up to 2 becomes `thin`, 3 or 4 `medium` and more `thick`. |
+| `button_border_color` | `buttons[].style.border_color` | Set it on each button, or use `style.button_border_color` for all buttons on the card. A color is enough for a thin border. |
+| `media.image.uri` (and `width`) | `image: {url: ...}` + `style.width` | Or use `image.camera`, `image.path`, `image.media`, `image.data`, or `image.icon`. Without `style.width`, the card follows `style.size` (`small`, `medium`, `large`, `full`). |
 | `media.video.uri` | `video: {url: ...}` or `video: {camera: ...}` | Supports RTSP, RTSPS, HLS, DASH, HTTP/S, WHEP, MJPEG, snapshot, and HA WebRTC relay. |
 | `media.web.uri` (for cameras) | `video` (Free) | If you used `media.web` to show a go2rtc, Frigate, or MJPEG stream, use Herald's free native `video` (`camera`, `whep`, `mjpeg`, `snapshot`, or `url`). |
 | `media.web.uri` (for web pages / dashboards) | `web` (Herald Pro) | Use `web: {url: ...}` or `web: {lovelace_path: /lovelace/...}` with optional `height`, `zoom`, `interactive`. HA dashboards require `trusted_networks` login bypass. |
@@ -202,7 +205,7 @@ Keep one working automation while testing Herald on a different port. Replace `p
 | `GET /cancel?id=...` / `pipup.dismiss` (`popup_id`) | `herald.clear_card` with `id` | Clears that card by ID. |
 | `GET /cancel?all=true` / `pipup.dismiss` (`all: true`) | `herald.clear_card` with `all: true` | Clears every active card (or pass `category` to clear one category). |
 
-For pixel widths, choose `style.size` and compare **TV scale** in Studio. Use an HA timer or countdown chip for a changing time. A running `{clock}` placeholder, capturing the TV screen and sending arbitrary Android keys have no direct equivalent. Media artwork, where available, comes from the playback session.
+An exact width, button borders and live text need TV app `0.12.0` or later (Samsung `0.5.0`, LG `0.3.0`). For a changing time, set `live_text: true` and write `{clock}` or `{remaining}` in the title or message ([example](HA_ACTIONS.md#show-the-time-left)), or use a countdown chip. Capturing the TV screen and sending arbitrary Android keys have no direct equivalent. Media artwork, where available, comes from the playback session.
 
 **Before (PiPup `POST /notify` JSON payload via `rest_command`):**
 

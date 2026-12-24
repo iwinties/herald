@@ -1,0 +1,1715 @@
+{
+  "title": "Herald",
+  "entity": {
+    "number": {
+      "announcement_volume": {
+        "name": "Volume van aankondigingen"
+      },
+      "speaker_volume": {
+        "name": "Luidsprekervolume"
+      },
+      "page_width": {
+        "name": "Breedte van {page}"
+      }
+    },
+    "switch": {
+      "announcement_chime": {
+        "name": "Signaal voor aankondigingen"
+      }
+    },
+    "select": {
+      "speaker_at_night": {
+        "name": "Luidspreker ’s nachts",
+        "state": {
+          "always": "Altijd",
+          "urgent": "Alleen dringend",
+          "never": "Nooit"
+        }
+      },
+      "viewing_mode": {
+        "name": "Kijkmodus",
+        "state": {
+          "normal": "Normaal",
+          "auto": "Automatisch",
+          "cinema": "Bioscoop",
+          "gaming": "Gamen",
+          "guest": "Gast",
+          "night": "Nacht"
+        }
+      },
+      "page_position": {
+        "name": "Positie van {page}",
+        "state": {
+          "top_left": "Linksboven",
+          "top": "Boven",
+          "top_right": "Rechtsboven",
+          "left": "Links",
+          "center": "Midden",
+          "right": "Rechts",
+          "bottom_left": "Linksonder",
+          "bottom": "Onder",
+          "bottom_right": "Rechtsonder"
+        }
+      }
+    },
+    "sensor": {
+      "viewing_mode": {
+        "name": "Kijkmodus",
+        "state": {
+          "normal": "Normaal",
+          "auto": "Automatisch",
+          "cinema": "Bioscoop",
+          "gaming": "Gamen",
+          "guest": "Gast",
+          "night": "Nacht"
+        }
+      }
+    }
+  },
+  "services": {
+    "set_viewing_mode": {
+      "name": "Kijkmodus kiezen",
+      "description": "Selecteer de tv’s expliciet. Normaal werkt zonder Pro. Schakel Gastmodus verlaten in om de gastmodus uit te zetten.",
+      "fields": {
+        "device_id": {
+          "name": "Tv’s"
+        },
+        "entity_id": {
+          "name": "Tv-entiteiten"
+        },
+        "mode": {
+          "name": "Modus"
+        },
+        "exit_guest": {
+          "name": "Gastmodus verlaten",
+          "description": "Schakel dit alleen in als je bewust wilt stoppen met privékijken."
+        }
+      }
+    },
+    "set_audio": {
+      "name": "Tv-geluid aanpassen",
+      "description": "Selecteer de tv’s expliciet. Wijzig het volume en het signaal voor aankondigingen, Niet storen of de instellingen van de gekoppelde luidspreker.",
+      "fields": {
+        "device_id": {
+          "name": "Tv’s"
+        },
+        "entity_id": {
+          "name": "Tv-entiteiten"
+        },
+        "volume_tv": {
+          "name": "Volume van aankondigingen op de tv",
+          "description": "Volume van gesproken berichten op de tv (0 tot 100)."
+        },
+        "chime": {
+          "name": "Signaal voor aankondigingen",
+          "description": "Speel op de tv een signaal af vóór gesproken berichten."
+        },
+        "dnd": {
+          "name": "Niet storen",
+          "description": "Onderdruk niet-dringende kaarten en aankondigingen op de tv."
+        },
+        "volume_speaker": {
+          "name": "Volume van aankondigingen op de luidspreker",
+          "description": "Volume van gesproken berichten op de gekoppelde luidspreker (0 tot 100)."
+        },
+        "speaker_at_night": {
+          "name": "Luidspreker ’s nachts",
+          "description": "Wanneer de gekoppelde luidspreker ’s nachts geluid mag afspelen."
+        }
+      },
+      "sections": {
+        "speaker": {
+          "name": "Gekoppelde luidspreker"
+        }
+      }
+    },
+    "set_viewing_context": {
+      "name": "Kijkcontext bijwerken",
+      "description": "Kies de tv’s en stuur de volledige actuele situatie tijdelijk door. Weggelaten velden vervallen meteen. Koppel eenmalig voordat je de blauwdruk voor de kijkmodus gebruikt.",
+      "fields": {
+        "device_id": {
+          "name": "Tv’s"
+        },
+        "entity_id": {
+          "name": "Tv-entiteiten"
+        },
+        "entities": {
+          "name": "Bronentiteiten",
+          "description": "Eén per type. Gebruik een externe speler, een keuzelijst met eenvoudige bronsleutels of een aanwezigheidssensor (thuis of weg)."
+        },
+        "ttl_s": {
+          "name": "Vervalt na"
+        },
+        "link": {
+          "name": "Deze Home Assistant als bron koppelen",
+          "description": "Alleen als de tv nog geen bron heeft. Doe dit één keer, buiten terugkerende automatiseringen."
+        },
+        "withdraw": {
+          "name": "Huidige gegevens intrekken"
+        },
+        "source_match": {
+          "name": "Exacte bron van de speler"
+        },
+        "source_key": {
+          "name": "Bronsleutel bij overeenkomst"
+        },
+        "playback": {
+          "name": "Afspelen"
+        },
+        "source": {
+          "name": "Bronsleutel"
+        },
+        "presence": {
+          "name": "Aanwezigheidssleutel"
+        }
+      },
+      "sections": {
+        "mapping": {
+          "name": "Ingang van speler koppelen"
+        },
+        "literal": {
+          "name": "Expliciete waarden"
+        }
+      }
+    },
+    "show_card": {
+      "name": "Kaart tonen",
+      "description": "Toon tekst, knoppen, een afbeelding of livebeeld over de huidige tv-app.",
+      "fields": {
+        "delivery": {
+          "name": "Wanneer tonen",
+          "description": "Laat leeg om de kijkmodus te volgen. Met Pro kun je tekst en stilstaande beelden laten wachten op de afspeelstatus."
+        },
+        "wait_s": {
+          "name": "Maximale wachttijd",
+          "description": "Alleen bij uitgesteld tonen. Standaard 300 seconden."
+        },
+        "live_text": {
+          "name": "Live tekst",
+          "description": "Toont de tijd of de resterende tijd in de titel en het bericht en houdt die bij. Schrijf clock of remaining tussen accolades op de gewenste plek."
+        },
+        "countdown_until": {
+          "name": "Aftellen tot",
+          "description": "Werkt alleen met live tekst. Vul een datum en tijd in, zoals 2026-12-24 18:00, of een lopende timer, zoals timer.dishwasher. Laat leeg om af te tellen tot de kaart sluit."
+        },
+        "wake": {
+          "name": "Tv aanzetten",
+          "description": "Zet de tv eerst aan als hij uit is. Daarna blijft hij aan, tenzij je ook Tv daarna uitzetten kiest."
+        },
+        "turn_off_after": {
+          "name": "Tv daarna uitzetten",
+          "description": "Werkt met Tv aanzetten en een kaart die vanzelf sluit. De tv gaat alleen uit als deze actie hem heeft aangezet en niemand hem daarna heeft gebruikt. Weet Herald het niet zeker, dan blijft de tv aan. Android-tv’s hebben de editie Remote shortcut en ADB nodig. ADB stel je in bij Tv-app bijwerken. Bij Samsung en LG ziet Herald niet elke druk op de afstandsbediening. LG gaat alleen uit vanaf het beginscherm en Samsung blijft aan."
+        },
+        "webos_playback": {
+          "name": "Afspeelmodus van webOS",
+          "description": "Kies voor deze actie een andere afspeelinstelling op LG webOS."
+        }
+      }
+    },
+    "run_camera_tour": {
+      "name": "Cameraronde starten",
+      "description": "Kies de tv’s expliciet. Start een opgeslagen ronde met nieuwe cameraverbindingen of blader door de actieve ronde. Stoppen en handmatig wisselen blijven mogelijk als Pro verloopt.",
+      "fields": {
+        "device_id": {
+          "name": "Tv’s"
+        },
+        "entity_id": {
+          "name": "Tv-entiteiten"
+        },
+        "tour_id": {
+          "name": "Ronde-ID",
+          "description": "Gebruik de exacte ID uit de gekozen verzameling op elke tv."
+        },
+        "source": {
+          "name": "Opgeslagen in"
+        },
+        "action": {
+          "name": "Actie"
+        }
+      }
+    },
+    "select_quick_controls_panel": {
+      "name": "Paneel voor snelle bediening kiezen",
+      "description": "Wissel op de gekozen tv’s van bedieningspaneel. Kies de tv’s expliciet en geef de ID van een opgeslagen paneel op.",
+      "fields": {
+        "device_id": {
+          "name": "Tv’s"
+        },
+        "entity_id": {
+          "name": "Tv-entiteiten"
+        },
+        "panel_id": {
+          "name": "Paneel-ID",
+          "description": "ID van een opgeslagen bedieningspaneel op de gekozen tv."
+        }
+      }
+    },
+    "set_quick_controls": {
+      "name": "Huidig bedieningspaneel wijzigen",
+      "description": "Wijzig met Herald Pro het uiterlijk van het huidige paneel op de gekozen tv’s. Dit bewaart dezelfde instellingen als Configureren → Snelle bediening, alleen voor het actieve paneel. Laat het doel leeg voor alle gekoppelde tv’s."
+    }
+  },
+  "exceptions": {
+    "viewing_target": {
+      "message": "Kies minstens één Herald-tv."
+    },
+    "viewing_source": {
+      "message": "Kies hoogstens één externe speler, aanwezigheidssensor en keuzelijst. Gebruik elke bron maar één keer. Herald kan niet zijn eigen bron zijn."
+    },
+    "viewing_delivery": {
+      "message": "Alleen tekst en stilstaande beelden zonder knoppen of spraak kunnen wachten. Stel alleen een maximale wachttijd in bij uitgesteld tonen."
+    },
+    "panel_invalid": {
+      "message": "Controleer de paneel-ID en naam. Gebruik voor de ID 1 tot 64 letters, cijfers, liggende streepjes, koppeltekens of punten. Begin niet met een punt. Gebruik voor de naam 1 tot 40 gewone tekens zonder links, opmaak of geheime gegevens."
+    },
+    "panel_conflict": {
+      "message": "De wijziging botst met de opgeslagen panelen op deze tv. Misschien zijn ze elders gewijzigd, bestaat de ID al, zijn alle 8 plekken bezet of is dit het actieve of laatste paneel."
+    },
+    "panel_missing": {
+      "message": "Dit paneel staat niet meer op de tv. Vernieuw de lijst en probeer het opnieuw."
+    },
+    "panel_locked": {
+      "message": "Voor opgeslagen bedieningspanelen is Herald Pro op deze tv nodig."
+    },
+    "panel_unavailable": {
+      "message": "De tv heeft de wijziging niet bevestigd. Controleer of de tv online is en probeer het opnieuw."
+    },
+    "panel_unlinked": {
+      "message": "Home Assistant beheert de panelen op deze tv niet meer. Koppel de tv opnieuw onder Opgeslagen panelen en probeer het nog eens."
+    },
+    "panel_denied": {
+      "message": "De tv heeft de paneelwijziging geweigerd. Controleer de gastmodus, de koppeling en de rechten en probeer het opnieuw."
+    },
+    "panel_busy": {
+      "message": "De tv wisselt al van paneel. Wacht even en probeer het opnieuw."
+    },
+    "tour_invalid": {
+      "message": "Controleer de cameraronde. Gebruik voor de ID 1 tot 64 letters, cijfers, liggende streepjes, koppeltekens of punten. Begin niet met een punt. Gebruik voor de naam 1 tot 40 gewone tekens zonder links, opmaak of geheime gegevens. Kies 1 tot 16 camera-entiteiten en een interval van 5 tot 600 seconden. Kies voor een raster Op aanvraag en een grootte van 1 tot 9."
+    },
+    "tour_missing": {
+      "message": "De cameraronde of een camera ontbreekt. Vernieuw Camerarondes, controleer de camera’s en probeer het opnieuw."
+    },
+    "tour_unavailable": {
+      "message": "Camerarondes zijn nu niet beschikbaar. Controleer of de tv ze ondersteunt en online is en probeer het opnieuw."
+    },
+    "tour_conflict": {
+      "message": "De wijziging botst met de opgeslagen camerarondes op deze tv. Misschien zijn ze elders gewijzigd, bestaat de ID al of zijn alle 8 plekken bezet. Open Camerarondes opnieuw en bekijk de lijst voordat je opslaat."
+    },
+    "tour_locked": {
+      "message": "Voor camerarondes met een naam is Herald Pro op deze tv nodig."
+    },
+    "tour_denied": {
+      "message": "De tv staat deze wijziging niet toe. Controleer de gastmodus, de koppeling en de rechten en probeer het opnieuw."
+    },
+    "tour_busy": {
+      "message": "De tv werkt al een cameraronde bij. Wacht even en probeer het opnieuw."
+    },
+    "pages_unavailable": {
+      "message": "Deze tv kan nu geen webpagina’s tonen."
+    }
+  },
+  "common": {
+    "pro_all": "Herald Pro is actief op alle ondersteunde tv’s ({count}).",
+    "pro_some": "Herald Pro is actief op {count} van de {total} ondersteunde tv’s.",
+    "pro_free": "Alle ondersteunde tv’s gebruiken Free ({total}).",
+    "pro_legacy": "Tv’s die Herald 0.7.0 of hoger nodig hebben voor Pro · {count}.",
+    "pro_saved": "Huishoudlicentie opgeslagen. Deze wordt gesynchroniseerd zodra je een tv koppelt.",
+    "pro_empty": "Nog geen tv’s gekoppeld.",
+    "pro_play": "Open Herald op een tv met Google Play en kies Herald Pro om een aankoop te doen of te herstellen. Home Assistant deelt een bestaande offline huishoudlicentie met je gekoppelde tv’s.",
+    "pro_purchase": "[Koop Herald Supporter (eenmalig $19,99, inclusief Herald Complete voor mobiel) of TV Pro (eenmalig $5,99)]({url})",
+    "pro_web": "Ontgrendel alle gekoppelde tv’s offline. Kies {purchase} en plak hieronder je gekopieerde HRLD1-huishoudlicentie. Of kies op een tv met de GitHub-versie Herald Pro → Activeren via telefoon. Home Assistant deelt de licentie met je gekoppelde tv’s.",
+    "pro_import_play": "Activeer Herald Pro op de tv en kies **Deze tv opnieuw controleren**.",
+    "pro_import_web": "Kies {purchase} en dan hieronder **Herald Pro** om je gekopieerde HRLD1-huishoudlicentie te plakken.",
+    "pro_offline": "De tv is niet bereikbaar. Controleer de verbinding en probeer het opnieuw.",
+    "pro_still_free": "De tv meldt nog steeds Free.",
+    "panel_mode_normal": "Normaal",
+    "panel_mode_cinema": "Bioscoop",
+    "panel_mode_gaming": "Gamen",
+    "panel_mode_night": "Nacht",
+    "panel_mode_none": "Geen paneel gekoppeld",
+    "panel_active_tag": "Actief",
+    "panel_active_line": "Actief paneel · {panel}",
+    "panel_status_connected": "Status · Verbonden met deze tv.",
+    "panel_status_pending": "Status · Wacht op bevestiging van de paneelwissel door de tv.",
+    "panel_status_unlinked": "Status · Verbinding met de tv verbroken. Kies Tv opnieuw verbinden om weer van paneel te kunnen wisselen.",
+    "panel_status_offline": "Status · De tv is nu niet bereikbaar. De bestaande HUD-bediening blijft actief tot de verbinding is hersteld.",
+    "panel_guest_notice": "De gastmodus staat aan. Namen van opgeslagen panelen blijven verborgen tot de gastmodus eindigt.",
+    "panel_list_heading": "Opgeslagen panelen ({count} van {limit})",
+    "panel_automation_hint": "Gebruik de paneel-ID met de actie herald.select_quick_controls_panel in automatiseringen.",
+    "panel_limit_reached": "Alle {limit} plekken zijn bezet. Verwijder een inactief paneel om een nieuw paneel toe te voegen.",
+    "panel_modes_heading": "Koppelingen met kijkmodi",
+    "panel_free_unchanged": "Je bestaande Free-paneel blijft ongewijzigd. Je kunt het altijd aanpassen onder Snelle bediening.",
+    "panel_free_readonly": "{count} opgeslagen panelen blijven alleen-lezen bewaard. Je actieve paneel blijft werken.",
+    "panel_notice_saved": "Nieuw paneel opgeslagen en geactiveerd.",
+    "panel_notice_duplicated": "Kopie van het gekozen paneel opgeslagen. Het huidige paneel blijft actief.",
+    "panel_notice_renamed": "Paneel hernoemd.",
+    "panel_notice_deleted": "Paneel verwijderd.",
+    "panel_notice_chosen": "Actief paneel bijgewerkt.",
+    "panel_notice_modes_updated": "Paneelkoppelingen voor kijkmodi bijgewerkt.",
+    "panel_notice_reconnected": "Opgeslagen panelen opnieuw verbonden met deze tv.",
+    "tour_mode_rotate": "Afwisselen",
+    "tour_mode_option_rotate": "Eén voor één tonen",
+    "tour_mode_option_wall": "Cameraraster",
+    "tour_preload_on_demand": "Op aanvraag",
+    "tour_preload_next": "Volgende vooraf laden (alleen bij afwisselen)",
+    "tour_preload_all": "Alles vooraf laden (alleen bij afwisselen)",
+    "tour_preload_label_on_demand": "op aanvraag",
+    "tour_preload_label_next": "volgende vooraf laden",
+    "tour_preload_label_all": "alles vooraf laden",
+    "tour_start_minimized": "In de hoek (verkleind)",
+    "tour_start_expanded": "Volledig scherm (vergroot)",
+    "tour_start_label_minimized": "verkleind",
+    "tour_start_label_expanded": "vergroot",
+    "tour_action_start": "Starten",
+    "tour_action_pause": "Pauzeren",
+    "tour_action_resume": "Hervatten",
+    "tour_action_previous": "Vorige camera",
+    "tour_action_next": "Volgende camera",
+    "tour_action_stop": "Stoppen",
+    "tour_starter_name": "Drie camera’s volgen",
+    "tour_status_offline": "Status · Deze tv is nu niet bereikbaar. Opgeslagen rondes blijven in Home Assistant tot je er een start.",
+    "tour_list_heading": "Opgeslagen camerarondes ({count} van {limit})",
+    "tour_empty": "Nog geen camerarondes. Maak een ronde of begin met het voorbeeld Drie camera’s volgen.",
+    "tour_limit_reached": "Alle {limit} plekken zijn bezet. Verwijder een ronde om er een toe te voegen.",
+    "tour_camera_one": "1 camera",
+    "tour_camera_many": "{count} camera’s",
+    "tour_wall_size": "Raster (maximaal {max})",
+    "tour_interval_short": "{seconds} s",
+    "tour_missing_cameras": "Niet beschikbaar in Home Assistant · {cameras}",
+    "tour_unavailable_tag": "Niet beschikbaar",
+    "tour_edit_hint": "Wijzig de weergavenaam, camera’s of afspeelinstellingen. De ID voor automatiseringen blijft gelijk. Tijdens het bewerken maakt Herald geen verbinding met camera’s en verschijnt er niets op de tv.",
+    "tour_automation_hint": "Gebruik de ronde-ID met de actie herald.run_camera_tour in automatiseringen.",
+    "tour_free_current": "Voor camerarondes met een naam is Herald Pro op deze tv nodig. Je bestaande Free-cameramonitoren en handmatige bediening blijven gelijk.",
+    "tour_free_existing": "Je hebt de oorspronkelijke Free-limieten behouden. Voor camerarondes met een naam is op elke tv Herald Pro nodig.",
+    "tour_free_preview": "Voorbeeld · Drie camera’s volgen (watch_three). Wissel elke 15 seconden, laad de volgende camera vooraf, start verkleind en bedien de ronde via herald.run_camera_tour (start, pause, resume, previous, next, stop).",
+    "tour_free_expired": "{count} opgeslagen camerarondes blijven alleen-lezen op deze tv staan. Herstel Herald Pro om ze te bewerken of te starten, of verwijder overbodige rondes.",
+    "tour_yaml_target_missing": "De tv is nu niet als apparaatdoel beschikbaar. Kies bij Ontwikkelaarstools → Acties de actie herald.run_camera_tour, selecteer deze tv als doelapparaat en stel tour_id in op {tour_id}.",
+    "tour_notice_created": "Nieuwe cameraronde opgeslagen.",
+    "tour_notice_updated": "Cameraronde bijgewerkt.",
+    "tour_notice_duplicated": "Kopie van de cameraronde opgeslagen.",
+    "tour_notice_reordered": "Cameravolgorde bijgewerkt.",
+    "tour_notice_deleted": "Cameraronde verwijderd."
+  },
+  "config": {
+    "step": {
+      "user": {
+        "title": "Herald instellen",
+        "menu_option_descriptions": {
+          "box": "Koppel een tv of mediabox via het adres.",
+          "speakers": "Stel gedeelde opties in voor dit huis."
+        },
+        "menu_options": {
+          "box": "Tv toevoegen",
+          "speakers": "Herald-instellingen (luidsprekers, spraak en Pro)"
+        }
+      },
+      "box": {
+        "title": "Tv toevoegen",
+        "data": {
+          "host": "Tv-adres",
+          "port": "Poort"
+        },
+        "description": "Open Herald op de tv en laat de app open. Het adres staat onder Instellen (Android TV en Fire TV) of Instellingen (LG en Samsung). Vul het hier in. Voer op het volgende scherm de zescijferige code van de tv in.",
+        "data_description": {
+          "port": "Meestal 7979. Op de tv staat dit achter het adres."
+        },
+        "sections": {
+          "one_time_secret": {
+            "name": "Ik heb een eenmalige koppelsleutel",
+            "description": "Meestal is dit niet nodig. Dit is alleen voor een lange sleutel die begint met hb_ of hi_. De zescijferige code van de tv voer je op het volgende scherm in.",
+            "data": {
+              "pairing_secret": "Koppelsleutel"
+            },
+            "data_description": {
+              "pairing_secret": "Koppelt zonder code. De sleutel werkt één keer en verloopt na enkele minuten."
+            }
+          }
+        }
+      },
+      "confirm": {
+        "title": "{name} koppelen",
+        "description": "Zet de tv op {host} aan en kies **Volgende**. Vul hier de zescijferige code van de tv in.",
+        "sections": {
+          "one_time_secret": {
+            "name": "Ik heb een eenmalige koppelsleutel",
+            "description": "Meestal is dit niet nodig. Dit is alleen voor een lange sleutel die begint met hb_ of hi_. De zescijferige code van de tv voer je op het volgende scherm in.",
+            "data": {
+              "pairing_secret": "Koppelsleutel"
+            },
+            "data_description": {
+              "pairing_secret": "Koppelt zonder code. De sleutel werkt één keer en verloopt na enkele minuten."
+            }
+          }
+        }
+      },
+      "code": {
+        "title": "Voer de code van je tv in",
+        "description": "**{name}** toont nu een zescijferige code.\n\n1. Controleer of de tv dezelfde vingerafdruk toont: **{fingerprint}**\n2. Voer de zes cijfers in.",
+        "data": {
+          "code": "Zescijferige code"
+        }
+      },
+      "code_shown": {
+        "title": "Gebruik de code die al op de tv staat",
+        "description": "**{name}** toonde al een code. Je hebt geen nieuwe nodig.\n\n1. Controleer of de tv dezelfde vingerafdruk toont: **{fingerprint}**\n2. Heb je op de tv de koppeling voor Home Assistant gestart? Voer dan de zes cijfers in.\n\nIs de code voor de telefoonapp? Koppel eerst de telefoon en begin hier dan opnieuw.",
+        "data": {
+          "code": "Zescijferige code"
+        }
+      }
+    },
+    "error": {
+      "screen_off": "Zet het tv-scherm aan en probeer het opnieuw.",
+      "invalid_code_format": "Voer de zes cijfers op de tv in, ook de nullen aan het begin.",
+      "wrong_code": "De tv verwacht een andere code. Controleer de cijfers op de tv en probeer het opnieuw. Een code voor de telefoonapp werkt hier niet.",
+      "pairing_disabled": "Koppelen staat uit op deze tv. Zet Koppelen toestaan aan in Herald op de tv en probeer het opnieuw.",
+      "too_many_clients": "De lijst met clients is vol. Verwijder op de tv een ongebruikte client onder Koppeling en clients.",
+      "expired": "Die code of sleutel is niet meer geldig. Kies Volgende om een nieuwe code op de tv te tonen.",
+      "cannot_connect": "Herald is niet bereikbaar. Controleer of de tv aanstaat en of het adres en de poort overeenkomen met wat Herald op de tv toont.",
+      "other_app": "Een andere app antwoordde zonder HTTPS. PiPup gebruikt ook poort 7979. Open Herald → Instellen op de tv, kies Poort gebruiken en vul hier de nieuwe poort in.",
+      "overlay_required": "Zet op Android TV Kaarten over andere apps tonen aan onder Herald → Instellen. Kies op Fire TV in Herald Koppeling en clients → App of script koppelen. Probeer het hier opnieuw met de code op je tv.",
+      "pairing_locked": "Te veel onjuiste codes. Wacht een minuut en kies Volgende voor een nieuwe code op de tv.",
+      "wrong_secret": "De tv accepteert deze koppelsleutel niet. De sleutel werkt één keer en verloopt na enkele minuten. Maak het veld leeg en kies Volgende om een zescijferige code te gebruiken.",
+      "already_paired": "Deze sleutel werkt alleen op een tv die nog niet is gekoppeld. Maak het veld leeg en kies Volgende voor een zescijferige code.",
+      "remote_pairing_unsupported": "Werk Herald op deze tv bij om koppelsleutels op afstand te gebruiken.",
+      "code_here": "De zes cijfers horen hier, niet in het veld voor de koppelsleutel. Controleer de vingerafdruk en vul de huidige code van de tv in.",
+      "tv_storage": "De tv kon de koppeling niet opslaan. Start de tv opnieuw op en probeer het nog eens."
+    },
+    "abort": {
+      "wrong_device": "Dit is een andere tv dan de tv die je hebt gekoppeld.",
+      "already_configured": "Al ingesteld. Kijk onder Instellingen → Apparaten en diensten → Herald. Wil je deze tv helemaal opnieuw koppelen? Verwijder hem daar eerst.",
+      "unsupported_box": "Deze tv heeft Herald API 2 en een geldige certificaatvingerafdruk nodig.",
+      "invalid_discovery": "De gevonden tv kon niet worden geverifieerd. Voeg hem toe via het adres.",
+      "reauth_successful": "Koppeling vernieuwd"
+    },
+    "flow_title": "{name} ({host})"
+  },
+  "options": {
+    "progress": {
+      "checking_camera": "Herald controleert wanneer het beeld verschijnt, of het stopt en of de tv een alternatief probeert. De kaart sluit vanzelf.",
+      "comparing_camera": "Herald test de ondersteunde cameraverbindingen één voor één zonder geluid. Als je dit venster sluit, stoppen de resterende tests."
+    },
+    "step": {
+      "init": {
+        "title": "Herald",
+        "description": "**{name}**",
+        "menu_options": {
+          "speakers": "Cast-luidsprekers",
+          "voice": "Standaardstem",
+          "connection_test": "Verbinding testen",
+          "camera_test": "Camera testen",
+          "quick_controls": "Snelle bediening",
+          "quick_controls_labels": "Namen voor snelle bediening",
+          "quick_controls_panels": "Opgeslagen panelen",
+          "camera_tours": "Camerarondes",
+          "studio": "Design Studio",
+          "tv_settings": "Tv-instellingen",
+          "pro": "Herald Pro",
+          "usage_stats": "Anonieme gebruiksstatistieken"
+        },
+        "menu_option_descriptions": {
+          "speakers": "Stel het volume en de nachturen in.",
+          "voice": "Stel een stem en taal in.",
+          "connection_test": "Controleer versies en rechten.",
+          "camera_test": "Probeer een voorbeeld van 12 seconden zonder geluid.",
+          "quick_controls": "Kies knoppen en stel de indeling in.",
+          "quick_controls_labels": "Hernoem knoppen alleen op deze tv.",
+          "quick_controls_panels": "Bewaar en koppel bedieningspanelen of wissel van paneel.",
+          "camera_tours": "Maak en beheer opgeslagen camerarondes.",
+          "studio": "Kopieer YAML of importeer een ontwerp.",
+          "tv_settings": "Beheer de bediening van deze tv.",
+          "pro": "Beheer je huishoudlicentie.",
+          "usage_stats": "Optioneel, standaard uit."
+        }
+      },
+      "tv_settings": {
+        "title": "Tv-instellingen",
+        "description": "Opties voor {name}",
+        "menu_options": {
+          "remote_keys": "Afstandsbediening",
+          "tv_control": "Volume en dempen",
+          "adb_updates": "Tv-app bijwerken (ADB)",
+          "adb_recovery": "Snelkoppelingen herstellen (ADB)",
+          "init": "Terug naar Herald",
+          "adb_remote": "Afstandsbedieningsknoppen (ADB)",
+          "webos_playback": "Cameraweergave (webOS)",
+          "lg_wake": "Herald starten op LG",
+          "pages": "Vastgezette webpagina’s",
+          "tv_power": "Aan en uit",
+          "offline_warnings": "Offlinewaarschuwingen"
+        },
+        "menu_option_descriptions": {
+          "remote_keys": "Kies wat kort of lang indrukken doet.",
+          "tv_control": "Sta bediening via Home Assistant toe.",
+          "adb_updates": "Stel updates en herstel in.",
+          "adb_recovery": "Schakel afstandsbedieningsknoppen opnieuw in via ADB.",
+          "adb_remote": "Voer automatiseringen uit naast de gewone tv-acties.",
+          "webos_playback": "Kies Automatisch, Huidige weergave beschermen of Voorkeur voor beeldkwaliteit.",
+          "pages": "Houd een webpagina op het scherm (Pro).",
+          "tv_power": "Zet de tv aan voor een kaart en daarna weer uit.",
+          "offline_warnings": "Waarschuw als deze tv niet meer reageert."
+        }
+      },
+      "studio": {
+        "title": "Design Studio",
+        "description": "[Studio openen]({editor_url}) · [Tv-voorbeelden]({recipes_url}) · [Themagalerij]({gallery_url})\n\nYAML kopiëren is gratis. Om een thema te delen heb je Pro nodig op deze tv.",
+        "menu_options": {
+          "starter_yaml": "YAML om mee te beginnen",
+          "monitor_guide": "Cameramonitor",
+          "import_design": "Ontwerp importeren",
+          "share_design": "Ontwerp delen",
+          "remove_theme": "Thema verwijderen",
+          "init": "Terug naar Herald"
+        },
+        "menu_option_descriptions": {
+          "starter_yaml": "Probeer een kaart of schakel een camera in en uit.",
+          "monitor_guide": "Koppel camera’s aan bewegingssensoren.",
+          "import_design": "Gebruik een ontwerp- of themacode.",
+          "share_design": "Maak een code of publiceer een thema.",
+          "remove_theme": "Trek een gedeelde code in."
+        }
+      },
+      "monitor_guide": {
+        "title": "Cameramonitor",
+        "description": "Tv · `{target}`\n\n{report}\n\n[Probeer twee voorbeeldcamera’s]({motion_url}) of maak hier YAML met je eigen entiteiten. Tijdens het bewerken wordt niets uitgevoerd.",
+        "menu_options": {
+          "monitor_pairs": "YAML voor monitor maken",
+          "connection_test": "Verbinding testen",
+          "studio": "Terug naar Design Studio"
+        },
+        "menu_option_descriptions": {
+          "monitor_pairs": "Tonen, wissen en eventueel beweging volgen.",
+          "connection_test": "Vernieuw de status van deze tv."
+        }
+      },
+      "monitor_pairs": {
+        "title": "Camera’s koppelen",
+        "description": "Tv · `{target}`\n\n{report}\n\nKies twee verschillende camera’s. Voeg beide sensoren toe voor Beweging volgen (Pro). Laat ze leeg voor Tonen en Wissen (Free).",
+        "data": {
+          "monitor_id": "Monitor-ID",
+          "camera_1": "Camera 1",
+          "sensor_1": "Bewegingssensor 1",
+          "camera_2": "Camera 2",
+          "sensor_2": "Bewegingssensor 2",
+          "motion_only": "Alleen tonen bij beweging",
+          "seconds": "Rusttijd"
+        },
+        "data_description": {
+          "monitor_id": "Gebruik een nieuwe ID of die van een geopende monitor met dezelfde cameravolgorde.",
+          "motion_only": "Nieuwe beweging kan een gesloten monitor opnieuw openen. Laat dit uit om alleen op een geopende monitor van camera te wisselen.",
+          "seconds": "Ga terug naar camera 1 zodra beide sensoren lang genoeg geen beweging zien. Een monitor die alleen bij beweging verschijnt, sluit dan."
+        },
+        "submit": "YAML tonen"
+      },
+      "monitor_yaml": {
+        "title": "YAML voor monitor",
+        "description": "Tv · `{target}`\n\nKopieer Tonen of Wissen naar **Ontwikkelaarstools → Acties → YAML-modus**. Controleer de ID voordat je de actie uitvoert. [Installatiegids]({guide})\n\n{examples}",
+        "submit": "Terug naar Cameramonitor"
+      },
+      "starter_yaml": {
+        "title": "YAML om mee te beginnen",
+        "description": "Kopieer deze actie naar **Ontwikkelaarstools → Acties → YAML-modus** en voer hem daar uit voor een stille kaart op deze tv.\n\n```yaml\naction: herald.show_card\ndata:\n  entity_id: {target}\n  title: Laundry is ready\n  message: The washer has finished.\n  announce: false\n  style:\n    duration: 8\n    sound: none\n    audio_focus: none\n```\n\nKies een camera en ga verder om deze aan en uit te zetten. Laat leeg om terug te gaan. Hier wordt niets uitgevoerd.",
+        "data": {
+          "camera": "Camera voor het volgende voorbeeld"
+        },
+        "submit": "Doorgaan"
+      },
+      "camera_yaml": {
+        "title": "Eén camera aan- of uitzetten",
+        "description": "Voer deze actie uit onder **Ontwikkelaarstools → Acties → YAML-modus**. Voer de actie opnieuw uit om de camera te sluiten. Geef elke schakelactie een eigen ID.\n\n```yaml\naction: herald.show_card\ndata:\n  entity_id: {target}\n  id: herald_camera_toggle\n  category: camera\n  camera_toggle: true\n  camera_controls: []\n  announce: false\n  video:\n    camera: {camera}\n    muted: true\n  style:\n    duration: 30\n    sound: none\n    audio_focus: none\n```\n\n[Ontwerp knoppen in Studio]({yaml_url}) · [Meer voorbeelden]({examples_url})",
+        "submit": "Terug naar Design Studio"
+      },
+      "starter_unavailable": {
+        "title": "Meldingsentiteit van tv niet beschikbaar",
+        "description": "Controleer of de meldingsentiteit van Herald voor deze tv is ingeschakeld en of de integratie is geladen. Probeer het opnieuw zodra de entiteit verschijnt. Een actie zonder doel kan alle tv’s bereiken.",
+        "submit": "Terug naar Design Studio"
+      },
+      "volumes": {
+        "title": "Volumes van aankondigingen"
+      },
+      "night": {
+        "title": "Nachturen",
+        "data": {
+          "night_start": "Starten",
+          "night_end": "Einde",
+          "speaker_at_night": "’s Nachts afspelen"
+        }
+      },
+      "speakers": {
+        "title": "Cast-luidsprekers",
+        "data": {
+          "speakers": "Mediaspelers"
+        }
+      },
+      "voice": {
+        "title": "Standaardstem",
+        "data": {
+          "tts": "Tekst-naar-spraakentiteit",
+          "language": "Taal",
+          "options": "Stemopties"
+        }
+      },
+      "connection_test": {
+        "title": "Verbinding met {tv} testen",
+        "description": "{result}\n\nDeze test wijzigt geen camera’s of rechten.",
+        "submit": "Terug naar Herald"
+      },
+      "camera_test": {
+        "title": "Camera testen",
+        "submit": "Cameratest starten",
+        "description": "Probeer Automatisch voor een stil voorbeeld van 12 seconden op **{tv}**. Bij Ondersteunde routes vergelijken wordt elke optie zes seconden getest, ook video. Kijk naar de tv terwijl er een programma speelt. Je instellingen blijven gelijk.",
+        "data": {
+          "camera": "Camera",
+          "route": "Weergave voor deze test",
+          "still": "Optionele camera voor een momentopname met een recent tijdstempel"
+        }
+      },
+      "camera_result": {
+        "title": "Resultaat van de cameratest",
+        "description": "{outcome}\n\n**Voorbereiding in Home Assistant** · {preparation}\n\n**Vanaf acceptatie door de tv**\n\nStilstaand beeld · {still}  \nEerste videobeeld · {timing}\n\n**Hoofdstream** · {transport}\n\n**Alternatieve weergave** · {backup}\n\n**Vorige geslaagde test op deze tv** · {previous}\n\nKopieer deze resultaten als je hulp vraagt.",
+        "submit": "Terug naar Herald",
+        "data": {
+          "overlay_visible": "Was het camerabeeld op de tv te zien?",
+          "playback_continued": "Bleef het programma op de tv doorspelen?",
+          "next_action": "Volgende stap"
+        }
+      },
+      "camera_compare_result": {
+        "title": "Cameraroutes vergelijken",
+        "description": "{summary}\n\n**Handmatige controle**\n\n{confirmation}\n\n**Aanbevolen route**\n\n{suggested}\n\nDeze test wijzigt geen opgeslagen instellingen of afspeelgeschiedenis. Kopieer de resultaten als je hulp vraagt.",
+        "submit": "Doorgaan",
+        "data": {
+          "overlay_visible": "Was het camerabeeld op de tv te zien?",
+          "playback_continued": "Bleef het programma op de tv doorspelen?",
+          "next_action": "Volgende stap"
+        }
+      },
+      "camera_unavailable": {
+        "title": "Cameratest niet beschikbaar",
+        "description": "Geen bevestigd resultaat. Controleer of de tv online is, Herald kaarten over andere apps mag tonen en de camera in Home Assistant werkt. Probeer Automatisch als je zelf een route had gekozen.",
+        "submit": "Terug naar Herald"
+      },
+      "remote_keys": {
+        "title": "Afstandsbediening",
+        "menu_options": {
+          "remote_keys_add": "Toets toevoegen",
+          "remote_keys_edit": "Toets bewerken",
+          "remote_keys_remove": "Toets verwijderen",
+          "tv_settings": "Terug naar Tv-instellingen"
+        }
+      },
+      "remote_keys_add": {
+        "title": "Toets van afstandsbediening toevoegen",
+        "description": "Start met luisteren en druk binnen 20 seconden op een toets van de afstandsbediening.",
+        "submit": "Luisteren starten"
+      },
+      "remote_keys_name": {
+        "title": "Toets instellen",
+        "data": {
+          "name": "Naam",
+          "press": "Kort indrukken",
+          "hold": "Ingedrukt houden",
+          "double": "Dubbel indrukken",
+          "keep_normal": "Ook de gewone actie uitvoeren",
+          "only_this_remote": "Alleen deze afstandsbediening"
+        }
+      },
+      "remote_keys_edit": {
+        "title": "Toets van afstandsbediening bewerken",
+        "data": {
+          "key": "Toets",
+          "name": "Naam",
+          "press": "Kort indrukken",
+          "hold": "Ingedrukt houden",
+          "double": "Dubbel indrukken",
+          "keep_normal": "Ook de gewone actie uitvoeren",
+          "only_this_remote": "Alleen deze afstandsbediening"
+        }
+      },
+      "remote_keys_remove": {
+        "title": "Toets van afstandsbediening verwijderen",
+        "data": {
+          "key": "Toets"
+        }
+      },
+      "tv_control": {
+        "title": "Volume en dempen",
+        "description": "{edition_note}",
+        "data": {
+          "tv_volume_enabled": "Volume regelen en dempen via Home Assistant toestaan"
+        },
+        "data_description": {
+          "tv_volume_enabled": "Zet dit alleen aan als Home Assistant het tv-volume kan regelen. Als de afstandsbediening de tv rechtstreeks bedient en volumeregeling via HDMI-CEC uitstaat, negeert de mediabox deze opdrachten."
+        },
+        "submit": "Instellingen opslaan"
+      },
+      "offline_warnings": {
+        "title": "Offlinewaarschuwingen",
+        "description": "Home Assistant maakt een reparatiemelding als **{name}** 15 minuten niet reageert terwijl het scherm aanstond. Zet dit uit als de tv of stick bij uitschakelen helemaal zonder stroom komt te zitten, bijvoorbeeld bij een projector, USB-poort van de tv of slimme stekker.",
+        "data": {
+          "offline_warnings_enabled": "Waarschuwen als deze tv niet meer reageert"
+        },
+        "data_description": {
+          "offline_warnings_enabled": "Zet dit uit om geen waarschuwing meer te krijgen als deze tv niet reageert. Een actieve waarschuwing verdwijnt meteen."
+        },
+        "submit": "Instellingen opslaan"
+      },
+      "pages": {
+        "title": "Vastgezette webpagina’s",
+        "description": "Houd een webpagina op **{name}** in beeld, zoals een klok, een weerkaart of een dashboard. Met Pro kun je maximaal vier pagina’s opslaan.\n\nElke pagina krijgt een schakelaar, een positie en een breedte op de apparaatpagina van de tv. De meeste tv’s tonen één pagina tegelijk. De tv gaat er nooit voor aan.",
+        "menu_options": {
+          "pages_add": "Pagina toevoegen",
+          "pages_edit": "Pagina wijzigen",
+          "pages_remove": "Pagina verwijderen",
+          "tv_settings": "Terug naar Tv-instellingen"
+        }
+      },
+      "pages_add": {
+        "title": "Webpagina vastzetten",
+        "data": {
+          "name": "Naam",
+          "url": "Adres"
+        },
+        "data_description": {
+          "name": "Maximaal 40 tekens. De schakelaar van de pagina krijgt deze naam.",
+          "url": "Begint met http of https. De tv opent de pagina zonder dat je bent ingelogd. Gebruik geen adres waar een wachtwoord of toegangstoken in staat."
+        }
+      },
+      "pages_edit": {
+        "title": "Pagina kiezen",
+        "data": {
+          "page": "Pagina"
+        }
+      },
+      "pages_change": {
+        "title": "Deze pagina wijzigen",
+        "data": {
+          "name": "Naam",
+          "url": "Adres"
+        },
+        "data_description": {
+          "name": "Maximaal 40 tekens. De schakelaar van de pagina krijgt deze naam.",
+          "url": "Begint met http of https. De tv opent de pagina zonder dat je bent ingelogd. Gebruik geen adres waar een wachtwoord of toegangstoken in staat."
+        }
+      },
+      "pages_remove": {
+        "title": "Vastgezette pagina verwijderen",
+        "description": "De schakelaar, positie en breedte van de pagina worden verwijderd. Staat de pagina op de tv, dan wordt die gesloten.",
+        "data": {
+          "page": "Pagina"
+        }
+      },
+      "lg_wake": {
+        "title": "Herald starten op deze LG-tv",
+        "description": "LG start Herald niet als de tv aangaat. Als **{name}** ook is ingesteld in de integratie LG webOS TV, kan Home Assistant Herald op de achtergrond openen als de tv aanstaat en Herald niet reageert. Er verschijnt niets op het scherm. Hiervoor is Herald 0.2.5 of hoger nodig op de tv.",
+        "data": {
+          "lg_wake_enabled": "Herald op de achtergrond openen als de app niet reageert",
+          "lg_wake_entity": "LG webOS TV"
+        },
+        "data_description": {
+          "lg_wake_enabled": "Telkens als de tv aangaat, doet Home Assistant maximaal drie pogingen.",
+          "lg_wake_entity": "Laat leeg om de LG-tv met hetzelfde adres te gebruiken. Kies zelf een tv als Home Assistant geen overeenkomst vindt."
+        },
+        "submit": "Instellingen opslaan"
+      },
+      "tv_power": {
+        "title": "Aan en uit",
+        "description": "Een kaart of cameramonitor kan **{name}** aanzetten als de actie daarom vraagt. Android-tv’s met een recente Herald-app doen dat in stand-by zelf. Bij andere tv’s gebruikt Home Assistant de entiteit van de tv of een netwerkpakket naar het MAC-adres. Om een Android-tv na een kaart uit te zetten is ook ADB nodig. Dat stel je in bij Tv-app bijwerken.",
+        "data": {
+          "tv_power_entity": "Tv-entiteit",
+          "tv_power_mac": "MAC-adres"
+        },
+        "data_description": {
+          "tv_power_entity": "Laat leeg om de tv met hetzelfde adres te gebruiken. Kies zelf een tv als Home Assistant geen overeenkomst vindt.",
+          "tv_power_mac": "Wordt gebruikt als de entiteit de tv niet kan aanzetten, bijvoorbeeld 00:00:5E:00:53:01. Laat leeg om het adres te gebruiken dat Home Assistant van de tv kent."
+        },
+        "submit": "Instellingen opslaan"
+      },
+      "webos_playback": {
+        "title": "Cameraweergave (webOS)",
+        "description": "Camerameldingen op **{name}**\n\n**Automatisch** kan bij haperende video overschakelen op foto’s. **Huidige weergave beschermen** gebruikt meteen foto’s. **Voorkeur voor beeldkwaliteit** probeert ook na meerdere fouten video af te spelen.\n\nCamera’s die in de automatische modus nu met foto’s starten · {adaptive_count}",
+        "data": {
+          "webos_playback": "Standaardweergave van camera’s",
+          "webos_adaptive_recovery": "Automatisch overschakelen op foto’s bij herhaalde videofouten",
+          "reset_webos_history": "Herstelgeschiedenis van camera’s wissen"
+        },
+        "data_description": {
+          "webos_playback": "Geldt voor meldingen op LG webOS, tenzij een actie webos_playback instelt.",
+          "webos_adaptive_recovery": "Na twee videofouten met een werkend alternatief kan Automatisch deze camera met foto’s starten. Na 30 minuten kan de tv video opnieuw proberen. Na zes uur of een herstart wordt de geschiedenis gewist. Tests tellen niet mee.",
+          "reset_webos_history": "Vergeet bij het opslaan welke camera’s op deze tv met foto’s starten."
+        },
+        "submit": "Instellingen opslaan"
+      },
+      "adb_updates": {
+        "title": "Tv-app bijwerken (ADB)",
+        "submit": "Instellingen opslaan",
+        "description": "Home Assistant kan ondertekende GitHub-versies via lokale ADB installeren. Eerst worden de SHA-256-hash en het ondertekeningscertificaat gecontroleerd. Je toegankelijkheidsrechten blijven behouden. Je kunt ook wisselen tussen Standard en Remote shortcut.\n\nGevonden versie · {detected_edition}\nVingerafdruk ADB-sleutel (MD5) · {fingerprint}",
+        "data": {
+          "adb_update_enabled": "Home Assistant toestaan deze tv via ADB bij te werken",
+          "adb_auto_update_enabled": "Herald dagelijks bijwerken, ook met testversies",
+          "adb_restart_enabled": "Herald via ADB herstarten als de app niet meer reageert",
+          "adb_port": "TCP-poort voor ADB",
+          "adb_edition": "APK-versie voor handmatige installatie",
+          "adb_key_path": "Pad naar de privésleutel voor ADB (laat leeg om /config/.storage/herald_adbkey te maken)"
+        },
+        "data_description": {
+          "adb_auto_update_enabled": "Vereist updates via ADB. Home Assistant controleert officiële GitHub-versies en behoudt de geïnstalleerde editie. Een update kan Herald herstarten. Zet dit uit om alleen handmatig bij te werken.",
+          "adb_restart_enabled": "Vereist updates via ADB. Na 2 minuten zonder reactie vraagt Home Assistant Herald opnieuw te starten. Dit gebeurt hoogstens één keer per 15 minuten."
+        }
+      },
+      "adb_recovery": {
+        "title": "Snelkoppelingen herstellen (ADB)",
+        "submit": "Instellingen opslaan",
+        "description": "Android kan de add-on Herald Remote Keys uitschakelen, bijvoorbeeld na een update. Met deze optie kan de reparatie Snelkoppeling staat uit de functie opnieuw inschakelen via lokale ADB. Home Assistant installeert of actualiseert geen apps op deze tv. Google Play houdt Herald bij.\n\nVingerafdruk ADB-sleutel (MD5) · {fingerprint}",
+        "data": {
+          "adb_recovery_enabled": "Home Assistant toestaan de snelkoppeling via ADB weer in te schakelen",
+          "adb_port": "TCP-poort voor ADB",
+          "adb_key_path": "Pad naar de privésleutel voor ADB (laat leeg om /config/.storage/herald_adbkey te maken)"
+        },
+        "data_description": {
+          "adb_recovery_enabled": "Zet eerst netwerkfoutopsporing aan op de tv. Home Assistant gebruikt ADB alleen als je de reparatie uitvoert."
+        }
+      },
+      "pro": {
+        "title": "Herald Pro",
+        "description": "{pro_status}\n\n{pro_guidance}",
+        "data": {
+          "license_key": "Polar-licentiesleutel of offline token (HRLD1…, optioneel)",
+          "clear_license": "Opgeslagen huishoudlicentie uit Home Assistant verwijderen"
+        }
+      },
+      "share_design": {
+        "title": "Ontwerp delen",
+        "submit": "Thema controleren",
+        "description": "Plak de volledige ontwerpcode uit [Design Studio]({editor_url}). Controleer het ontwerp voordat je het deelt. Delen maakt een online kopie zonder je tv te wijzigen of een import te verbruiken.",
+        "data": {
+          "design": "Volledige ontwerpcode"
+        }
+      },
+      "publish_theme": {
+        "title": "Je thema controleren",
+        "submit": "Thema delen",
+        "description": "**{summary}**\n\nIedereen met de code ziet de naam, instellingen en labels. Laat persoonlijke gegevens weg. Apparaten en acties blijven in Home Assistant. Bij bevestiging gaan het thema en de ondertekende huishoudlicentie via HTTPS naar Herald.",
+        "data": {
+          "listed": "Dit thema in de openbare galerij plaatsen",
+          "confirm": "Online een themacode maken"
+        }
+      },
+      "theme_created": {
+        "title": "Thema gedeeld",
+        "description": "**{visibility} · {code}**\n\n[Bekijk je thema]({url}). Bewaar de code voordat je dit venster sluit. Iedereen met de code kan het thema openen. Kies Design Studio → Thema verwijderen om het weg te halen."
+      },
+      "remove_theme": {
+        "title": "Gedeeld thema verwijderen",
+        "submit": "Thema verwijderen",
+        "description": "Voer een zelfgemaakte code in. Bij bevestiging gaan de code en de ondertekende huishoudlicentie via HTTPS naar Herald. De code en de vermelding worden definitief verwijderd. Opgeslagen kopieën blijven werken.",
+        "data": {
+          "code": "Themacode",
+          "confirm": "Deze code definitief verwijderen"
+        }
+      },
+      "import_design": {
+        "title": "Ontwerp importeren",
+        "submit": "Ontwerp controleren",
+        "description": "Plak de volledige code uit [Design Studio]({editor_url}) om lokaal te importeren. Een themacode (HT-XXXX-XXXX) haalt het ontwerp online op. Controleer het voordat je het toepast.\n\nEén gratis import per Home Assistant-installatie, gedeeld door alle tv’s. Alleen een geslaagde opslag telt. Je kunt hetzelfde ontwerp op dezelfde tv 24 uur lang aanpassen. Met Pro kun je onbeperkt importeren.",
+        "data": {
+          "design": "Ontwerp- of themacode",
+          "report_outcome": "Optioneel. Stuur alleen het resultaat van deze poging (opgeslagen, beperkt of mislukt) naar herald.tbrkr.co. De dienst ziet je netwerkadres."
+        }
+      },
+      "review_design": {
+        "title": "{name} controleren op {tv}",
+        "submit": "Op deze tv toepassen",
+        "description": "{summary}",
+        "data": {
+          "slot_1": "Knop 1",
+          "slot_2": "Knop 2",
+          "slot_3": "Knop 3",
+          "slot_4": "Knop 4",
+          "slot_5": "Knop 5",
+          "slot_6": "Knop 6",
+          "slot_7": "Knop 7",
+          "slot_8": "Knop 8",
+          "slot_9": "Knop 9",
+          "slot_10": "Knop 10",
+          "confirm": "Ik heb de tv en het ontwerp gecontroleerd"
+        }
+      },
+      "quick_controls": {
+        "title": "Snelle bediening",
+        "description": "{tv_summary}\n\n[Bekijk in Design Studio]({editor_url}) of probeer een voorbeeldkamer onder Herald Pro op je tv.",
+        "data": {
+          "quick_controls": "Te tonen entiteiten",
+          "quick_controls_position": "Positie van de HUD",
+          "quick_controls_appearance": "Uiterlijk van knoppen",
+          "quick_controls_layout": "Balkindeling",
+          "quick_controls_look": "Look"
+        },
+        "data_description": {
+          "quick_controls": "Kies de entiteiten in de volgorde waarin ze op het scherm moeten staan.",
+          "quick_controls_look": "Stel paneel, tegels, hoeken, lettertype en tips in één keer in."
+        },
+        "sections": {
+          "panel_styling": {
+            "name": "Paneel en dock",
+            "description": "Kies een achtergrond, kamertitel, klok, kleuren en animatie.",
+            "data": {
+              "quick_controls_dock": "Achtergrond van het dock",
+              "quick_controls_title": "Paneeltitel",
+              "quick_controls_show_clock": "Klok in de paneelkop tonen",
+              "quick_controls_on_color": "Kleur als ingeschakeld",
+              "quick_controls_dock_color": "Achtergrondkleur van paneel",
+              "quick_controls_dock_opacity": "Dekking van paneelachtergrond",
+              "quick_controls_transition": "Animatie bij openen en sluiten"
+            },
+            "data_description": {
+              "quick_controls_title": "Voer maximaal 40 tekens in, bijvoorbeeld Woonkamer, of laat dit leeg.",
+              "quick_controls_on_color": "Automatisch gebruikt de kleuren van de look en de entiteit. Je kunt ook een voorinstelling kiezen of een hexkleur invoeren.",
+              "quick_controls_dock_color": "Laat leeg om de look te gebruiken. Voer voor een eigen kleur #RRGGBB of #AARRGGBB in, met de alfawaarde vooraan."
+            }
+          },
+          "hud_behavior": {
+            "name": "Gedrag en labels van de HUD",
+            "description": "Kies wanneer de HUD sluit en geef elke knop een korte naam.",
+            "data": {
+              "quick_controls_auto_close": "HUD sluiten na inactiviteit op deze tv",
+              "quick_controls_auto_close_domains": "HUD sluiten na aantikken",
+              "edit_labels": "Hierna entiteitslabels aanpassen"
+            },
+            "data_description": {
+              "quick_controls_auto_close_domains": "Sluit de HUD zodra je een entiteit uit een van deze domeinen aantikt."
+            }
+          },
+          "advanced_overrides": {
+            "name": "Geavanceerde YAML-instellingen",
+            "description": "Stel per entiteit een eigen stijl en acties in.",
+            "data": {
+              "quick_controls_style": "Stijl van balk en infotekst",
+              "quick_controls_overrides": "Instellingen per entiteit"
+            },
+            "data_description": {
+              "quick_controls_style": "Gebruik een YAML-mapping om de stijl van de balk, het dock of de infotekst aan te passen.",
+              "quick_controls_overrides": "Optionele YAML-mapping met entity_id als sleutel (ondersteunt name, icon, icon_on, icon_off, icon_animation, tile_size, on_color, show_room_temp, color, look, variant, step, meter_style, meter_color, confirm, confirm_label, tap_service, tap_data, tap_target, tap_label, muted, expanded, camera_look, camera_close_after, preview_camera, crop, style)."
+            }
+          }
+        },
+        "submit": "Bediening opslaan"
+      },
+      "quick_controls_labels": {
+        "title": "Namen voor snelle bediening",
+        "description": "Geef elke knop op deze tv een korte naam. Laat het veld leeg om de naam uit Home Assistant te gebruiken.\n\nHuidige namen · {entities}",
+        "submit": "Labels opslaan"
+      },
+      "quick_controls_panels": {
+        "title": "Opgeslagen panelen",
+        "description": "{summary}",
+        "menu_options": {
+          "panels_connect": "Tv opnieuw verbinden",
+          "panels_choose": "Actief paneel kiezen",
+          "panels_save_as": "Huidig paneel opslaan als",
+          "panels_duplicate": "Paneel dupliceren",
+          "panels_rename": "Paneel hernoemen",
+          "panels_delete": "Paneel verwijderen",
+          "panels_link_modes": "Kijkmodi koppelen",
+          "init": "Terug naar Herald"
+        },
+        "menu_option_descriptions": {
+          "panels_connect": "Koppel Home Assistant opnieuw om de panelen op deze tv te beheren.",
+          "panels_choose": "Wissel het actieve paneel van Snelle bediening op deze tv.",
+          "panels_save_as": "Kopieer het huidige paneel onder een nieuwe naam en activeer het.",
+          "panels_duplicate": "Kopieer een opgeslagen paneel en houd het huidige paneel actief.",
+          "panels_rename": "Wijzig de weergavenaam van een opgeslagen paneel.",
+          "panels_delete": "Verwijder een opgeslagen paneel dat niet actief is.",
+          "panels_link_modes": "Kies welk paneel opent bij Normaal, Bioscoop, Gamen en Nacht."
+        }
+      },
+      "panels_free": {
+        "title": "Opgeslagen panelen (Pro)",
+        "description": "{summary}\n\nMet Herald Pro kun je maximaal 8 panelen voor Snelle bediening opslaan op **{tv}**, ertussen wisselen via de HUD of met `herald.select_quick_controls_panel` in automatiseringen en ze koppelen aan de kijkmodi Normaal, Bioscoop, Gamen en Nacht.\n\n{pro_hint}",
+        "menu_options": {
+          "quick_controls": "Huidige snelle bediening bewerken",
+          "pro": "Herald Pro",
+          "init": "Terug naar Herald"
+        },
+        "menu_option_descriptions": {
+          "quick_controls": "Bewerk je bestaande Free-paneel verder.",
+          "pro": "Beheer je huishoudlicentie."
+        }
+      },
+      "panels_unavailable": {
+        "title": "Opgeslagen panelen niet beschikbaar",
+        "description": "De gegevens van opgeslagen panelen zijn nu niet beschikbaar voor **{tv}**. Controleer de verbinding met de tv en probeer het opnieuw.",
+        "submit": "Terug naar Herald"
+      },
+      "panels_save_as": {
+        "title": "Huidig paneel opslaan als",
+        "description": "Sla een kopie van het huidige paneel ({active}) op onder een nieuwe naam en schakel er direct naar over.",
+        "data": {
+          "name": "Nieuwe paneelnaam",
+          "panel_id": "Paneel-ID (optioneel)"
+        },
+        "data_description": {
+          "name": "Voer 1 tot 40 gewone tekens in, bijvoorbeeld Filmavond.",
+          "panel_id": "Laat leeg om een ID te maken op basis van de naam. Gebruik deze ID in automatiseringen."
+        },
+        "submit": "Opslaan en activeren"
+      },
+      "panels_duplicate": {
+        "title": "Paneel dupliceren",
+        "description": "Maak een kopie van een opgeslagen paneel. Het huidige paneel blijft actief.",
+        "data": {
+          "source": "Te kopiëren paneel",
+          "name": "Nieuwe paneelnaam",
+          "panel_id": "Paneel-ID (optioneel)"
+        },
+        "data_description": {
+          "name": "Voer 1 tot 40 gewone tekens in.",
+          "panel_id": "Laat leeg om een ID te maken op basis van de naam. Gebruik deze ID in automatiseringen."
+        },
+        "submit": "Kopie maken"
+      },
+      "panels_rename": {
+        "title": "Paneel hernoemen",
+        "description": "Wijzig de naam van het paneel in Home Assistant en op de HUD van de tv. De ID voor automatiseringen blijft gelijk.",
+        "data": {
+          "panel_id": "Paneel",
+          "name": "Nieuwe naam"
+        },
+        "data_description": {
+          "name": "Voer 1 tot 40 gewone tekens in."
+        },
+        "submit": "Naam opslaan"
+      },
+      "panels_delete": {
+        "title": "Paneel verwijderen",
+        "description": "Verwijder een inactief opgeslagen paneel van **{tv}**. Je kunt het actieve paneel ({active}) en het laatst overgebleven paneel niet verwijderen.",
+        "data": {
+          "panel_id": "Te verwijderen paneel"
+        },
+        "submit": "Paneel verwijderen"
+      },
+      "panels_choose": {
+        "title": "Actief paneel kiezen",
+        "description": "Actief paneel · {active}\n\nKies welk opgeslagen paneel je wilt zien op **{tv}**. Een handmatige keuze blijft actief tot de kijkmodus daadwerkelijk verandert.",
+        "data": {
+          "panel_id": "Actief paneel"
+        },
+        "submit": "Van paneel wisselen"
+      },
+      "panels_link_modes": {
+        "title": "Kijkmodi koppelen",
+        "description": "Kies voor elke kijkmodus op **{tv}** een opgeslagen paneel. Laat een modus ongekoppeld om het actieve paneel te behouden.",
+        "data": {
+          "normal": "Normaal",
+          "cinema": "Bioscoop",
+          "gaming": "Gamen",
+          "night": "Nacht"
+        },
+        "submit": "Koppelingen opslaan"
+      },
+      "panels_connect": {
+        "title": "Opgeslagen panelen opnieuw verbinden",
+        "description": "Koppel deze Home Assistant opnieuw als beheerder van de panelen op **{tv}** om ze te synchroniseren en via de HUD te kunnen wisselen.",
+        "submit": "Opnieuw verbinden"
+      },
+      "camera_tours": {
+        "title": "Camerarondes",
+        "description": "{summary}",
+        "menu_options": {
+          "tours_create": "Cameraronde maken",
+          "tours_starter": "Beginnen met drie camera’s",
+          "tours_edit": "Ronde bewerken of hernoemen",
+          "tours_reorder": "Cameravolgorde wijzigen",
+          "tours_duplicate": "Ronde dupliceren",
+          "tours_yaml": "Automatiserings-YAML kopiëren",
+          "tours_delete": "Ronde verwijderen",
+          "init": "Terug naar Herald"
+        },
+        "menu_option_descriptions": {
+          "tours_create": "Maak een cameraronde met wisselende beelden of een camerawand en een vaste ID voor automatiseringen.",
+          "tours_starter": "Begin met een sjabloon dat elke 15 seconden wisselt (watch_three) en kies je eigen camera’s.",
+          "tours_edit": "Wijzig de naam, camera’s, modus, het interval, vooraf laden of het startformaat van een ronde.",
+          "tours_reorder": "Wijzig de afspeelvolgorde van de geselecteerde camera’s.",
+          "tours_duplicate": "Maak een kopie van een bestaande ronde.",
+          "tours_yaml": "Kopieer een actie voor herald.run_camera_tour voor deze tv.",
+          "tours_delete": "Verwijder een opgeslagen cameraronde na bevestiging."
+        }
+      },
+      "tours_free": {
+        "title": "Camerarondes (Pro)",
+        "description": "{summary}\n\nMet Herald Pro kun je maximaal 8 camerarondes met een naam opslaan op **{tv}** en ze starten via de HUD of met `herald.run_camera_tour` in automatiseringen.\n\n{pro_hint}",
+        "menu_options": {
+          "tours_delete": "Opgeslagen ronde verwijderen",
+          "tours_yaml": "Automatiserings-YAML kopiëren",
+          "pro": "Herald Pro",
+          "init": "Terug naar Herald"
+        },
+        "menu_option_descriptions": {
+          "tours_delete": "Verwijder een opgeslagen ronde terwijl Pro niet actief is.",
+          "tours_yaml": "Bekijk de ID en de automatiserings-YAML van een opgeslagen ronde.",
+          "pro": "Beheer je huishoudlicentie."
+        }
+      },
+      "tours_guest": {
+        "title": "Camerarondes verborgen in gastmodus",
+        "description": "De gastmodus is actief op **{tv}**. Namen van opgeslagen rondes, camera-entiteiten en concepten blijven verborgen en kunnen pas na afloop van de gastmodus worden bewerkt.",
+        "submit": "Terug naar Herald"
+      },
+      "tours_unavailable": {
+        "title": "Camerarondes niet beschikbaar",
+        "description": "De instellingen voor camerarondes zijn nu niet beschikbaar voor **{tv}**. Controleer de verbinding met de tv en probeer het opnieuw.",
+        "submit": "Terug naar Herald"
+      },
+      "tours_create": {
+        "title": "Cameraronde maken",
+        "description": "Maak een cameraronde met een naam voor **{tv}**. Tijdens het bewerken wordt er geen verbinding met camera’s gemaakt en speelt er niets af op de tv.",
+        "data": {
+          "name": "Naam van de ronde",
+          "tour_id": "ID voor automatiseringen (optioneel)",
+          "feeds": "Camera’s",
+          "mode": "Modus",
+          "interval": "Interval",
+          "max": "Maximaal aantal camera’s per pagina op de camerawand",
+          "preload": "Vooraf laden",
+          "start": "Startformaat"
+        },
+        "data_description": {
+          "name": "Voer 1 tot 40 gewone tekens in, bijvoorbeeld Voortuin.",
+          "tour_id": "Laat leeg om een vaste ID te maken op basis van de naam. Gebruik deze ID met herald.run_camera_tour.",
+          "feeds": "Kies in volgorde 1 tot 16 camera-entiteiten uit Home Assistant.",
+          "interval": "Hele seconden tussen camera’s of pagina’s van de camerawand, van 5 tot 600.",
+          "max": "Alleen voor de camerawand (1 tot 9 beelden per pagina).",
+          "preload": "Rondes met een camerawand laden altijd op aanvraag."
+        },
+        "submit": "Ronde opslaan"
+      },
+      "tours_starter": {
+        "title": "Beginnen met drie camera’s",
+        "description": "Begininstellingen voor **{tv}** · wissel elke 15 seconden, laad de volgende camera vooraf en start verkleind. Voorgestelde ID `watch_three`. Kies hieronder je eigen camera’s. Herald koppelt hier nooit automatisch camera’s en start geen livebeeld.",
+        "data": {
+          "name": "Naam van de ronde",
+          "tour_id": "ID voor automatiseringen (optioneel)",
+          "feeds": "Camera’s",
+          "mode": "Modus",
+          "interval": "Interval",
+          "max": "Maximaal aantal camera’s per pagina op de camerawand",
+          "preload": "Vooraf laden",
+          "start": "Startformaat"
+        },
+        "data_description": {
+          "name": "Voer 1 tot 40 gewone tekens in.",
+          "tour_id": "De voorgestelde ID is watch_three. Gebruik deze vaste ID met herald.run_camera_tour.",
+          "feeds": "Kies je eigen camera-entiteiten uit Home Assistant (1 tot 16).",
+          "interval": "Hele seconden tussen camera’s of pagina’s van de camerawand, van 5 tot 600.",
+          "max": "Alleen voor de camerawand (1 tot 9 beelden per pagina).",
+          "preload": "Rondes met een camerawand laden altijd op aanvraag."
+        },
+        "submit": "Ronde opslaan"
+      },
+      "tours_edit": {
+        "title": "Ronde bewerken of hernoemen",
+        "description": "Kies een opgeslagen cameraronde op **{tv}** om te bewerken of te hernoemen. De ID voor automatiseringen blijft gelijk.",
+        "data": {
+          "tour_id": "Cameraronde"
+        },
+        "submit": "Doorgaan"
+      },
+      "tours_edit_form": {
+        "title": "Cameraronde bewerken",
+        "description": "Tv · **{tv}** · ID voor automatiseringen · `{tour_id}`\n\n{details}",
+        "data": {
+          "name": "Naam van de ronde",
+          "feeds": "Camera’s",
+          "mode": "Modus",
+          "interval": "Interval",
+          "max": "Maximaal aantal camera’s per pagina op de camerawand",
+          "preload": "Vooraf laden",
+          "start": "Startformaat"
+        },
+        "data_description": {
+          "name": "Voer 1 tot 40 gewone tekens in.",
+          "feeds": "Kies in volgorde 1 tot 16 camera-entiteiten uit Home Assistant.",
+          "interval": "Hele seconden tussen camera’s of pagina’s van de camerawand, van 5 tot 600.",
+          "max": "Alleen voor de camerawand (1 tot 9 beelden per pagina).",
+          "preload": "Rondes met een camerawand laden altijd op aanvraag."
+        },
+        "submit": "Wijzigingen opslaan"
+      },
+      "tours_reorder": {
+        "title": "Cameravolgorde wijzigen",
+        "description": "Kies een opgeslagen ronde op **{tv}** met minstens twee camera’s om de volgorde aan te passen.",
+        "data": {
+          "tour_id": "Cameraronde"
+        },
+        "submit": "Doorgaan"
+      },
+      "tours_reorder_form": {
+        "title": "Cameravolgorde instellen",
+        "description": "Ronde · {tour}\n\nKies voor elke positie een andere camera uit de selectie.",
+        "data": {
+          "camera_1": "Camera 1",
+          "camera_2": "Camera 2",
+          "camera_3": "Camera 3",
+          "camera_4": "Camera 4",
+          "camera_5": "Camera 5",
+          "camera_6": "Camera 6",
+          "camera_7": "Camera 7",
+          "camera_8": "Camera 8",
+          "camera_9": "Camera 9",
+          "camera_10": "Camera 10",
+          "camera_11": "Camera 11",
+          "camera_12": "Camera 12",
+          "camera_13": "Camera 13",
+          "camera_14": "Camera 14",
+          "camera_15": "Camera 15",
+          "camera_16": "Camera 16"
+        },
+        "submit": "Volgorde opslaan"
+      },
+      "tours_duplicate": {
+        "title": "Cameraronde dupliceren",
+        "description": "Kopieer een opgeslagen cameraronde op **{tv}** naar een nieuwe ronde met een eigen ID voor automatiseringen.",
+        "data": {
+          "source": "Te kopiëren ronde",
+          "name": "Nieuwe rondenaam",
+          "tour_id": "ID voor automatiseringen (optioneel)"
+        },
+        "data_description": {
+          "name": "Voer 1 tot 40 gewone tekens in.",
+          "tour_id": "Laat leeg om een vaste ID te maken op basis van de naam."
+        },
+        "submit": "Kopie maken"
+      },
+      "tours_delete": {
+        "title": "Cameraronde verwijderen",
+        "description": "Kies een opgeslagen cameraronde op **{tv}** om te controleren voordat je deze verwijdert.",
+        "data": {
+          "tour_id": "Te verwijderen cameraronde"
+        },
+        "submit": "Doorgaan"
+      },
+      "tours_delete_confirm": {
+        "title": "Verwijderen van ronde bevestigen",
+        "description": "{tour} verwijderen van **{tv}**? Automatiseringen met `tour_id: {tour_id}` kunnen deze ronde dan niet meer vinden.",
+        "data": {
+          "confirm": "Deze cameraronde definitief verwijderen"
+        },
+        "submit": "Ronde verwijderen"
+      },
+      "tours_yaml": {
+        "title": "Automatiserings-YAML kopiëren",
+        "description": "Maak een kopieerbare actie voor `herald.run_camera_tour` voor **{tv}**. Dit scherm start niets op de tv.",
+        "data": {
+          "tour_id": "Cameraronde",
+          "action": "Actie voor de ronde"
+        },
+        "submit": "YAML tonen"
+      },
+      "tours_yaml_show": {
+        "title": "Automatiserings-YAML voor de ronde",
+        "description": "Ronde · {tour}\n\nKopieer dit naar **Ontwikkelaarstools → Acties → YAML-modus** of naar een automatisering. Geldige waarden voor `action` zijn `start`, `pause`, `resume`, `previous`, `next` en `stop`. Dit scherm voert niets uit.\n\n{yaml}",
+        "submit": "Terug naar camerarondes"
+      },
+      "import_limit": {
+        "title": "Gratis import al gebruikt",
+        "description": "Je opgeslagen ontwerpen blijven behouden. Met Herald Pro kun je onbeperkt importeren op **{tv}**.\n\n{pro_hint}\n\nWil je een ontwerp binnen 24 uur aanpassen? Voer de bijgewerkte code in op de oorspronkelijke tv. Houd dezelfde naam en hetzelfde type aan.\n\n{status}",
+        "menu_options": {
+          "pro": "Herald Pro",
+          "check_import": "Deze tv opnieuw controleren",
+          "import_design": "Andere code invoeren",
+          "studio": "Terug naar Design Studio"
+        },
+        "menu_option_descriptions": {
+          "pro": "Voer je sleutel in om na activering terug te keren naar dit ontwerp.",
+          "check_import": "Hervat deze import na activering."
+        }
+      },
+      "adb_remote": {
+        "title": "Afstandsbedieningsknoppen (ADB)",
+        "description": "Gebruik dit alleen op een vertrouwd netwerk. ADB geeft shelltoegang en kan gegevens onversleuteld verzenden. Voor gedetecteerde toetsen maakt Home Assistant gebeurtenisentiteiten aan bij deze tv. Je kunt die in automatiseringen gebruiken. Zonder automatisering openen ze de HUD niet. Android voert de normale toetsactie nog steeds uit. Schakel dit uit om te stoppen.\n\nADB · MD5 · {fingerprint}",
+        "data": {
+          "enabled": "Afstandsbediening volgen via ADB toestaan",
+          "port": "TCP-poort voor ADB"
+        }
+      },
+      "adb_remote_setup": {
+        "title": "Afstandsbedieningsknoppen (ADB)",
+        "description": "Gebruik dit alleen op een vertrouwd netwerk. ADB geeft shelltoegang en kan gegevens onversleuteld verzenden. Voor gedetecteerde toetsen maakt Home Assistant gebeurtenisentiteiten aan bij deze tv. Je kunt die in automatiseringen gebruiken. Zonder automatisering openen ze de HUD niet. Android voert de normale toetsactie nog steeds uit. Schakel dit uit om te stoppen.\n\nADB · MD5 · {fingerprint}",
+        "data": {
+          "enabled": "Afstandsbediening volgen via ADB toestaan",
+          "port": "TCP-poort voor ADB"
+        }
+      },
+      "adb_remote_menu": {
+        "title": "Afstandsbedieningsknoppen (ADB)",
+        "description": "{status}\n\nVoor gedetecteerde toetsen maakt Home Assistant gebeurtenisentiteiten aan bij deze tv voor automatiseringen. Android voert de normale toetsactie nog steeds uit.",
+        "menu_options": {
+          "adb_remote_detect": "Toets detecteren",
+          "adb_remote_remove": "Toetsen verwijderen",
+          "adb_remote_manual": "Toetsen handmatig kiezen",
+          "adb_remote_setup": "Poort en detectie",
+          "tv_settings": "Terug naar Tv-instellingen"
+        },
+        "menu_option_descriptions": {
+          "adb_remote_detect": "Druk binnen 20 seconden op een toets van de afstandsbediening.",
+          "adb_remote_remove": "Stop het volgen van een of meer opgeslagen toetsen.",
+          "adb_remote_manual": "Kies uit de gedetecteerde invoermogelijkheden als je niet bij de tv bent.",
+          "adb_remote_setup": "Wijzig de ADB-poort of schakel detectie uit."
+        }
+      },
+      "adb_remote_detect": {
+        "title": "Toets van afstandsbediening detecteren (ADB)",
+        "description": "Laat het tv-scherm aan. Kies Luisteren starten en druk binnen 20 seconden op een toets van de afstandsbediening, zoals Terug, Menu, Afsluiten, Info, zender, volume, media of een kleurtoets. Android voert de normale toetsactie nog steeds uit.\n\nGeselecteerde toetsen · {buttons}",
+        "submit": "Luisteren starten"
+      },
+      "adb_remote_detected": {
+        "title": "Toets gedetecteerd",
+        "description": "**{button}** gedetecteerd op {remote}. De interne naam kan afwijken van het opschrift. Je kunt de entiteit in Home Assistant hernoemen.\n\nGeselecteerde toetsen · {buttons}",
+        "menu_options": {
+          "adb_remote_save": "Toetsen opslaan",
+          "adb_remote_detect": "Nog een toets detecteren",
+          "tv_settings": "Annuleren"
+        }
+      },
+      "adb_remote_remove": {
+        "title": "Toetsen van afstandsbediening verwijderen (ADB)",
+        "description": "Kies de toetsen die je niet meer wilt volgen. Verwijder je ze allemaal, dan wordt detectie via ADB uitgeschakeld.",
+        "data": {
+          "keys": "Te verwijderen toetsen"
+        },
+        "submit": "Selectie verwijderen"
+      },
+      "adb_remote_source": {
+        "title": "Invoerapparaat kiezen (ADB)",
+        "description": "Kies de afstandsbediening die Android als invoerapparaat meldt.",
+        "data": {
+          "node": "Afstandsbediening"
+        }
+      },
+      "adb_remote_keys": {
+        "title": "Toetsen handmatig kiezen (ADB)",
+        "description": "Kies minstens één toets. Bluetooth-afstandsbedieningen melden vaak kleur- of mediatoetsen die er niet op zitten. Kies bij twijfel Toets detecteren. Android voert de normale actie van elke toets nog steeds uit, ook bij Terug.",
+        "data": {
+          "keys": "Toetsen"
+        }
+      },
+      "usage_stats": {
+        "title": "Anonieme gebruiksstatistieken",
+        "description": "Help Herald te verbeteren voor **{name}**. Standaard uit. Als je dit inschakelt, stuurt Home Assistant af en toe de versie, de globale HA-versie, het aantal tv’s (1, 2, 3 of 4+), Free/Pro en de maandelijks gebruikte functies naar herald.tbrkr.co/v1/usage. Entiteits-ID’s, camera-URL’s, licentiesleutels en meldingsteksten worden nooit verzonden.",
+        "data": {
+          "usage_stats": "Anonieme gebruiksstatistieken delen"
+        },
+        "data_description": {
+          "usage_stats": "Optioneel. Zet dit op elk moment uit om het delen direct te stoppen."
+        }
+      }
+    },
+    "abort": {
+      "theme_pro": "Voor delen heb je Herald Pro nodig op de gekozen tv. Je kunt wel thema’s bekijken en Free-ontwerpen importeren.",
+      "no_options": "Er zijn geen opties voor deze configuratie"
+    },
+    "error": {
+      "starter_camera": "Kies een camera die beschikbaar is in Home Assistant.",
+      "unsupported_speaker": "Kies spelers die afspelen en volumeregeling ondersteunen.",
+      "invalid_design": "Plak de volledige ontwerpcode zoals je die uit Design Studio hebt gekopieerd.",
+      "theme_pro": "Activeer Pro op deze tv en synchroniseer je huishoudlicentie om te delen. Kijk bij Herald Pro in Home Assistant.",
+      "theme_confirm": "Vink het bevestigingsvakje aan om door te gaan.",
+      "theme_unavailable": "De wijziging in de galerij kon niet worden bevestigd. Controleer je verbinding en probeer het opnieuw.",
+      "theme_labels": "Gebruik algemene namen en labels. Laat adressen, links en sleutels weg.",
+      "theme_missing": "Deze code is niet beschikbaar of hoort bij een andere licentie.",
+      "theme_full": "Deze licentie heeft 20 gedeelde thema’s of de openbare galerij is vol. Verwijder een oud thema of deel via een verborgen link.",
+      "design_lookup": "Kan dit thema niet openen. Controleer de code en de verbinding of plak de volledige code uit Design Studio.",
+      "design_recheck": "De aanpassingsperiode of je Pro-status is gewijzigd. Controleer de import voordat je opnieuw bevestigt.",
+      "design_update_detail": "Werk Herald op de tv bij naar 0.8.0 of hoger voor patronen, strepen, achtergrondeffecten of premiumknoppen. Je kunt ook de Free-instellingen in Studio gebruiken.",
+      "design_update_motifs": "Werk Herald op je tv bij voor reliëfmotieven of navigatie in de look. Je kunt ook Use Free settings kiezen in Studio.",
+      "design_update_typography": "Werk Herald op je tv bij voor afzonderlijke tekstinstellingen of gebruik de Free-versie van dit ontwerp in Studio.",
+      "design_update_icons": "Werk Herald op je tv bij naar 0.8.0 of hoger voor altijd zichtbare hoekpictogrammen of kies When focused in Studio.",
+      "design_update_stops": "Werk Herald op je tv bij voor eigen kleurpunten in een verloop of kies Reset stops in Studio.",
+      "design_update_look": "Werk Herald op je tv bij voor een exacte kaartbreedte of knopranden, of zet ze in Studio terug op de standaardwaarden.",
+      "design_pro": "Activeer Pro op deze tv of kies Use Free settings in Design Studio.",
+      "confirm_design": "Controleer de tv en het ontwerp en vink daarna het bevestigingsvakje aan.",
+      "design_entities": "Kies voor elke knop een andere ondersteunde entiteit.",
+      "design_unavailable": "Kan ontwerp niet toepassen. Controleer de gekoppelde tv, de Herald-versie en de beschikbare ruimte voor looks.",
+      "invalid_color": "Voer een hexkleur in, bijvoorbeeld #87D1EB of #800F1416 met de alfawaarde vooraan.",
+      "invalid_title": "Gebruik één regel van maximaal 40 tekens.",
+      "too_many_entities": "Kies maximaal 10 knoppen voor Snelle bediening.",
+      "too_many_entities_current": "Free ondersteunt 2 knoppen op deze tv. Je indeling is niet gewijzigd. Kies maximaal 2 knoppen of gebruik Pro voor maximaal 10.",
+      "refresh_tv": "Vernieuw de gegevens van deze tv om de limieten te controleren. Je wijzigingen zijn niet opgeslagen.",
+      "too_many_entities_free": "Free ondersteunt 3 knoppen. Je indeling is niet gewijzigd. Kies Herald Pro onder Configureren voor maximaal 10 knoppen en een raster met twee kolommen. Bij Herald Pro op je tv kun je Pro-looks en een voorbeeldkamer bekijken.",
+      "invalid_license": "Kan de sleutel niet verifiëren. Controleer de sleutel of kies Activeren via telefoon onder Herald Pro op je tv.",
+      "cannot_connect": "Kan herald.tbrkr.co niet bereiken om je sleutel te verifiëren. Controleer je internetverbinding of plak een offline HRLD1-token.",
+      "storage_failed": "Home Assistant kon je huishoudlicentie niet opslaan. Probeer het opnieuw.",
+      "invalid_overrides": "Onbekende sleutel voor aangepaste instellingen. Zie de veldbeschrijving voor ondersteunde sleutels.",
+      "adb_auth_required": "Vergelijk de MD5-vingerafdruk hierboven met die bij ‘USB-foutopsporing toestaan?’ op de tv. Komen ze overeen, kies dan Toestaan en verstuur opnieuw.",
+      "adb_connect_failed": "Kan niet verbinden via ADB. Controleer of netwerkfoutopsporing aanstaat en de TCP-poort overeenkomt met die op de tv.",
+      "invalid_adb_key": "Controleer het pad naar de ADB-sleutel. Dit moet verwijzen naar een leesbare RSA-privésleutel.",
+      "edition_unknown": "Deze tv heeft geen editie doorgegeven. Kies voor deze update Standard of Remote shortcut.",
+      "unsupported_edition": "Werk de Google Play-editie bij via Google Play. Updates via ADB zijn niet beschikbaar.",
+      "no_key": "Geen toets gedetecteerd binnen 20 seconden. Sommige toetsen bedienen de tv of soundbar rechtstreeks. Probeer een andere toets.",
+      "shortcut_off": "Schakel de sneltoets op de tv in. Ga naar Instellingen → Toegankelijkheid en schakel Herald in, of Herald Remote Keys als je de add-on gebruikt.",
+      "pro_required": "Voor Home Assistant-triggers en meer dan één toets heb je Herald Pro nodig.",
+      "revision_changed": "De toetsen op de tv zijn gewijzigd. Open deze stap opnieuw.",
+      "invalid_key": "De tv heeft deze toets niet geaccepteerd.",
+      "shortcuts_paused": "Sneltoetsen zijn gepauzeerd. Zet Sneltoetsen pauzeren uit op de tv of in Home Assistant en probeer het opnieuw.",
+      "learning": "De tv wacht al op een toets. Probeer het zo opnieuw.",
+      "tv_unreachable": "Kan Herald niet bereiken. Controleer of je tv aanstaat en Herald berichten ontvangt. Probeer het daarna opnieuw.",
+      "page_name": "Gebruik één regel van maximaal 40 tekens.",
+      "page_name_taken": "Een andere pagina op deze tv heeft deze naam al.",
+      "page_url": "Vul een volledig webadres in dat begint met http of https.",
+      "pages_full": "Deze tv heeft al vier pagina’s. Verwijder er eerst een.",
+      "pages_pro": "Voor vastgezette webpagina’s is Herald Pro op deze tv nodig.",
+      "pages_update": "Werk de tv-app bij om webpagina’s vast te zetten.",
+      "pages_no_web": "Deze tv kan geen webpagina’s tonen.",
+      "monitor_id": "Gebruik 1 tot 64 letters, cijfers, onderstrepingstekens, punten of koppeltekens. Begin niet met een punt.",
+      "monitor_sensor": "Kies voor elke camera een binaire sensor.",
+      "monitor_duplicate": "Kies een andere entiteit voor de tweede camera of sensor.",
+      "monitor_conflict": "Kies een ongebruikte ID voor een beheerde monitor.",
+      "monitor_seconds": "Gebruik hele seconden van 10 tot 3600.",
+      "remote_unavailable": "Geen geschikte afstandsbediening gevonden. Controleer de verbinding, Herald Pro en de toegang tot invoer via ADB.",
+      "tv_screen_off": "Zet het tv-scherm aan voordat je toetsen detecteert.",
+      "no_adb_button": "Binnen 20 seconden is geen toetsdruk ontvangen. Sommige toetsen werken rechtstreeks via infrarood, als toetsenbord of alleen bij live-tv. Probeer een andere toets.",
+      "unsupported_adb_button": "De ingedrukte toets wordt nog niet ondersteund. Probeer Terug, Menu, Afsluiten, Info, zender, volume, dempen, media of een kleurtoets als die wordt ondersteund.",
+      "select_adb_button": "Kies minstens één toets.",
+      "panel_invalid": "Controleer de paneel-ID en naam. Gebruik voor de ID 1 tot 64 letters, cijfers, liggende streepjes, koppeltekens of punten. Begin niet met een punt. Gebruik voor de naam 1 tot 40 gewone tekens zonder links, opmaak of geheime gegevens.",
+      "panel_conflict": "De wijziging botst met de opgeslagen panelen op deze tv. Misschien zijn ze elders gewijzigd, bestaat de ID al, zijn alle 8 plekken bezet of is dit het actieve of laatste paneel.",
+      "panel_missing": "Dit paneel staat niet meer op de tv. Vernieuw de lijst en probeer het opnieuw.",
+      "panel_locked": "Voor opgeslagen bedieningspanelen is Herald Pro op deze tv nodig.",
+      "panel_unavailable": "De tv heeft de wijziging niet bevestigd. Controleer of de tv online is en probeer het opnieuw.",
+      "panel_unlinked": "Home Assistant beheert de panelen op deze tv niet meer. Koppel de tv opnieuw onder Opgeslagen panelen en probeer het nog eens.",
+      "panel_denied": "De tv heeft de paneelwijziging geweigerd. Controleer de gastmodus, de koppeling en de rechten en probeer het opnieuw.",
+      "panel_busy": "De tv wisselt al van paneel. Wacht even en probeer het opnieuw.",
+      "tour_invalid": "Controleer de cameraronde. Gebruik voor de ID 1 tot 64 letters, cijfers, liggende streepjes, koppeltekens of punten. Begin niet met een punt. Gebruik voor de naam 1 tot 40 gewone tekens zonder links, opmaak of geheime gegevens. Kies 1 tot 16 camera-entiteiten en een interval van 5 tot 600 seconden. Kies voor een raster Op aanvraag en een grootte van 1 tot 9.",
+      "tour_missing": "De cameraronde of een camera ontbreekt. Vernieuw Camerarondes, controleer de camera’s en probeer het opnieuw.",
+      "tour_unavailable": "Camerarondes zijn nu niet beschikbaar. Controleer of de tv ze ondersteunt en online is en probeer het opnieuw.",
+      "tour_conflict": "De wijziging botst met de opgeslagen camerarondes op deze tv. Misschien zijn ze elders gewijzigd, bestaat de ID al of zijn alle 8 plekken bezet. Open Camerarondes opnieuw en bekijk de lijst voordat je opslaat.",
+      "tour_locked": "Voor camerarondes met een naam is Herald Pro op deze tv nodig.",
+      "tour_denied": "De tv staat deze wijziging niet toe. Controleer de gastmodus, de koppeling en de rechten en probeer het opnieuw.",
+      "tour_busy": "De tv werkt al een cameraronde bij. Wacht even en probeer het opnieuw.",
+      "tour_camera_missing": "Kies camera’s die nu beschikbaar zijn in Home Assistant.",
+      "tour_wall_preload": "Bij rondes met een camerawand is alleen laden op aanvraag mogelijk.",
+      "tour_duplicate_camera": "Kies elke camera maar één keer.",
+      "tour_confirm": "Vink het bevestigingsvakje aan om deze cameraronde te verwijderen.",
+      "webos_only": "Afspeelinstellingen voor webOS-camera’s gelden alleen voor LG-tv’s met webOS.",
+      "invalid_mac": "Vul het MAC-adres van de tv in, bijvoorbeeld 00:00:5E:00:53:01."
+    }
+  },
+  "issues": {
+    "not_receiving": {
+      "title": "Herald reageert niet meer op {name}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Herald op {name} opnieuw controleren?",
+            "description": "Herald reageert al 15 minuten niet op {name} terwijl de tv aanstaat. Kies Verzenden om opnieuw te controleren. Als bijwerken en herstarten via ADB aanstaat, vraagt Home Assistant Herald ook om opnieuw te starten. Nog geen reactie? Open Herald op de tv. De ontvangst zou moeten hervatten. Kies Ontvangst starten als je die optie bij Instellen ziet. Kijk bij Status → Laatste stop voor de reden.",
+            "data": {
+              "disable_offline_warnings": "Offlinewaarschuwingen voor deze tv uitschakelen"
+            },
+            "data_description": {
+              "disable_offline_warnings": "Kies dit als de tv of streamingstick helemaal uitgaat, bijvoorbeeld via een projector of USB-poort. Zet waarschuwingen weer aan via Configureren → Tv-instellingen → Offlinewaarschuwingen."
+            }
+          }
+        },
+        "error": {
+          "offline": "Controleer of de tv aanstaat en verbonden is. Als het adres is gewijzigd, stelt Home Assistant een reparatie voor zodra het nieuwe adres is gevonden.",
+          "not_running": "De tv is online, maar Herald reageert niet. Open Herald op de tv."
+        },
+        "abort": {
+          "unknown_entry": "Deze tv is niet meer ingesteld in Home Assistant."
+        }
+      }
+    },
+    "not_receiving_webos": {
+      "title": "Herald reageert niet meer op {name}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Herald op {name} opnieuw controleren?",
+            "description": "Herald reageert al 15 minuten niet op {name} terwijl de tv aanstaat. Kies Verzenden om opnieuw te controleren. Nog geen reactie? Open Herald op de tv of kies Automatic TV updates → Refresh status in Herald webOS Installer. Voeg de blauwdruk ‘Start Herald when an LG TV turns on’ toe om Herald bij het aanzetten van de tv te starten. Controleer of Developer Mode niet is verlopen.",
+            "data": {
+              "disable_offline_warnings": "Offlinewaarschuwingen voor deze tv uitschakelen"
+            },
+            "data_description": {
+              "disable_offline_warnings": "Kies dit als LG webOS de ontvanger in stand-by stopt of als je geen waarschuwing wilt wanneer de tv onbereikbaar is. Zet waarschuwingen weer aan via Configureren → Tv-instellingen → Offlinewaarschuwingen."
+            }
+          }
+        },
+        "error": {
+          "offline": "Controleer of de tv aanstaat en verbonden is. Als het adres is gewijzigd, stelt Home Assistant een reparatie voor zodra het nieuwe adres is gevonden.",
+          "not_running": "De tv is online, maar Herald reageert niet. Open Herald op de tv of controleer Herald webOS Installer."
+        },
+        "abort": {
+          "unknown_entry": "Deze tv is niet meer ingesteld in Home Assistant."
+        }
+      }
+    },
+    "not_receiving_tizen": {
+      "title": "Herald reageert niet meer op {name}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Herald op {name} opnieuw controleren?",
+            "description": "Herald reageert al 15 minuten niet op {name} terwijl de tv aanstaat. Kies Verzenden om opnieuw te controleren. Nog geen reactie? Open Herald vanuit Apps op de tv of kies Launch in Herald Tizen Installer.",
+            "data": {
+              "disable_offline_warnings": "Offlinewaarschuwingen voor deze tv uitschakelen"
+            },
+            "data_description": {
+              "disable_offline_warnings": "Kies dit als de tv helemaal uitgaat of als je geen waarschuwing wilt wanneer de tv onbereikbaar is. Zet waarschuwingen weer aan via Configureren → Tv-instellingen → Offlinewaarschuwingen."
+            }
+          }
+        },
+        "error": {
+          "offline": "Controleer of de tv aanstaat en verbonden is. Als het adres is gewijzigd, stelt Home Assistant een reparatie voor zodra het nieuwe adres is gevonden.",
+          "not_running": "De tv is online, maar Herald reageert niet. Open Herald vanuit Apps op de tv of kies Launch in Herald Tizen Installer."
+        },
+        "abort": {
+          "unknown_entry": "Deze tv is niet meer ingesteld in Home Assistant."
+        }
+      }
+    },
+    "shortcut_off": {
+      "title": "Sneltoets staat uit op {name}",
+      "description": "Android heeft de sneltoets uitgezet. Ga op de tv naar Instellingen → Toegankelijkheid en schakel Herald in, of Herald Remote Keys als je de add-on gebruikt. Kijk zo nodig onder Systeem of Apparaatvoorkeuren. Kies in Herald Afstandsbediening → Sneltoets → Uit en verwijder alle ingestelde toetsen om te stoppen."
+    },
+    "shortcut_off_fix": {
+      "title": "Sneltoets staat uit op {name}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Sneltoets weer inschakelen?",
+            "description": "Android heeft de sneltoets uitgezet. Home Assistant schakelt Herald of de add-on Herald Remote Keys weer in via ADB en controleert of dit werkt."
+          }
+        },
+        "error": {
+          "cannot_connect": "Kan de tv niet bereiken via ADB",
+          "no_status": "Kan Herald op de tv niet bereiken. Controleer of de tv aanstaat en Herald berichten ontvangt. Probeer het daarna opnieuw.",
+          "still_off": "Volgens de tv staat de sneltoets nog uit. Open Instellingen → Toegankelijkheid op de tv, schakel de sneltoets in en probeer het opnieuw."
+        },
+        "abort": {
+          "unknown_entry": "Deze tv is niet meer ingesteld in Home Assistant.",
+          "unknown_provider": "De tv heeft niet gemeld welke app de sneltoets beheert. Werk Herald op de tv bij en probeer het opnieuw.",
+          "provider_changed": "Een andere app beheert de sneltoets dan toen deze reparatie verscheen. Er is niets gewijzigd. Als de sneltoets nog uitstaat, stelt Home Assistant een nieuwe reparatie voor die app voor.",
+          "recovery_off": "Home Assistant mag de sneltoets voor deze tv niet meer via ADB inschakelen. Er is niets gewijzigd. Ga naar Configureren → Tv-instellingen → Tv-app bijwerken (ADB) en schakel bijwerken en herstarten in. Kies op een Google Play-tv voor Sneltoets herstellen (ADB).",
+          "not_needed": "Er is niets gewijzigd. De tv heeft de sneltoets nu niet nodig of Herald Remote Keys is nog niet ingeschakeld via Instellingen → Toegankelijkheid op de tv. Home Assistant schakelt dit nooit voor het eerst in."
+        }
+      }
+    },
+    "overlay_missing": {
+      "title": "Toestemming voor weergave over andere apps ontbreekt op {name}",
+      "description": "Herald heeft deze toestemming nodig om kaarten en camera’s op {name} te tonen. Schakel op Android TV Kaarten over andere apps tonen in via Herald → Instellen. Zet op Fire TV ADB Debugging en Configureren → Tv-instellingen → Tv-app bijwerken (ADB) aan en gebruik deze reparatie. Of voer op een computer adb shell appops set co.tbrkr.herald SYSTEM_ALERT_WINDOW allow uit."
+    },
+    "overlay_missing_fix": {
+      "title": "Toestemming voor weergave over andere apps ontbreekt op {name}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Weergave over andere apps toestaan via ADB?",
+            "description": "Home Assistant geeft Herald via ADB toestemming om kaarten en camera’s over andere apps op deze tv te tonen."
+          }
+        },
+        "error": {
+          "cannot_connect": "Kan de tv niet bereiken via ADB",
+          "grant_failed": "De tv heeft de toestemming niet bevestigd. Controleer de ADB-autorisatie op de tv en probeer het opnieuw."
+        },
+        "abort": {
+          "unknown_entry": "Deze tv is niet meer ingesteld in Home Assistant.",
+          "unsupported_edition": "Deze tv gebruikt geen Android-reparaties via ADB."
+        }
+      }
+    },
+    "usage_stats_missing": {
+      "title": "Toegang tot gebruiksgegevens staat uit op {name}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Toegang tot gebruiksgegevens toestaan via ADB?",
+            "description": "Herald heeft toegang tot gebruiksgegevens nodig om de huidige app te melden. Home Assistant verleent die toegang via ADB. Je kunt ook adb shell appops set co.tbrkr.herald GET_USAGE_STATS allow uitvoeren."
+          }
+        },
+        "error": {
+          "cannot_connect": "Kan de tv niet bereiken via ADB",
+          "grant_failed": "De tv heeft de toegang tot gebruiksgegevens niet bevestigd. Controleer de ADB-autorisatie op de tv en probeer het opnieuw."
+        },
+        "abort": {
+          "unknown_entry": "Deze tv is niet meer ingesteld in Home Assistant.",
+          "unsupported_edition": "Deze tv gebruikt geen Android-reparaties via ADB."
+        }
+      }
+    },
+    "media_listener_missing": {
+      "title": "Toegang tot meldingen staat uit op {name}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Toegang tot meldingen toestaan via ADB?",
+            "description": "Herald heeft toegang tot meldingen nodig om te melden wat er afspeelt. Het leest alleen mediasessies, nooit de tekst van meldingen. Home Assistant schakelt de luisterservice via ADB in. Je kunt ook adb shell cmd notification allow_listener co.tbrkr.herald/co.tbrkr.herald.TvStateNotificationListener uitvoeren."
+          }
+        },
+        "error": {
+          "cannot_connect": "Kan de tv niet bereiken via ADB",
+          "grant_failed": "De tv heeft de toegang tot meldingen niet bevestigd. Controleer de ADB-autorisatie op de tv en probeer het opnieuw."
+        },
+        "abort": {
+          "unknown_entry": "Deze tv is niet meer ingesteld in Home Assistant.",
+          "unsupported_edition": "Deze tv gebruikt geen Android-reparaties via ADB."
+        }
+      }
+    },
+    "adb_unavailable": {
+      "title": "Home Assistant kan ADB niet gebruiken op {name}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Opnieuw verbinding maken met ADB op {name}?",
+            "description": "Home Assistant heeft ADB nodig om Herald te herstarten of machtigingen op {name} te herstellen. Zet bij Ontwikkelaarsopties op de tv netwerk- of ADB-foutopsporing aan en kies hier Verzenden. Verschijnt ‘USB-foutopsporing toestaan?’ op de tv, controleer dan het verzoek, kies ‘Altijd toestaan vanaf deze computer’ en Toestaan en kies opnieuw Verzenden."
+          }
+        },
+        "error": {
+          "cannot_connect": "Kan ADB op de tv niet bereiken. Controleer of netwerkfoutopsporing aanstaat.",
+          "auth_required": "De tv heeft de ADB-sleutel van Home Assistant nog niet goedgekeurd. Kies bij ‘USB-foutopsporing toestaan?’ op de tv ‘Altijd toestaan’ en Toestaan en kies opnieuw Verzenden."
+        },
+        "abort": {
+          "unknown_entry": "Deze tv is niet meer ingesteld in Home Assistant.",
+          "unsupported_edition": "Deze tv gebruikt geen Android-reparaties via ADB."
+        }
+      }
+    },
+    "new_address": {
+      "title": "{name} gevonden op {host}:{port}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Nieuw adres gebruiken?",
+            "description": "Controleer het nieuwe adres en bevestig om opnieuw te verbinden."
+          }
+        },
+        "error": {
+          "wrong_device": "Dit is een andere tv dan de tv die je hebt gekoppeld.",
+          "cannot_connect": "Kan geen verbinding maken met Herald. Controleer het adres en de poort van de tv."
+        }
+      }
+    },
+    "camera_unreachable": {
+      "title": "{camera} speelt niet af op Herald-tv’s",
+      "description": "Herald kon {camera} vanaf de tv {count} keer achter elkaar niet bereiken. Laatste fout · {failure}. Mogelijk zit de tv op een ander netwerk of kan de cameranaam niet worden opgezocht. Gebruik een adres dat de tv kan bereiken of schakel go2rtc in Home Assistant in om de stream door te sturen. Deze waarschuwing verdwijnt zodra afspelen lukt."
+    },
+    "camera_login": {
+      "title": "{camera} speelt niet af op Herald-tv’s",
+      "description": "{camera} heeft de aanmelding van Herald {count} keer achter elkaar geweigerd. Controleer de gebruikersnaam en het wachtwoord in het streamadres of de camera-integratie. Deze waarschuwing verdwijnt zodra afspelen lukt."
+    },
+    "camera_format": {
+      "title": "{camera} speelt niet af op Herald-tv’s",
+      "description": "Afspelen van {camera} is {count} keer achter elkaar mislukt. Laatste fout · {failure}. Probeer een H.264-substream of kopieer de video via go2rtc. Voeg bijvoorbeeld front_fixed: ffmpeg:front#video=copy toe en toon die stream. Deze waarschuwing verdwijnt zodra afspelen lukt."
+    },
+    "camera_relay": {
+      "title": "{camera} speelt niet af op Herald-tv’s",
+      "description": "Doorsturen via WebRTC in Home Assistant is {count} keer achter elkaar mislukt voor {camera}. Controleer of {camera} in Home Assistant afspeelt via go2rtc of de eigen WebRTC-stream van de camera. Deze waarschuwing verdwijnt zodra afspelen lukt."
+    },
+    "camera_certificate": {
+      "title": "{camera} speelt niet af op Herald-tv’s",
+      "description": "Herald-tv’s hebben de beveiligde verbinding met {camera} {count} keer achter elkaar geweigerd. Laatste fout · {failure}. Controleer het cameracertificaat. Zie de rtsps-handleiding voor het vastzetten van certificaten. Deze waarschuwing verdwijnt zodra afspelen lukt."
+    },
+    "camera_failed": {
+      "title": "{camera} speelt niet af op Herald-tv’s",
+      "description": "Afspelen van {camera} op Herald-tv’s is {count} keer achter elkaar mislukt. Bekijk de laatste poging in de apparaatdiagnostiek van de tv. Deze waarschuwing verdwijnt zodra afspelen lukt."
+    }
+  }
+}

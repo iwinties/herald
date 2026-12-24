@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.12.0
+
+<!-- release:v0.12.0 -->
+### The TV turns on for the messages that matter
+
+**All TVs**
+
+- **Turn the TV on for a card.** Switch on **Turn the TV on** in `herald.show_card` or `herald.show_monitor`. Android TV and Fire TV wake by themselves. Other TVs use their own entity in Home Assistant or Wake-on-LAN. The TV stays on afterwards unless you also choose **Turn the TV off afterwards**, and many TVs stay on even then, because Herald turns a TV off only when it can tell that nobody used it. [What each TV can do](https://github.com/iwinties/herald/blob/v0.12.0/docs/HOME_ASSISTANT.md#turn-the-tv-on-for-a-card)
+- **Exact card width and border colors.** Set `width` to a percentage of the screen or to pixels, such as `40` or `"720px"`. Give a card, all its buttons or one button a border color. All of it is in Design Studio. [Looks and buttons](https://github.com/iwinties/herald/blob/v0.12.0/docs/STYLES.md#exact-width)
+- **Live text.** Write `{clock}` or `{remaining}` in a card and the TV keeps the time or the countdown up to date. [Example](https://github.com/iwinties/herald/blob/v0.12.0/docs/HA_ACTIONS.md#show-the-time-left)
+- **A card when the washing machine is done.** A new blueprint watches the power an appliance uses and reminds you until someone presses **Done**. [Blueprints](https://github.com/iwinties/herald/blob/v0.12.0/docs/HOME_ASSISTANT.md#blueprints)
+- **Automatic updates wait for what is on screen.** An update no longer closes a card, camera, HUD or sound. It installs after 24 hours at the latest. This starts with the first update after this one.
+- **Media player (Pro).** Turn the TV on and off, seek and set an exact volume, where the TV allows it. If no player confirmed play or pause, `herald.media_command` now says so.
+- **Pinned web pages (Pro).** Save up to four pages per TV and switch them on and off from Home Assistant. [Pinned web pages](https://github.com/iwinties/herald/blob/v0.12.0/docs/HOME_ASSISTANT.md#pinned-web-pages)
+- **Dutch.** Home Assistant and the Android TV and Fire TV app are now available in Dutch.
+- **Node-RED.** An example flow shows a doorbell card and returns the answer from the remote. [Import it](https://github.com/iwinties/herald/blob/v0.12.0/docs/WITHOUT_HOME_ASSISTANT.md#node-red)
+
+**Android TV and Fire TV**
+
+- **OK works next to Herald’s remote keys.** On some Google TV home screens, the OK button could stop working while Herald’s remote key service was on. Herald’s service no longer has the property that causes it.
+- Herald answers sooner after the TV starts, and TCL TVs that update over ADB now let Herald start by itself. [Staying alive on TCL TVs](https://github.com/iwinties/herald/blob/v0.12.0/docs/SETUP.md#staying-alive-on-tcl-tvs)
+- **What was watched last.** With the Remote shortcut edition and one ADB permission, Herald reads the series, season and episode from the Watch Next row. It is off until you grant it.
+
+**LG `0.3.0`** · A color with transparency in a Look now shows that transparency.
+
+**Updating** · Update the Home Assistant integration to `0.12.0` and restart Home Assistant. Update the Samsung installer to `0.1.4` and the LG installer to `0.1.9`, so TV updates wait there too. Samsung moves to receiver `0.5.0`. Daily automatic TV updates are on by default for eligible TVs and can interrupt Herald briefly ([how to opt out](https://github.com/iwinties/herald/blob/v0.12.0/docs/SETUP.md#automatic-tv-updates)). Google Play gets this version later.
+
+**Testing scope.** Automated tests passed. We also ran the new features on Android TV and Samsung emulators, and the LG app on LG’s own webOS 24 and webOS 26 firmware in an emulator. We have not tested this release on a physical TV.
+<!-- /release -->
+
 ## 0.11.9
 
 <!-- release:v0.11.9 -->

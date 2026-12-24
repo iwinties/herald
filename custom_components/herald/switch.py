@@ -3,6 +3,7 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 
+from . import pages
 from .client import ApiError
 from .coordinator import BoxEntity
 
@@ -147,6 +148,27 @@ class HeraldAnnouncementChimeSwitch(BoxEntity, SwitchEntity):
         await self._set(False)
 
 
+class PinnedPageSwitch(BoxEntity, SwitchEntity):
+    """On means wanted: a page comes back after a restart, and goes off once it was closed on the TV."""
+
+    _attr_icon = "mdi:web"
+
+    def __init__(self, box, page, name):
+        super().__init__(box, f"page_{page}")
+        self._attr_name = name
+        self._page = page
+
+    @property
+    def is_on(self):
+        return self.coordinator.pages.value(self._page, "on")
+
+    async def async_turn_on(self, **kwargs):
+        await self.coordinator.pages.async_turn_on(self._page)
+
+    async def async_turn_off(self, **kwargs):
+        await self.coordinator.pages.async_turn_off(self._page)
+
+
 async def async_setup_entry(hass, entry, async_add_entities):
     box = entry.runtime_data
     async_add_entities(
@@ -157,6 +179,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
             HeraldAnnouncementChimeSwitch(box),
         ]
     )
+    pages.track(entry, async_add_entities, "switch", PinnedPageSwitch)
     # An add-on or a receiver update can add pause support after initial pairing.
     added = False
 

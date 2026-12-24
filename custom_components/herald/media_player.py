@@ -7,13 +7,15 @@ from homeassistant.components.media_player import (
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
     MediaPlayerState,
+    MediaType,
 )
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt
 
-from . import pro
+from . import pro, tv_power
 from .client import ApiError
 from .coordinator import BoxEntity
+from .services import note_unconfirmed
 
 _BASE_CONTROL_FEATURES = (
     MediaPlayerEntityFeature.PLAY
@@ -50,17 +52,38 @@ class HeraldMediaPlayer(BoxEntity, MediaPlayerEntity):
         media = self._tv().get("media")
         return media if isinstance(media, dict) else {}
 
+    def _detail(self, key: str):
+        """What the player says, else the launcher's Watch Next row for the same app in front."""
+        media, row, app = self._media(), self._tv().get("watch_next"), self.app_id
+        value = media.get(key)
+        empty = (None, "", 0) if key == "duration_ms" else (None, "")
+        if value not in empty or not isinstance(row, dict):
+            return value
+        if app is None or row.get("package") != app or media.get("package") not in (None, "", app):
+            return value
+        return row.get(key)
+
+    def _text(self, key: str) -> str | None:
+        value = self._detail(key)
+        return value if isinstance(value, str) and value else None
+
+    def _number(self, key: str) -> str | None:
+        value = self._detail(key)
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            return str(value)
+        return value if isinstance(value, str) and value else None
+
     @property
     def available(self) -> bool:
         data = self._data()
-        return super().available and (
+        return (super().available or tv_power.is_off_but_wakeable(self.coordinator)) and (
             data.get("tv_state_v1") is True or data.get("tv_control_v1") is True
         )
 
     @property
     def state(self) -> MediaPlayerState | None:
         data = self._data()
-        if data.get("screen_on") is False:
+        if not tv_power.is_on(self.coordinator):
             return MediaPlayerState.OFF
         media_state = self._media().get("state")
         if media_state == "playing":
@@ -109,8 +132,36 @@ class HeraldMediaPlayer(BoxEntity, MediaPlayerEntity):
 
     @property
     def media_title(self) -> str | None:
-        val = self._media().get("title")
-        return val if isinstance(val, str) and val else None
+        return self._text("title")
+
+    @property
+    def media_series_title(self) -> str | None:
+        return self._text("series")
+
+    @property
+    def media_season(self) -> str | None:
+        return self._number("season")
+
+    @property
+    def media_episode(self) -> str | None:
+        return self._number("episode")
+
+    @property
+    def media_content_type(self) -> str | None:
+        # Home Assistant shows the series and episode only for this type.
+        return MediaType.TVSHOW if self.media_series_title else None
+
+    @property
+    def volume_level(self) -> float | None:
+        raw = self._tv().get("volume_level")
+        if isinstance(raw, int) and not isinstance(raw, bool) and 0 <= raw <= 100:
+            return raw / 100
+        return None
+
+    @property
+    def is_volume_muted(self) -> bool | None:
+        raw = self._tv().get("muted")
+        return raw if isinstance(raw, bool) else None
 
     @property
     def media_artist(self) -> str | None:
@@ -124,7 +175,7 @@ class HeraldMediaPlayer(BoxEntity, MediaPlayerEntity):
 
     @property
     def media_duration(self) -> int | None:
-        raw = self._media().get("duration_ms")
+        raw = self._detail("duration_ms")
         if isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw > 0:
             return int(raw // 1000)
         return None
@@ -156,7 +207,7 @@ class HeraldMediaPlayer(BoxEntity, MediaPlayerEntity):
     def media_image_url(self) -> str | None:
         if self._artwork_hash() is not None:
             return None
-        raw = self._media().get("artwork_url")
+        raw = self._detail("artwork_url")
         if isinstance(raw, str) and raw.startswith("https://"):
             return raw
         return None
@@ -172,15 +223,23 @@ class HeraldMediaPlayer(BoxEntity, MediaPlayerEntity):
 
     @property
     def supported_features(self) -> MediaPlayerEntityFeature:
-        if self._data().get("tv_control_v1") is not True:
-            return MediaPlayerEntityFeature(0)
-        tv = self._tv()
         features = MediaPlayerEntityFeature(0)
+        if tv_power.can_turn_on(self.coordinator):
+            features |= MediaPlayerEntityFeature.TURN_ON
+        if tv_power.can_turn_off(self.coordinator):
+            features |= MediaPlayerEntityFeature.TURN_OFF
+        if self._data().get("tv_control_v1") is not True:
+            return features
+        tv = self._tv()
         if tv.get("media_control_supported") is not False:
             features |= _BASE_CONTROL_FEATURES
         if tv.get("app_launch_supported") is not False:
             features |= _LAUNCH_FEATURES
+        if tv.get("can_seek") is True:
+            features |= MediaPlayerEntityFeature.SEEK
         options = self.coordinator.entry.options or {}
+        if options.get("tv_volume_enabled") is True and tv.get("volume_set_supported") is True:
+            features |= MediaPlayerEntityFeature.VOLUME_SET
         if (
             options.get("tv_volume_enabled") is True
             and tv.get("volume_fixed") is not True
@@ -198,16 +257,49 @@ class HeraldMediaPlayer(BoxEntity, MediaPlayerEntity):
                 pro.pro_required_message(self.coordinator, feature)
             )
 
-    async def _send_control(self, path: str, body: dict, feature: str) -> None:
+    async def _send_control(self, path: str, body: dict, feature: str) -> dict:
         if self._data().get("tv_control_v1") is not True:
             raise HomeAssistantError(
                 "Update the TV app to control this TV from Home Assistant"
             )
         self._require_pro(feature)
+        tv_power.touched([self.coordinator])
         try:
-            await self.coordinator.request("POST", path, body)
+            reply = await self.coordinator.request("POST", path, body)
         except ApiError as exc:
             raise HomeAssistantError(exc.error) from None
+        note_unconfirmed(self.coordinator, reply)
+        return reply if isinstance(reply, dict) else {}
+
+    async def _send_volume(self, body: dict) -> None:
+        reply = await self._send_control("tv/media", body, "TV media control")
+        level = reply.get("volume_level")
+        if isinstance(level, int) and not isinstance(level, bool):
+            self.coordinator.note_tv({"volume_level": level})
+        # The TV sends no event for the volume or mute.
+        await self.coordinator.async_request_refresh()
+
+    async def async_turn_on(self) -> None:
+        self._require_pro("TV media control")
+        await tv_power.async_turn_on(self.coordinator)
+
+    async def async_turn_off(self) -> None:
+        self._require_pro("TV media control")
+        await tv_power.async_turn_off(self.coordinator)
+
+    async def async_media_seek(self, position: float) -> None:
+        position_ms = min(86_400_000, max(0, round(position * 1000)))
+        await self._send_control(
+            "tv/media", {"command": "seek", "position_ms": position_ms}, "TV media control"
+        )
+        if media := self._media():
+            # The TV sends no event for a new position, and the bar would jump back until the next check.
+            self.coordinator.note_tv({"media": {
+                **media, "position_ms": position_ms, "updated_at_ms": int(dt.utcnow().timestamp() * 1000)
+            }})
+
+    async def async_set_volume_level(self, volume: float) -> None:
+        await self._send_volume({"command": "volume_set", "level": round(volume * 100)})
 
     async def async_media_play(self) -> None:
         await self._send_control("tv/media", {"command": "play"}, "TV media control")
@@ -232,17 +324,13 @@ class HeraldMediaPlayer(BoxEntity, MediaPlayerEntity):
         )
 
     async def async_volume_up(self) -> None:
-        await self._send_control(
-            "tv/media", {"command": "volume_up"}, "TV media control"
-        )
+        await self._send_volume({"command": "volume_up"})
 
     async def async_volume_down(self) -> None:
-        await self._send_control(
-            "tv/media", {"command": "volume_down"}, "TV media control"
-        )
+        await self._send_volume({"command": "volume_down"})
 
     async def async_mute_volume(self, mute: bool) -> None:
-        await self._send_control("tv/media", {"command": "mute"}, "TV media control")
+        await self._send_volume({"command": "mute"})
 
     async def async_select_source(self, source: str) -> None:
         if self._data().get("tv_control_v1") is not True:

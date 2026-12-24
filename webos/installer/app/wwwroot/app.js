@@ -1278,7 +1278,8 @@
       boot_staged: "Boot script updated. Cold restart the TV, then check Herald before opening it.",
       repair: "Updates paused. Check startup and boot settings, then turn updates off and on again.",
       pending: "Package installed. Verify receiver startup and boot settings.",
-      retry: "Could not connect. Retrying later.", attention: "Check the TV and installer access."
+      retry: "Could not connect. Retrying later.", attention: "Check the TV and installer access.",
+      waiting: "Update ready. Waiting until Herald shows nothing on the TV."
     };
     let busy = false;
     async function sync(change) {

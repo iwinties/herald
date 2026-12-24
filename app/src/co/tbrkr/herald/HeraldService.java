@@ -80,7 +80,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class HeraldService extends Service implements Backend {
     static final String TAG = "Herald";
-    static final String VERSION = "0.11.9";
+    static final String VERSION = "0.12.0";
     /** Name prefix of a voice note's temporary file in getCacheDir(). */
     static final String VOICE_PREFIX = "voice-";
     static final int RATE = 22050;
@@ -1325,7 +1325,7 @@ public class HeraldService extends Service implements Backend {
         catch (Api.Failure refused) { /* A card remains visible when its optional sound is refused. */ }
     }
 
-    private boolean audioBusy() { synchronized (enqueue) { return queue.busy(); } }
+    @Override public boolean audioBusy() { synchronized (enqueue) { return queue.busy(); } }
     @Override public java.util.List<String> downloadedFonts() {
         return overlay == null ? java.util.Collections.emptyList() : overlay.fonts.downloaded();
     }
@@ -1336,6 +1336,8 @@ public class HeraldService extends Service implements Backend {
     @Override public boolean pairingVisible() { return pairingWindow != null && pairingWindow.visible(); }
 
     @Override public boolean screenOn() { return power.isInteractive(); }
+    @Override public boolean canWake() { return overlayAllowed(); }
+    @Override public void wake() { WakeActivity.start(this); }
     @Override public boolean overlayAllowed() { return android.provider.Settings.canDrawOverlays(this); }
     @Override public boolean pairingAllowed() { return settings.pairingAllowed(); }
 
@@ -1376,7 +1378,7 @@ public class HeraldService extends Service implements Backend {
         }
 
         @Override public void pauseMedia() {
-            try { tvMedia(new TvControl.MediaRequest("pause", null)); }
+            try { tvMedia(new TvControl.MediaRequest("pause", null, 0)); }
             catch (RuntimeException nothing) { Log.i(TAG, "ancs: nothing to pause"); }
         }
     };

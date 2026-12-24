@@ -1165,7 +1165,8 @@ export class TvProfileStore {
       if (r?.enabled === false) return null;
       if (/^[a-f0-9]{64}$/.test(r?.pin) && /^[a-f0-9]{32}$/.test(r.consent) &&
           typeof r.host === "string" && typeof r.version === "string" && Number.isSafeInteger(r.nextCheck) &&
-          ["scheduled", "current", "updated", "boot_staged", "boot_attention", "retry", "attention", "pending", "repair"].includes(r.status) &&
+          ["scheduled", "current", "updated", "boot_staged", "boot_attention", "retry", "waiting", "attention", "pending", "repair"].includes(r.status) &&
+          (r.waitingSince === undefined || Number.isSafeInteger(r.waitingSince)) &&
           (r.lastCheck === null || Number.isSafeInteger(r.lastCheck))) return r;
     } catch { /* Damaged settings never authorize a background installation. */ }
     return null;

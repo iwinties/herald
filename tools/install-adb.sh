@@ -101,6 +101,8 @@ if [[ $start == false ]]; then exit 0; fi
 device shell appops set "$pkg" SYSTEM_ALERT_WINDOW allow
 device shell cmd appops write-settings >/dev/null 2>&1 || true
 device shell dumpsys deviceidle whitelist "+$pkg"
+# TCL only: let Herald start by itself. Other brands answer with an error.
+device shell cmd appops set "$pkg" android:auto_start allow >/dev/null 2>&1 || true
 device shell am start -W -n "$pkg/.SettingsActivity"
 result=$(device shell am broadcast -a "$pkg.action.ENABLE_RECEIVING" -n "$pkg/.ShellReceiver")
 [[ $result =~ result=-1([^0-9]|$) ]] || fail "start refused"

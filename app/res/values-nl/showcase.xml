@@ -1,0 +1,26 @@
+<resources>
+    <string-array name="showcase_lamps">
+        <item>Livevoorbeeld</item>
+        <item>Lampen</item>
+        <item>Woonkamer</item>
+        <item>Dimmen</item>
+        <item>Uitzetten</item>
+    </string-array>
+    <string-array name="showcase_scenes">
+        <item>Bioscoop</item>
+        <item>Laat gewone meldingen wachten tot een pauze.</item>
+        <item>Speelt af    ▸    Was klaar  ·  Wacht</item>
+        <item>Pauze    Ⅱ    Was klaar</item>
+        <item>Verder    ▸    Filmbediening terug</item>
+        <item>Opgeslagen panelen</item>
+        <item>Bewaar aparte knoppen voor een filmavond.</item>
+        <item>Thuis    ·    Licht    Verwarming    Gordijnen</item>
+        <item>Film    ·    Dimmen    Pauze    Ondertitels</item>
+        <item>Thuis    ·    Licht    Verwarming    Gordijnen</item>
+        <item>Opgeslagen camerarondes</item>
+        <item>Bewaar een route en wissel met één keuze van beeld.</item>
+        <item>Avond    1 / 3    Voordeur</item>
+        <item>Avond    2 / 3    Oprit</item>
+        <item>Avond    3 / 3    Tuin</item>
+    </string-array>
+</resources>

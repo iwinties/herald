@@ -7,6 +7,9 @@
       },
       "speaker_volume": {
         "name": "Lautsprecherlautstärke"
+      },
+      "page_width": {
+        "name": "{page}: Breite"
       }
     },
     "switch": {
@@ -32,6 +35,20 @@
           "gaming": "Spiele",
           "guest": "Gast",
           "night": "Nacht"
+        }
+      },
+      "page_position": {
+        "name": "{page}: Position",
+        "state": {
+          "top_left": "Oben links",
+          "top": "Oben",
+          "top_right": "Oben rechts",
+          "left": "Links",
+          "center": "Mitte",
+          "right": "Rechts",
+          "bottom_left": "Unten links",
+          "bottom": "Unten",
+          "bottom_right": "Unten rechts"
         }
       }
     },
@@ -167,6 +184,22 @@
           "name": "Maximale Wartezeit",
           "description": "Nur für verzögerte Zustellung. Standardmäßig 300 Sekunden."
         },
+        "live_text": {
+          "name": "Live-Text",
+          "description": "Zeigt die Uhrzeit oder die verbleibende Zeit in Titel und Nachricht und hält sie aktuell. Schreibe an die gewünschte Stelle clock oder remaining in geschweiften Klammern."
+        },
+        "countdown_until": {
+          "name": "Countdown bis",
+          "description": "Nur mit Live-Text. Gib Datum und Uhrzeit ein, etwa 2026-12-24 18:00, oder einen laufenden Timer, etwa timer.dishwasher. Ohne Angabe zählt die Karte bis zu ihrem Schließen."
+        },
+        "wake": {
+          "name": "TV einschalten",
+          "description": "Schaltet den TV zuerst ein, falls er aus ist. Danach bleibt er an, außer du wählst auch TV danach ausschalten."
+        },
+        "turn_off_after": {
+          "name": "TV danach ausschalten",
+          "description": "Braucht TV einschalten und eine Karte, die sich von selbst schließt. Der TV geht nur aus, wenn diese Aktion ihn eingeschaltet und ihn seitdem niemand benutzt hat. Ist Herald nicht sicher, bleibt der TV an. Android-TVs brauchen die Ausgabe Remote shortcut und ADB, das du unter TV-App-Updates einrichtest. Bei Samsung und LG sieht Herald nicht jeden Tastendruck auf der Fernbedienung. LG geht nur vom Startbildschirm aus, Samsung bleibt an."
+        },
         "webos_playback": {
           "name": "webOS-Wiedergabemodus",
           "description": "Überschreibt die gespeicherte Wiedergabeeinstellung nur auf LG-webOS-TVs. Auf anderen TVs ignoriert."
@@ -270,6 +303,9 @@
     },
     "tour_busy": {
       "message": "Auf diesem Fernseher läuft bereits eine andere Aktualisierung der Kameratouren. Warte einen Moment und versuche es erneut."
+    },
+    "pages_unavailable": {
+      "message": "Dieser TV kann im Moment keine Webseiten anzeigen."
     }
   },
   "common": {
@@ -497,6 +533,8 @@
           "adb_remote": "Fernbedienungstasten (ADB)",
           "webos_playback": "Kamerawiedergabe (webOS)",
           "lg_wake": "Herald auf LG starten",
+          "pages": "Angeheftete Webseiten",
+          "tv_power": "Ein- und Ausschalten",
           "offline_warnings": "Offline-Warnungen"
         },
         "menu_option_descriptions": {
@@ -506,6 +544,8 @@
           "adb_recovery": "Fernbedienungstasten über ADB wieder aktivieren.",
           "adb_remote": "Automationen zusätzlich zur TV-Aktion ausführen.",
           "webos_playback": "Automatisch, Aktuelle Wiedergabe schützen oder Videoqualität bevorzugen wählen.",
+          "pages": "Eine Webseite dauerhaft anzeigen (Pro).",
+          "tv_power": "Den TV für eine Karte einschalten und danach wieder aus.",
           "offline_warnings": "Warnen, wenn dieser TV nicht mehr antwortet."
         }
       },
@@ -713,6 +753,51 @@
         },
         "submit": "Einstellungen speichern"
       },
+      "pages": {
+        "title": "Angeheftete Webseiten",
+        "description": "Zeige auf **{name}** dauerhaft eine Webseite, zum Beispiel eine Uhr, eine Wetterkarte oder ein Dashboard. Mit Pro kannst du bis zu vier Seiten speichern.\n\nJede Seite bekommt auf der Geräteseite des TVs einen Schalter, eine Position und eine Breite. Die meisten TVs zeigen immer nur eine Seite. Der TV schaltet sich dafür nie ein.",
+        "menu_options": {
+          "pages_add": "Seite hinzufügen",
+          "pages_edit": "Seite ändern",
+          "pages_remove": "Seite entfernen",
+          "tv_settings": "Zurück zu den TV-Einstellungen"
+        }
+      },
+      "pages_add": {
+        "title": "Webseite anheften",
+        "data": {
+          "name": "Name",
+          "url": "Adresse"
+        },
+        "data_description": {
+          "name": "Bis zu 40 Zeichen. Der Schalter der Seite bekommt diesen Namen.",
+          "url": "Beginnt mit http oder https. Der TV öffnet die Seite ohne deine Anmeldungen. Verwende keine Adresse, die ein Passwort oder einen Zugriffstoken enthält."
+        }
+      },
+      "pages_edit": {
+        "title": "Seite auswählen",
+        "data": {
+          "page": "Seite"
+        }
+      },
+      "pages_change": {
+        "title": "Diese Seite ändern",
+        "data": {
+          "name": "Name",
+          "url": "Adresse"
+        },
+        "data_description": {
+          "name": "Bis zu 40 Zeichen. Der Schalter der Seite bekommt diesen Namen.",
+          "url": "Beginnt mit http oder https. Der TV öffnet die Seite ohne deine Anmeldungen. Verwende keine Adresse, die ein Passwort oder einen Zugriffstoken enthält."
+        }
+      },
+      "pages_remove": {
+        "title": "Angeheftete Seite entfernen",
+        "description": "Schalter, Position und Breite der Seite werden entfernt. Ist die Seite gerade auf dem TV, wird sie geschlossen.",
+        "data": {
+          "page": "Seite"
+        }
+      },
       "lg_wake": {
         "title": "Herald auf diesem LG-TV starten",
         "description": "LG startet Herald beim Einschalten des TVs nicht. Wenn **{name}** auch in der LG-webOS-TV-Integration von Home Assistant eingerichtet ist, kann Home Assistant Herald unauffällig öffnen, sobald der TV an ist und Herald nicht antwortet. Auf dem Bildschirm erscheint nichts. Der TV braucht Herald 0.2.5 oder neuer.",
@@ -723,6 +808,19 @@
         "data_description": {
           "lg_wake_enabled": "Home Assistant versucht es bei jedem Einschalten des TVs bis zu dreimal.",
           "lg_wake_entity": "Leer lassen, um den LG-TV mit derselben Adresse zu verwenden. Wähle einen aus, wenn Home Assistant ihn nicht zuordnen kann."
+        },
+        "submit": "Einstellungen speichern"
+      },
+      "tv_power": {
+        "title": "Ein- und Ausschalten",
+        "description": "Eine Karte oder ein Kameramonitor kann **{name}** einschalten, wenn die Aktion es verlangt. Android-TVs mit aktueller Herald-App machen das im Standby selbst. Bei anderen TVs nutzt Home Assistant die Entität des TVs oder ein Netzwerkpaket an seine MAC-Adresse. Um einen Android-TV nach einer Karte auszuschalten, wird außerdem ADB gebraucht. Das richtest du unter TV-App-Updates ein.",
+        "data": {
+          "tv_power_entity": "TV-Entität",
+          "tv_power_mac": "MAC-Adresse"
+        },
+        "data_description": {
+          "tv_power_entity": "Leer lassen, um den TV mit derselben Adresse zu verwenden. Wähle einen aus, wenn Home Assistant ihn nicht zuordnen kann.",
+          "tv_power_mac": "Wird verwendet, wenn die Entität den TV nicht einschalten kann, zum Beispiel 00:00:5E:00:53:01. Leer lassen, um die Adresse zu verwenden, die Home Assistant für den TV kennt."
         },
         "submit": "Einstellungen speichern"
       },
@@ -1326,6 +1424,7 @@
       "design_update_typography": "Für einzelne Texteinstellungen Herald auf dem TV aktualisieren oder in Studio die kostenlose Variante nutzen.",
       "design_update_icons": "Für dauerhaft sichtbare Ecksymbole Herald auf dem TV auf mindestens 0.8.0 aktualisieren oder in Studio „When focused“ wählen.",
       "design_update_stops": "Für eigene Farbverlaufspunkte Herald auf dem TV aktualisieren oder in Studio „Reset stops“ wählen.",
+      "design_update_look": "Für eine genaue Kartenbreite oder Tastenrahmen Herald auf dem TV aktualisieren oder beides in Studio auf den Standard zurücksetzen.",
       "design_pro": "Aktiviere Pro auf diesem TV oder wähle „Use Free settings“ in Design Studio.",
       "confirm_design": "Prüfe TV und Design und setze dann das Häkchen.",
       "design_entities": "Wähle pro Steuerelement eine andere unterstützte Entität.",
@@ -1353,6 +1452,13 @@
       "shortcuts_paused": "Die Fernbedienungs-Kurzbefehle sind pausiert. Deaktiviere „Pause remote shortcuts“ am TV oder in Home Assistant und versuche es erneut.",
       "learning": "Der TV wartet bereits auf eine Taste. Versuche es gleich erneut.",
       "tv_unreachable": "Herald ist nicht erreichbar. Prüfe, ob der TV eingeschaltet ist und Herald empfängt. Versuche es erneut.",
+      "page_name": "Verwende eine Zeile mit höchstens 40 Zeichen.",
+      "page_name_taken": "Eine andere Seite auf diesem TV hat bereits diesen Namen.",
+      "page_url": "Gib eine vollständige Webadresse ein, die mit http oder https beginnt.",
+      "pages_full": "Auf diesem TV gibt es bereits vier Seiten. Entferne zuerst eine.",
+      "pages_pro": "Angeheftete Webseiten erfordern Herald Pro auf diesem TV.",
+      "pages_update": "Aktualisiere die TV-App, um Webseiten anzuheften.",
+      "pages_no_web": "Dieser TV kann keine Webseiten anzeigen.",
       "monitor_id": "1–64 Buchstaben, Ziffern, Unterstriche, Punkte oder Bindestriche. Kein Punkt am Anfang.",
       "monitor_sensor": "Wähle pro Kamera einen Binärsensor.",
       "monitor_duplicate": "Für die zweite Kamera oder den zweiten Sensor eine andere Entität wählen.",
@@ -1382,7 +1488,8 @@
       "tour_wall_preload": "Kamerawand-Touren unterstützen nur das Vorladen „Bei Bedarf“.",
       "tour_duplicate_camera": "Wähle jede Kamera nur einmal aus.",
       "tour_confirm": "Aktiviere das Bestätigungsfeld, um diese Kameratour zu löschen.",
-      "webos_only": "Die webOS-Einstellungen zur Kamerawiedergabe gelten nur für LG-webOS-TVs."
+      "webos_only": "Die webOS-Einstellungen zur Kamerawiedergabe gelten nur für LG-webOS-TVs.",
+      "invalid_mac": "Gib die MAC-Adresse des TVs ein, zum Beispiel 00:00:5E:00:53:01."
     }
   },
   "issues": {

@@ -87,6 +87,11 @@ final class TvState {
     private final Map<MediaController, MediaController.Callback> controllerCallbacks = new HashMap<>();
     private volatile List<MediaController> activeControllers = Collections.emptyList();
     private volatile Map<String, Object> currentMedia;
+    private volatile boolean canSeek;
+
+    // Watch Next rows of the last day (Remote shortcut edition with READ_TV_LISTINGS). Memory only.
+    private long watchReadAt = -WatchNext.EVERY_MS;
+    private volatile List<Map<String, Object>> watchRows = Collections.emptyList();
     private volatile TvControl.Artwork currentArtwork;
     // Last content:// artwork URI read (success or failure), so playback updates don't re-read it.
     private volatile String lastContentArtUri;
@@ -178,6 +183,7 @@ final class TvState {
             } catch (RuntimeException e) {
                 Log.w(TAG, "tv usage stats poll failed", e);
             }
+            readWatchNext();
             if (!closed && screenOn.getAsBoolean() && handler != null) {
                 handler.postDelayed(this, TvControl.POLL_INTERVAL_MS);
             }
@@ -227,6 +233,39 @@ final class TvState {
             events.add("tv.app", new LinkedHashMap<>(next));
             recomputeMedia();
         }
+    }
+
+    private boolean watchNextAllowed() {
+        return usageStatsSupported && !isFireTv && Build.VERSION.SDK_INT >= 26
+                && ctx.checkSelfPermission("android.permission.READ_TV_LISTINGS") == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** Android refuses a selection from apps, so the rows are filtered here. */
+    private void readWatchNext() {
+        if (!watchNextAllowed() || !usageStatsAllowed()) {
+            watchRows = Collections.emptyList();
+            return;
+        }
+        long elapsed = SystemClock.elapsedRealtime();
+        if (elapsed - watchReadAt < WatchNext.EVERY_MS) return;
+        watchReadAt = elapsed;
+        long now = System.currentTimeMillis();
+        List<Map<String, Object>> rows = new ArrayList<>();
+        try (android.database.Cursor cursor = ctx.getContentResolver().query(
+                android.media.tv.TvContract.WatchNextPrograms.CONTENT_URI, null, null, null, WatchNext.ENGAGED + " DESC")) {
+            for (int n = 0; cursor != null && n < WatchNext.MAX_ROWS && cursor.moveToNext(); n++) {
+                Map<String, Object> row = new HashMap<>();
+                for (String column : WatchNext.COLUMNS) {
+                    int at = cursor.getColumnIndex(column);
+                    if (at >= 0 && !cursor.isNull(at)) row.put(column, cursor.getString(at));
+                }
+                if (WatchNext.pick(Collections.singletonList(row), (String) row.get(WatchNext.PACKAGE), now) != null) rows.add(row);
+            }
+        } catch (RuntimeException unavailable) {
+            // A TV without this list, or one that refuses to share it.
+            rows.clear();
+        }
+        watchRows = rows;
     }
 
     private UsageEvents queryResumeEvents(long begin, long end) {
@@ -360,6 +399,7 @@ final class TvState {
             }
         }
         currentMedia = null;
+        canSeek = false;
         currentArtwork = null;
         lastContentArtUri = null;
         if (handler != null) handler.removeCallbacks(emitMedia);
@@ -421,6 +461,7 @@ final class TvState {
         next.put("artwork_url", artworkUrl);
 
         currentMedia = next;
+        canSeek = seekable(ps);
         if (TvControl.mediaSignificantlyChanged(lastEmittedMedia, next) && handler != null) {
             handler.removeCallbacks(emitMedia);
             handler.postDelayed(emitMedia, TvControl.MEDIA_EVENT_DEBOUNCE_MS);
@@ -629,17 +670,27 @@ final class TvState {
         Map<String, Object> mediaSnap = Boolean.TRUE.equals(out.get("notification_listener_connected")) ? copyMap(currentMedia) : null;
         out.put("app_launch_supported", appLaunchSupported);
         out.put("volume_fixed", audio != null && audio.isVolumeFixed());
+        int volume = 0, volumeMax = 0;
+        boolean silenced = false;
         if (audio != null) {
             try {
                 int vol = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
                 int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
                 boolean muted = Build.VERSION.SDK_INT >= 23 && audio.isStreamMute(AudioManager.STREAM_MUSIC);
                 out.putAll(TvControl.musicVolumeStatus(vol, max, muted));
+                volume = vol;
+                volumeMax = max;
+                silenced = muted;
             } catch (RuntimeException unavailable) { /* Report only what we know. */ }
         }
+        out.putAll(TvControl.controlStatus(mediaSnap != null && canSeek, audio == null || audio.isVolumeFixed(),
+                volume, volumeMax, silenced));
         out.put("navigation_supported", RemoteShortcutHost.supportedByBuildOrAddon(ctx));
         out.put("app", appSnap);
         out.put("media", mediaSnap);
+        Map<String, Object> next = appSnap == null || !watchNextAllowed() ? null
+                : WatchNext.pick(watchRows, (String) appSnap.get("package"), System.currentTimeMillis());
+        if (next != null) out.put("watch_next", next);
         return out;
     }
 
@@ -747,7 +798,7 @@ final class TvState {
                     ? AccessibilityService.GLOBAL_ACTION_HOME
                     : AccessibilityService.GLOBAL_ACTION_BACK;
             switch (RemoteShortcutHost.performNavigation(ctx, action)) {
-                case OK: return Json.fields("command", cmd, "method", "accessibility");
+                case OK: return Json.fields("command", cmd, "method", "accessibility", "confirmed", true);
                 case DISCONNECTED: throw new Api.Failure(409, "shortcut off");
                 case TIMEOUT: throw new Api.Failure(504, "navigation timeout");
                 default: throw new Api.Failure(409, "navigation failed");
@@ -761,14 +812,22 @@ final class TvState {
                             ? AudioManager.ADJUST_LOWER
                             : AudioManager.ADJUST_TOGGLE_MUTE;
             audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI);
-            return Json.fields("command", cmd, "method", "audio_manager", "volume_fixed", audio.isVolumeFixed());
+            return Json.fields("command", cmd, "method", "audio_manager", "confirmed", true, "volume_fixed", audio.isVolumeFixed());
         }
+        if ("volume_set".equals(cmd)) return setVolume(req.value);
+        if ("wake".equals(cmd)) {
+            boolean on = screenOn.getAsBoolean();
+            if (!on && (!overlayAllowed.getAsBoolean() || !WakeActivity.start(ctx))) throw new Api.Failure(409, "wake not supported");
+            // Android turns the screen on a moment later. screen_on in the status tells.
+            return Json.fields("command", cmd, "method", "activity", "confirmed", on);
+        }
+        if ("seek".equals(cmd)) return seek(req);
 
         // Only an untargeted command may fall back to a global media key.
         if (notificationListenerSupported && TvStateNotificationListener.isConnected()) {
             MediaController target = pickSession(activeControllers, req.pkg);
             if (target != null && tryTransportControl(target, cmd)) {
-                return Json.fields("command", cmd, "method", "transport", "package", target.getPackageName());
+                return Json.fields("command", cmd, "method", "transport", "confirmed", true, "package", target.getPackageName());
             }
         }
         if (req.pkg != null) throw new Api.Failure(409, "media session unavailable");
@@ -777,7 +836,42 @@ final class TvState {
         long now = SystemClock.uptimeMillis();
         audio.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
         audio.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
-        return Json.fields("command", cmd, "method", "audio_manager", "package", req.pkg);
+        // Android does not say whether a player took the key.
+        return Json.fields("command", cmd, "method", "audio_manager", "confirmed", false, "package", req.pkg);
+    }
+
+    private static boolean seekable(PlaybackState state) {
+        return state != null && (state.getActions() & PlaybackState.ACTION_SEEK_TO) != 0L;
+    }
+
+    private Map<String, Object> seek(TvControl.MediaRequest req) {
+        if (notificationListenerSupported && TvStateNotificationListener.isConnected()) {
+            MediaController target = pickSession(activeControllers, req.pkg);
+            try {
+                if (target != null && seekable(target.getPlaybackState())) {
+                    target.getTransportControls().seekTo(req.value);
+                    return Json.fields("command", req.command, "method", "transport", "confirmed", true,
+                            "package", target.getPackageName());
+                }
+            } catch (RuntimeException gone) { /* The app closed its session. */ }
+        }
+        throw new Api.Failure(409, "seek not supported");
+    }
+
+    private Map<String, Object> setVolume(int level) {
+        if (audio == null) throw new Api.Failure(503, "audio unavailable");
+        int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        if (audio.isVolumeFixed() || max <= 0) throw new Api.Failure(409, "volume not supported");
+        int step = TvControl.volumeStep(level, max);
+        try {
+            if (step > 0 && audio.isStreamMute(AudioManager.STREAM_MUSIC))
+                audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0);
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, step, AudioManager.FLAG_SHOW_UI);
+        } catch (RuntimeException refused) { throw new Api.Failure(409, "volume not changed"); }
+        // Some boxes pass the volume to a TV or soundbar and keep their own.
+        if (audio.getStreamVolume(AudioManager.STREAM_MUSIC) != step) throw new Api.Failure(409, "volume not changed");
+        return Json.fields("command", "volume_set", "method", "audio_manager", "confirmed", true,
+                "volume_level", TvControl.volumeLevel(step, max));
     }
 
     private static boolean tryTransportControl(MediaController controller, String cmd) {

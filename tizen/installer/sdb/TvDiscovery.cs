@@ -41,7 +41,8 @@ public sealed record HeraldReceiverInfo(
     string? Model,
     bool? PairingAllowed,
     bool? CompanionV1,
-    string GroupedFingerprint);
+    string GroupedFingerprint,
+    bool? Busy = null);
 
 /// <summary>
 /// Combined discovery, capability, Herald receiver, and Developer Mode readiness snapshot for a single TV host.
@@ -933,7 +934,8 @@ public static class TvDiscovery
                 Model: ReadJsonStringOrScalar(root, "model"),
                 PairingAllowed: ReadJsonBool(root, "pairing"),
                 CompanionV1: ReadJsonBool(root, "companion_v1"),
-                GroupedFingerprint: FormatGroupedFingerprint(expectedHex));
+                GroupedFingerprint: FormatGroupedFingerprint(expectedHex),
+                Busy: ReadJsonBool(root, "busy"));
         }
         catch (JsonException)
         {

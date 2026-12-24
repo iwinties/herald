@@ -2164,11 +2164,12 @@ public final class SettingsActivity extends Activity {
         lookFields(settings, look, SurfaceDetails.CARD.keySet().toArray(new String[0]));
         lookFields(settings, look, SurfaceDetails.DEFAULTS.keySet().toArray(new String[0]));
         groupHeading("Frame and controls");
-        lookFields(settings, look, "border_color", "border", "shadow", "glow", "accent_style",
+        lookFields(settings, look, "width", "border_color", "border", "shadow", "glow", "accent_style",
                 "blur", "surface", "gradient_stops", "frame_accent", "edge_glow",
                 "camera_header", "live_badge", "live_badge_color", "camera_buttons", "camera_icon_buttons", "camera_icon_opacity",
                 "wall_labels", "media_fit",
-                "button_background", "button_text_color", "button_focus_background", "button_focus_text_color");
+                "button_background", "button_text_color", "button_focus_background", "button_focus_text_color",
+                "button_border", "button_border_color", "button_focus_border_color");
         lookFields(settings, look, Style.CHIP_FOCUS_DEFAULTS.keySet().toArray(new String[0]));
         action("Delete Look", () -> confirm("Delete " + look.name + "?", "Categories that use this Look will switch to their fallback.",
                 "Delete", () -> { settings.deleteLook(id); editingLook = null; render(0); }));
@@ -2481,13 +2482,14 @@ public final class SettingsActivity extends Activity {
                 if (!moreOptions()) return;
                 motionControls(settings,null,id);
                 categoryFields(settings, id, effective, "icon", "icon_color", "backdrop_color", "backdrop_opacity");
-                categoryFields(settings, id, effective, "accent", "corner", "border", "opacity", "padding",
+                categoryFields(settings, id, effective, "accent", "width", "corner", "border", "opacity", "padding",
                         "blur", "surface", "gradient_stops", "frame_accent", "edge_glow", "audio_focus", "focus_while_shown",
                         "font", "font_weight", "text_size", "title_color", "text_color", "label",
                         "text_align", "max_lines", "image_position", "progress_bar",
                         "camera_header", "live_badge", "live_badge_color", "camera_buttons", "camera_icon_buttons", "camera_icon_opacity",
                 "wall_labels", "media_fit",
-                        "button_background", "button_text_color", "button_focus_background", "button_focus_text_color");
+                        "button_background", "button_text_color", "button_focus_background", "button_focus_text_color",
+                        "button_border", "button_border_color", "button_focus_border_color");
                 groupHeading("Patterns and stripes");
                 categoryFields(settings, id, effective, SurfaceDetails.CARD.keySet().toArray(new String[0]));
                 categoryFields(settings, id, effective, SurfaceDetails.DEFAULTS.keySet().toArray(new String[0]));
@@ -4859,9 +4861,13 @@ public final class SettingsActivity extends Activity {
             case "placement": words = "top_left top top_right left center right bottom_left bottom bottom_right fullscreen"; break;
             case "clock_placement": case "chip_placement": words = "top_left top top_right bottom_left bottom bottom_right"; break;
             case "size": words = "small medium large full"; break;
+            case "width":
+                list.addAll(Arrays.asList("auto", 25, 33, 50, 66, 75));
+                if (!list.contains(value)) list.add(value);
+                return list;
             case "text_size": words = "small medium large xlarge"; break;
             case "corner": words = "none small medium large pill"; break;
-            case "border": words = "none thin medium thick"; break;
+            case "border": case "button_border": words = LookFields.BORDERS; break;
             case "shadow": words = "none soft strong"; break;
             case "glow": words = "none accent border"; break;
             case "accent_style": words = "bar badge dot underline none"; break;
@@ -4893,6 +4899,7 @@ public final class SettingsActivity extends Activity {
             case "effect_color": case "effect_highlight_color":
             case "motif_color": case "motif_secondary_color": case "motif_surface_color":
             case "pattern_color": case "stripe_color":
+            case "button_border_color": case "button_focus_border_color":
             case "icon_color": case "live_badge_color": words = "auto " + COLORS; break;
             case "clock_color": case "tint_color": case "backdrop_color": case "title_color": case "text_color": words = COLORS; break;
             case "backdrop_opacity": case "tint_opacity":

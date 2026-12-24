@@ -65,6 +65,13 @@ final class CardView extends FrameLayout {
     private final boolean emptyPhotoHeaderView;
     private final java.util.List<TextView> buttonCells = new java.util.ArrayList<>();
     private final java.util.List<Runnable> fontUpdates = new java.util.ArrayList<>();
+    /** Texts with a clock or countdown (LiveText), and the title cells of a departure board. */
+    private final java.util.List<LiveLabel> liveLabels = new java.util.ArrayList<>();
+    private final java.util.List<TextView> liveCells = new java.util.ArrayList<>();
+    private int cellsClock, cellsRemaining;
+    private final CardBoard.Entry entry;
+    private final String displayTitle;
+    private final Runnable liveTick = this::tickLive;
     private final Runnable clearPressed = this::clearPressMark;
     private TextView pressedCell;
     private CharSequence pressedDescription;
@@ -253,11 +260,12 @@ final class CardView extends FrameLayout {
         this.imageShown = imageShown;
         screenHeight = sh;
         screenWidth = sw;
+        entry = e;
         bound = e.spec;
         this.pill = glance;
         this.remaining = remaining;
         spec = pill ? bound.pill() : bound;
-        String displayTitle = remaining == 0 ? spec.title : "+" + remaining + "  " + spec.title;
+        displayTitle = remaining == 0 ? spec.title : "+" + remaining + "  " + spec.title;
         framing = CameraCrop.of(spec);
         steadyMonitor = e.monitor != null && (e.monitor.streams.size() > 1 || e.spec.wall != null);
         hasDismiss = spec.buttons.stream().anyMatch(button -> "dismiss".equals(button.get("action")));
@@ -277,6 +285,8 @@ final class CardView extends FrameLayout {
         }
         compactPlacement = placement;
         width = "strip".equals(layout) || ("full".equals(size) && !startsFullscreen) ? sw : Math.round(sw * (size.equals("small") ? .24f : size.equals("large") ? .44f : .32f));
+        int exact = LookFields.cardWidth(s.get("width"), layout, startsFullscreen, sw);
+        if (exact > 0) width = exact;
         maxCompactWidth = width;
         compactWidth = width;
         compactMediaHeight = Math.min(sh / 2, width * 9 / 16);
@@ -492,6 +502,7 @@ final class CardView extends FrameLayout {
             fixed.setTextColor(color(s,"title_color"));
             fixed.setSingleLine(true);
             fixed.setEllipsize(TextUtils.TruncateAt.END);
+            live(fixed, displayTitle, 1);
             LinearLayout tickerRow = new LinearLayout(context) {
                 @Override protected void onMeasure(int widthSpec, int heightSpec) {
                     int limit = Math.round(.35f*MeasureSpec.getSize(widthSpec));
@@ -514,28 +525,33 @@ final class CardView extends FrameLayout {
                 message.setTextSize(TypedValue.COMPLEX_UNIT_PX, scrolling.size(titleOnly ? title : body));
             } else message.setTextSize(TypedValue.COMPLEX_UNIT_PX, body);
             message.setTextColor(textColor);
+            live(message, titleOnly ? displayTitle : spec.message, 1);
             tickerRow.addView(message,new LinearLayout.LayoutParams(0,-2,1));
             lines.addView(tickerRow,new LinearLayout.LayoutParams(-1,-2));
         } else if (single) {
             TextView line = label(new TextView(context), "", body, messageType);
-            SpannableStringBuilder value = new SpannableStringBuilder(displayTitle);
-            int end = value.length();
-            if (end > 0) {
-                value.setSpan(new AbsoluteSizeSpan(Math.round(headingType.size(title))), 0, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                value.setSpan(new ForegroundColorSpan(color(s, "title_color")), 0, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                if (headingType.custom || messageType.custom) {
-                    Glyph titleSpan = new Glyph(Fonts.face(headingType.font, headingType.weight));
-                    value.setSpan(titleSpan, 0, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    if (headingType.watchFont()) fontUpdates.add(() -> {
-                        Typeface ready = Fonts.face(headingType.font, headingType.weight);
-                        if (ready.equals(titleSpan.face)) return;
-                        titleSpan.face = ready;
-                        line.setText(value);
-                    });
-                } else if (bold) value.setSpan(new StyleSpan(Typeface.BOLD), 0, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                if (!spec.message.isEmpty()) value.append("pill".equals(layout) ? " · " : "  ");
-            }
-            line.setText(value.append(spec.message));
+            boolean titleFace = headingType.custom || messageType.custom;
+            Typeface[] face = {titleFace ? Fonts.face(headingType.font, headingType.weight) : null};
+            java.util.function.Function<java.util.function.UnaryOperator<String>, CharSequence> words = fill -> {
+                SpannableStringBuilder value = new SpannableStringBuilder(fill.apply(displayTitle));
+                int end = value.length();
+                if (end > 0) {
+                    value.setSpan(new AbsoluteSizeSpan(Math.round(headingType.size(title))), 0, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    value.setSpan(new ForegroundColorSpan(color(s, "title_color")), 0, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    if (titleFace) value.setSpan(new Glyph(face[0]), 0, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    else if (bold) value.setSpan(new StyleSpan(Typeface.BOLD), 0, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    if (!spec.message.isEmpty()) value.append("pill".equals(layout) ? " · " : "  ");
+                }
+                return value.append(fill.apply(spec.message));
+            };
+            if (titleFace && !displayTitle.isEmpty() && headingType.watchFont()) fontUpdates.add(() -> {
+                Typeface ready = Fonts.face(headingType.font, headingType.weight);
+                if (ready.equals(face[0])) return;
+                face[0] = ready;
+                line.setText(words.apply(text -> text));
+            });
+            line.setText(words.apply(text -> text));
+            if (live(displayTitle) || live(spec.message)) liveLabels.add(new LiveLabel(line, 1, words));
             line.setSingleLine();
             line.setEllipsize(TextUtils.TruncateAt.END);
             if (centered) line.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -545,7 +561,12 @@ final class CardView extends FrameLayout {
                 LinearLayout flapRow = new LinearLayout(context);
                 flapRow.setOrientation(LinearLayout.HORIZONTAL);
                 flapRow.setGravity(Gravity.CENTER_VERTICAL);
-                String up = displayTitle.toUpperCase(Locale.ROOT);
+                boolean liveTitle = live(displayTitle);
+                String wideClock = liveTitle ? LiveText.wideClock(clock(), "0") : "";
+                String wideRemaining = liveTitle ? LiveText.wideRemaining(secondsLeft(), "0") : "";
+                cellsClock = wideClock.length();
+                cellsRemaining = wideRemaining.length();
+                String up = (liveTitle ? LiveText.render(displayTitle, wideClock, wideRemaining) : displayTitle).toUpperCase(Locale.ROOT);
                 int maxCells = Math.min(up.length(), 18);
                 int titleCol = color(s, "title_color");
                 int cellPadH = Math.max(3, Math.round(title * .18f));
@@ -553,7 +574,7 @@ final class CardView extends FrameLayout {
                 int cellGap = Math.max(2, Math.round(title * .09f));
                 for (int ci = 0; ci < maxCells; ci++) {
                     char ch = up.charAt(ci);
-                    if (ch == ' ') {
+                    if (ch == ' ' && !liveTitle) {
                         View sp = new View(context);
                         flapRow.addView(sp, new LinearLayout.LayoutParams(Math.max(5, Math.round(title * .32f)), 1));
                         continue;
@@ -570,6 +591,10 @@ final class CardView extends FrameLayout {
                     cellBg.setStroke(Math.max(1, Math.round(sh * .001f)), 0x44FFFFFF);
                     cellBg.setCornerRadius(Math.max(2f, sh * .003f));
                     cell.setBackground(cellBg);
+                    if (liveTitle) {
+                        cell.setWidth((int) Math.ceil(cell.getPaint().measureText("0")) + 2 * cellPadH);
+                        liveCells.add(cell);
+                    }
                     LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
                     clp.rightMargin = cellGap;
@@ -590,6 +615,7 @@ final class CardView extends FrameLayout {
                 heading.setTextColor(titleInk);
                 if (shadeText) heading.setShadowLayer(title * .1f, 0, 0, 0xff000000 | baseRgb);
                 if (centered) heading.setGravity(Gravity.CENTER_HORIZONTAL);
+                live(heading, displayTitle, steadyMonitor ? 1 : headingType.custom ? 2 : 0);
                 lines.addView(heading);
             }
         }
@@ -634,6 +660,7 @@ final class CardView extends FrameLayout {
                 msg.setEllipsize(TextUtils.TruncateAt.END);
             }
             if (centered) msg.setGravity(Gravity.CENTER_HORIZONTAL);
+            live(msg, spec.message, maxLines);
             copy.addView(msg);
         }
         if (hasFrom) {
@@ -874,10 +901,13 @@ final class CardView extends FrameLayout {
                 int focusFill = buttonColor(s, colors, "focus_background");
                 int normalText = buttonColor(s, colors, "text_color");
                 int focusText = buttonColor(s, colors, "focus_text_color");
+                int edge = LookFields.line(LookFields.buttonBorder(s, spec.requestedStyle, colors), sh);
+                int borderColor = LookFields.borderColor(s, colors);
+                Integer ringColor = LookFields.focusColor(s, colors);
                 if (!compactIcons) {
                     StateListDrawable states = new StateListDrawable();
-                    states.addState(BUTTON_STATES[0], buttonSurface(finish, focusFill, focusText, radius, line, focusLine, focusRing, true));
-                    states.addState(BUTTON_STATES[1], buttonSurface(finish, normalFill, normalText, radius, line, focusLine, focusRing, false));
+                    states.addState(BUTTON_STATES[0], buttonSurface(finish, focusFill, focusText, radius, line, focusLine, focusRing, true, edge, ringColor));
+                    states.addState(BUTTON_STATES[1], buttonSurface(finish, normalFill, normalText, radius, line, focusLine, focusRing, false, edge, borderColor));
                     label.setBackground(states);
                 }
                 label.setTextColor(new ColorStateList(BUTTON_STATES, new int[]{
@@ -892,8 +922,9 @@ final class CardView extends FrameLayout {
                     int rest = (normalFill & 0xffffff)
                             | Math.round(Color.alpha(normalFill) * (int) s.get("camera_icon_opacity") / 100f) << 24;
                     StateListDrawable faces = new StateListDrawable();
-                    faces.addState(BUTTON_STATES[0], buttonSurface(finish, focusFill, focusText, iconRadius, line, focusLine, focusRing, true));
-                    faces.addState(BUTTON_STATES[1], buttonSurface(finish, rest, normalText, iconRadius, line, focusLine, focusRing, false));
+                    faces.addState(BUTTON_STATES[0], buttonSurface(finish, focusFill, focusText, iconRadius, line, focusLine, focusRing, true, edge, ringColor));
+                    faces.addState(BUTTON_STATES[1], buttonSurface(finish, rest, normalText, iconRadius, line, focusLine, focusRing, false, edge,
+                            Style.scaleAlpha(borderColor, Math.round((int) s.get("camera_icon_opacity") * 2.55f))));
                     label.setBackground(faces);
                     if (exposedIcons) iconContrast(label, false);
                     cell = new LinearLayout.LayoutParams(side, side);
@@ -1010,6 +1041,7 @@ final class CardView extends FrameLayout {
         boolean showProgress = "bottom".equals(s.get("progress_bar")) && !spec.sticky();
         progressTotalMs = showProgress ? 1000L * (int) s.get("duration") : 0;
         progressDeadline = e.deadline;
+        showLive();
         if (showProgress) {
             int trackH = Math.max(3, Math.round(.004f * sh));
             FrameLayout track = new FrameLayout(context);
@@ -1110,14 +1142,20 @@ final class CardView extends FrameLayout {
         return surface;
     }
 
+    /** edge is the border at rest, or the ring of a selected button; null keeps the usual ring. */
     private static Drawable buttonSurface(String finish, int fill, int text, float radius,
-            int line, int focusLine, String focusRing, boolean selected) {
+            int line, int focusLine, String focusRing, boolean selected, int border, Integer edge) {
         if (Style.proButton(finish))
-            return new ButtonFace(finish, fill, text, radius, line, focusLine, focusRing, selected);
+            return new ButtonFace(finish, fill, text, radius, line, focusLine, focusRing, selected, border, edge);
         GradientDrawable face = buttonFace(fill, radius);
         Drawable base = face;
         int contrast = Color.luminance(fill) > .179f ? Color.BLACK : Color.WHITE;
-        if (selected && ("strong".equals(focusRing) || "large".equals(focusRing))) {
+        boolean strong = "strong".equals(focusRing) || "large".equals(focusRing);
+        if (selected && (strong || edge != null)) {
+            if (edge != null) {
+                contrast = edge;
+                focusLine = Math.max(strong ? focusLine : line, border);
+            }
             face.setStroke(focusLine, contrast);
             GradientDrawable inner = new GradientDrawable();
             inner.setColor(Color.TRANSPARENT);
@@ -1129,6 +1167,8 @@ final class CardView extends FrameLayout {
             base = composed;
         } else if (selected) {
             face.setStroke(line, (contrast & 0xffffff) | 0xd9000000);
+        } else if (border > 0) {
+            face.setStroke(border, edge);
         } else if ("outline".equals(finish)) {
             face.setStroke(line, Style.scaleAlpha((text & 0xffffff) | 0x99000000, text >>> 24));
         }
@@ -2223,6 +2263,7 @@ final class CardView extends FrameLayout {
         cancelButtonFocusAnim();
         removeCallbacks(expirePreview);
         removeCallbacks(hideBrief);
+        removeCallbacks(liveTick);
         endSwitch();
         copy.animate().cancel();
         if (monitorHint != null) monitorHint.animate().cancel();
@@ -2244,16 +2285,74 @@ final class CardView extends FrameLayout {
         }
         if (progressBar != null && progressTotalMs > 0) startProgress();
         syncAnimation();
+        tickLive();
     }
 
     @Override protected void onWindowVisibilityChanged(int visibility) {
         super.onWindowVisibilityChanged(visibility);
         syncAnimation();
+        tickLive();
     }
 
     @Override protected void onVisibilityChanged(View changedView, int visibility) {
         super.onVisibilityChanged(changedView, visibility);
         syncAnimation();
+        tickLive();
+    }
+
+    private boolean live(String template) { return spec.liveText && LiveText.uses(template); }
+
+    private void live(TextView view, String template, int maxLines) {
+        if (live(template)) liveLabels.add(new LiveLabel(view, maxLines, fill -> fill.apply(template)));
+    }
+
+    /** The time as Android shows it, with the TV's own 12 or 24 hour setting. */
+    private String clock() {
+        Context context = getContext();
+        java.util.Locale locale = getResources().getConfiguration().getLocales().get(0);
+        String pattern = android.text.format.DateFormat.getBestDateTimePattern(locale,
+                android.text.format.DateFormat.is24HourFormat(context) ? "Hm" : "hm");
+        return android.text.format.DateFormat.format(pattern, new java.util.Date()).toString();
+    }
+
+    /** The countdown's end in ms. The card's own end moves when it is held or gets more time. */
+    private Long liveEnd() {
+        return LiveText.end(spec.countdownUntil, entry.deadline == Long.MAX_VALUE ? null
+                : (Long) Math.max(entry.deadline, entry.audioHoldUntil));
+    }
+
+    private Long secondsLeft() { return LiveText.seconds(System.currentTimeMillis(), liveEnd()); }
+
+    private void showLive() {
+        if (liveLabels.isEmpty() && liveCells.isEmpty()) return;
+        String clock = clock();
+        Long left = secondsLeft();
+        for (LiveLabel label : liveLabels) label.show(clock, left);
+        if (liveCells.isEmpty()) return;
+        // Right-aligned in its cells, so 9:59 keeps the colon where 10:00 had it.
+        String title = LiveText.render(displayTitle, padded(clock, cellsClock),
+                padded(LiveText.remaining(left), cellsRemaining)).toUpperCase(Locale.ROOT);
+        for (int i = 0; i < liveCells.size(); i++) {
+            String cell = i < title.length() ? title.substring(i, i + 1) : " ";
+            if (!cell.contentEquals(liveCells.get(i).getText())) liveCells.get(i).setText(cell);
+        }
+    }
+
+    private static String padded(String text, int length) {
+        StringBuilder out = new StringBuilder();
+        for (int i = text.length(); i < length; i++) out.append(' ');
+        return out.append(text).toString();
+    }
+
+    /** Runs only while the card can be seen and one of its texts has a token. */
+    private void tickLive() {
+        if (liveTick == null || liveLabels == null || liveCells == null) return;  // View's constructor
+        removeCallbacks(liveTick);
+        if (liveLabels.isEmpty() && liveCells.isEmpty() || !isAttachedToWindow()
+                || getWindowVisibility() != VISIBLE || getVisibility() != VISIBLE) return;
+        showLive();
+        postDelayed(liveTick, LiveText.next(System.currentTimeMillis(), liveEnd(),
+                (displayTitle + spec.message).contains(LiveText.REMAINING)));
     }
 
     private void hideBriefHeader() {
@@ -2396,6 +2495,7 @@ final class CardView extends FrameLayout {
     // Update the existing views without restarting media, button feedback or timers.
     void fontsReady() {
         for (Runnable update : fontUpdates) update.run();
+        for (LiveLabel label : liveLabels) label.reserve();
     }
 
     private void applyFace(TextView view, Typography type) {

@@ -1,0 +1,45 @@
+POWER MANAGER (dumpsys power)
+
+Power Manager State:
+  Settings power_manager_constants:
+    no_cached_wake_locks=true
+  mDirty=0x0
+  mWakefulness=Awake
+  mWakefulnessChanging=false
+  mIsPowered=true
+  mPlugType=1
+  mBatteryLevel=100
+  mStayOn=false
+  mBootCompleted=true
+  mSystemReady=true
+  mWakeLockSummary=0x0
+  mNotifyLongScheduled=(none)
+  mRequestWaitForNegativeProximity=false
+  mSandmanScheduled=false
+  mLastWakeTime=9000000 (42000 ms ago)
+  mLastSleepTime=5400000 (3642000 ms ago)
+  mLastSleepReason=power_button
+  mLastInteractivePowerHintTime=9000000 (42000 ms ago)
+  mLastScreenBrightnessBoostTime=0 (9042000 ms ago)
+  mScreenBrightnessBoostInProgress=false
+
+Settings and Configuration:
+  mScreenOffTimeoutSetting=600000
+  mSleepTimeoutSetting=-1
+
+Attentive timeout: -1 ms
+
+Display Group User Activity:
+  displayGroupId=0
+  userActivitySummary=0x1
+  lastUserActivityTime=9000003 (41997 ms ago)
+  lastUserActivityTimeNoChangeLights=9040000 (2000 ms ago)
+  mWakeLockSummary=0x0
+
+Wake Locks: size=0
+
+Profile power states: size=1
+  mUserId=10 mScreenOffTimeout=600000 mWakeLockSummary=0 mLastUserActivityTime=0 mLockingNotified=false
+
+Suspend Blockers: size=1
+  PowerManagerService.Display: ref count=1

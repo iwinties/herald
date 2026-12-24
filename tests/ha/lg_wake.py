@@ -3,7 +3,7 @@
 import asyncio
 from types import MappingProxyType
 
-from fake_herald import run, until
+from fake_herald import add_without_setup, run, until
 
 LG_OTHER = "media_player.den_lg"
 LAUNCH = {"command": "system.launcher/launch", "payload": {"id": "co.tbrkr.herald", "params": {"wake": True}}}
@@ -12,7 +12,7 @@ DOWN = (503, {"ok": False, "error": "busy"})
 
 async def exercise(hass, east, west, root):
     import voluptuous as vol
-    from homeassistant.config_entries import ConfigEntry, ConfigEntryDisabler, ConfigEntryState
+    from homeassistant.config_entries import ConfigEntry, ConfigEntryState
     from homeassistant.exceptions import HomeAssistantError
     from homeassistant.helpers import config_validation as cv
     from homeassistant.helpers import entity_registry as er
@@ -30,15 +30,12 @@ async def exercise(hass, east, west, root):
         if behaviour["starts_herald"]:
             east.broken.pop(("GET", "status"), None)
 
-    # A disabled entry keeps Home Assistant from loading the real LG integration, which needs a TV.
     lg = ConfigEntry(
         domain="webostv", version=1, minor_version=1, source="user", unique_id="lg-east", title="LG",
-        data={"host": "127.0.0.1"}, options={}, subentries_data=(), discovery_keys=MappingProxyType({}),
-        disabled_by=ConfigEntryDisabler.USER)
-    await hass.config_entries.async_add(lg)
+        data={"host": "127.0.0.1"}, options={}, subentries_data=(), discovery_keys=MappingProxyType({}))
+    await add_without_setup(hass, lg)
     lg_tv = er.async_get(hass).async_get_or_create("media_player", "webostv", "lg-east", config_entry=lg).entity_id
     hass.states.async_set(lg_tv, "on")
-    # Registered after the entry, so it replaces whatever the real integration set up.
     # The real action accepts an entity, a command and an optional payload mapping.
     hass.services.async_register("webostv", "command", command, schema=vol.Schema({
         vol.Required("entity_id"): cv.comp_entity_ids, vol.Required("command"): cv.string,

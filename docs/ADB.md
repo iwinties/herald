@@ -49,6 +49,8 @@ The container sees the host’s `out/herald-<version>.apk` as `/apk/herald-<vers
 
 > **Home Assistant updates.** Enable network debugging on a trusted network and open **Configure → TV settings → TV app updates (ADB)** on each paired TV. Enabling ADB updates also enables [daily updates including published prereleases](SETUP.md#automatic-tv-updates) by default, including on existing connections. Clear the daily option for manual updates from `update.<tv>_herald_app`. Home Assistant verifies the SHA-256 hash and pinned signing certificate. You can reuse `/config/.storage/androidtv_adbkey`. [Setup and verification](HOME_ASSISTANT.md#updates-and-recovery)
 
+**Series and episode (optional).** The Remote shortcut edition can fill in what an app leaves out of its playback details, from Android TV’s Watch Next list. It needs app access and one extra grant: `adb shell pm grant co.tbrkr.herald android.permission.READ_TV_LISTINGS`. Fire TV has no such list. [What Herald reads](PRIVACY.md#tv-apps-and-media)
+
 **Manual setup.** Connect to the TV, install the verified APK and enable receiving. For container ADB, keep the container running, replace `adb` with `tools/adb.sh` and use the path under `/apk/`. Finish with `tools/adb.sh stop`.
 
 ```bash
@@ -62,6 +64,7 @@ adb -s "$serial" install -r "$apk"
 adb -s "$serial" shell appops set co.tbrkr.herald SYSTEM_ALERT_WINDOW allow
 adb -s "$serial" shell cmd appops write-settings
 adb -s "$serial" shell dumpsys deviceidle whitelist +co.tbrkr.herald
+adb -s "$serial" shell cmd appops set co.tbrkr.herald android:auto_start allow || true  # TCL only
 adb -s "$serial" shell am start -W -n co.tbrkr.herald/.SettingsActivity
 result=$(adb -s "$serial" shell am broadcast -a co.tbrkr.herald.action.ENABLE_RECEIVING \
   -n co.tbrkr.herald/.ShellReceiver)

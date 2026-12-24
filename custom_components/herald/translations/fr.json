@@ -7,6 +7,9 @@
       },
       "speaker_volume": {
         "name": "Volume du haut-parleur"
+      },
+      "page_width": {
+        "name": "Largeur de {page}"
       }
     },
     "switch": {
@@ -32,6 +35,20 @@
           "gaming": "Jeu",
           "guest": "Invité",
           "night": "Nuit"
+        }
+      },
+      "page_position": {
+        "name": "Position de {page}",
+        "state": {
+          "top_left": "En haut à gauche",
+          "top": "En haut",
+          "top_right": "En haut à droite",
+          "left": "À gauche",
+          "center": "Au centre",
+          "right": "À droite",
+          "bottom_left": "En bas à gauche",
+          "bottom": "En bas",
+          "bottom_right": "En bas à droite"
         }
       }
     },
@@ -167,6 +184,22 @@
           "name": "Attente maximale",
           "description": "Uniquement pour un envoi différé. 300 secondes par défaut."
         },
+        "live_text": {
+          "name": "Texte en direct",
+          "description": "Affiche l’heure ou le temps restant dans le titre et le message, et les tient à jour. Écrivez clock ou remaining entre accolades à l’endroit voulu."
+        },
+        "countdown_until": {
+          "name": "Compte à rebours jusqu’à",
+          "description": "Nécessite le texte en direct. Saisissez une date et une heure, comme 2026-12-24 18:00, ou un minuteur en cours, comme timer.dishwasher. Laissez vide pour compter jusqu’à la fermeture de la carte."
+        },
+        "wake": {
+          "name": "Allumer la télé",
+          "description": "Allume d’abord la télé si elle est éteinte. Elle reste ensuite allumée, sauf si vous choisissez aussi Éteindre la télé ensuite."
+        },
+        "turn_off_after": {
+          "name": "Éteindre la télé ensuite",
+          "description": "Nécessite Allumer la télé et une carte qui se ferme seule. La télé ne s’éteint que si cette action l’a allumée et que personne ne l’a utilisée depuis. Si Herald n’en est pas sûr, elle reste allumée. Les télés Android ont besoin de l’édition Remote shortcut et d’ADB, à configurer dans les mises à jour de l’appli TV. Sur Samsung et LG, Herald ne voit pas chaque appui sur la télécommande. LG ne s’éteint que depuis son écran d’accueil et Samsung reste allumée."
+        },
         "webos_playback": {
           "name": "Mode de lecture webOS",
           "description": "Remplace la préférence de lecture enregistrée uniquement sur les télés LG webOS. Ignoré sur les autres télés."
@@ -270,6 +303,9 @@
     },
     "tour_busy": {
       "message": "Une autre mise à jour des visites vidéo est déjà en cours sur ce téléviseur. Patientez un instant et réessayez."
+    },
+    "pages_unavailable": {
+      "message": "Cette télé ne peut pas afficher de pages web pour le moment."
     }
   },
   "common": {
@@ -497,6 +533,8 @@
           "adb_remote": "Touches de la télécommande (ADB)",
           "webos_playback": "Lecture caméra (webOS)",
           "lg_wake": "Démarrer Herald sur LG",
+          "pages": "Pages web épinglées",
+          "tv_power": "Marche et arrêt",
           "offline_warnings": "Avertissements hors ligne"
         },
         "menu_option_descriptions": {
@@ -506,6 +544,8 @@
           "adb_recovery": "Réactiver les touches via ADB.",
           "adb_remote": "Lancer des automatisations en plus de l’action habituelle.",
           "webos_playback": "Choisir Automatique, Protéger la lecture en cours ou Préférer la qualité vidéo.",
+          "pages": "Garder une page web à l’écran (Pro).",
+          "tv_power": "Allumer la télé pour une carte, puis l’éteindre.",
           "offline_warnings": "Avertir si cette télé ne répond plus."
         }
       },
@@ -713,6 +753,51 @@
         },
         "submit": "Enregistrer les réglages"
       },
+      "pages": {
+        "title": "Pages web épinglées",
+        "description": "Gardez une page web sur **{name}**, comme une horloge, une carte météo ou un tableau de bord. Avec Pro, vous pouvez enregistrer jusqu’à quatre pages.\n\nChaque page a un interrupteur, une position et une largeur sur la page de l’appareil de la télé. La plupart des télés affichent une seule page à la fois. La télé ne s’allume jamais pour l’afficher.",
+        "menu_options": {
+          "pages_add": "Ajouter une page",
+          "pages_edit": "Modifier une page",
+          "pages_remove": "Supprimer une page",
+          "tv_settings": "Retour aux réglages TV"
+        }
+      },
+      "pages_add": {
+        "title": "Épingler une page web",
+        "data": {
+          "name": "Nom",
+          "url": "Adresse"
+        },
+        "data_description": {
+          "name": "Jusqu’à 40 caractères. L’interrupteur de la page porte ce nom.",
+          "url": "Commence par http ou https. La télé ouvre la page sans vos connexions. N’utilisez pas une adresse qui contient un mot de passe ou un jeton d’accès."
+        }
+      },
+      "pages_edit": {
+        "title": "Choisir une page",
+        "data": {
+          "page": "Page"
+        }
+      },
+      "pages_change": {
+        "title": "Modifier cette page",
+        "data": {
+          "name": "Nom",
+          "url": "Adresse"
+        },
+        "data_description": {
+          "name": "Jusqu’à 40 caractères. L’interrupteur de la page porte ce nom.",
+          "url": "Commence par http ou https. La télé ouvre la page sans vos connexions. N’utilisez pas une adresse qui contient un mot de passe ou un jeton d’accès."
+        }
+      },
+      "pages_remove": {
+        "title": "Supprimer une page épinglée",
+        "description": "L’interrupteur, la position et la largeur de la page sont supprimés. Si la page est affichée sur la télé, elle se ferme.",
+        "data": {
+          "page": "Page"
+        }
+      },
       "lg_wake": {
         "title": "Démarrer Herald sur cette télé LG",
         "description": "LG ne démarre pas Herald à l’allumage de la télé. Si **{name}** est aussi configurée dans l’intégration LG webOS TV de Home Assistant, Home Assistant peut ouvrir Herald discrètement quand la télé est allumée et que Herald ne répond pas. Rien ne s’affiche à l’écran. La télé doit avoir Herald 0.2.5 ou une version ultérieure.",
@@ -723,6 +808,19 @@
         "data_description": {
           "lg_wake_enabled": "Home Assistant essaie jusqu’à trois fois à chaque allumage de la télé.",
           "lg_wake_entity": "Laissez vide pour utiliser la télé LG à la même adresse. Choisissez-en une si Home Assistant ne la trouve pas."
+        },
+        "submit": "Enregistrer les réglages"
+      },
+      "tv_power": {
+        "title": "Marche et arrêt",
+        "description": "Une carte ou un moniteur caméra peut allumer **{name}** quand l’action le demande. Les télés Android avec une version récente de Herald le font elles-mêmes en veille. Pour les autres, Home Assistant utilise l’entité de la télé ou un paquet réseau envoyé à son adresse MAC. Pour éteindre une télé Android après une carte, il faut aussi ADB, à configurer dans les mises à jour de l’appli TV.",
+        "data": {
+          "tv_power_entity": "Entité de la télé",
+          "tv_power_mac": "Adresse MAC"
+        },
+        "data_description": {
+          "tv_power_entity": "Laissez vide pour utiliser la télé à la même adresse. Choisissez-en une si Home Assistant ne la trouve pas.",
+          "tv_power_mac": "Utilisée quand l’entité ne peut pas allumer la télé, par exemple 00:00:5E:00:53:01. Laissez vide pour utiliser l’adresse que Home Assistant connaît."
         },
         "submit": "Enregistrer les réglages"
       },
@@ -1326,6 +1424,7 @@
       "design_update_typography": "Mettez à jour Herald sur la télé pour régler chaque texte ou utilisez la version gratuite dans Studio.",
       "design_update_icons": "Pour garder les icônes d’angle visibles, installez Herald 0.8.0 ou plus sur la télé ou choisissez « When focused » dans Studio.",
       "design_update_stops": "Mettez à jour Herald sur la télé pour personnaliser les points du dégradé ou choisissez « Reset stops » dans Studio.",
+      "design_update_look": "Mettez à jour Herald sur la télé pour une largeur de carte exacte ou des bordures de boutons, ou rétablissez les valeurs par défaut dans Studio.",
       "design_pro": "Activez Pro sur cette télé ou choisissez « Use Free settings » dans Design Studio.",
       "confirm_design": "Vérifiez la télé et le modèle, puis cochez la case.",
       "design_entities": "Choisissez une entité compatible différente par commande.",
@@ -1353,6 +1452,13 @@
       "shortcuts_paused": "Les raccourcis de la télécommande sont en pause. Désactivez « Pause remote shortcuts » sur la télé ou dans Home Assistant, puis réessayez.",
       "learning": "La télé attend déjà un appui. Réessayez dans un instant.",
       "tv_unreachable": "Herald est inaccessible. Vérifiez que la télé est allumée et que Herald est en réception, puis réessayez.",
+      "page_name": "Utilisez une seule ligne de 40 caractères au maximum.",
+      "page_name_taken": "Une autre page de cette télé porte déjà ce nom.",
+      "page_url": "Saisissez une adresse web complète qui commence par http ou https.",
+      "pages_full": "Cette télé a déjà quatre pages. Supprimez-en d’abord une.",
+      "pages_pro": "Les pages web épinglées nécessitent Herald Pro sur cette télé.",
+      "pages_update": "Mettez à jour l’application TV pour épingler des pages web.",
+      "pages_no_web": "Cette télé ne peut pas afficher de pages web.",
       "monitor_id": "Utilisez 1 à 64 lettres, chiffres, traits de soulignement, points ou tirets. Pas de point initial.",
       "monitor_sensor": "Choisissez un capteur binaire par caméra.",
       "monitor_duplicate": "Choisissez une autre entité pour la seconde caméra ou le second capteur.",
@@ -1382,7 +1488,8 @@
       "tour_wall_preload": "Les visites en mur prennent uniquement en charge le préchargement À la demande.",
       "tour_duplicate_camera": "Choisissez chaque caméra une seule fois.",
       "tour_confirm": "Cochez la case de confirmation pour supprimer cette visite vidéo.",
-      "webos_only": "Les réglages de lecture caméra webOS s’appliquent uniquement aux télés LG webOS."
+      "webos_only": "Les réglages de lecture caméra webOS s’appliquent uniquement aux télés LG webOS.",
+      "invalid_mac": "Saisissez l’adresse MAC de la télé, par exemple 00:00:5E:00:53:01."
     }
   },
   "issues": {

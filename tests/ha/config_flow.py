@@ -65,7 +65,7 @@ async def exercise(hass, a, b, root):
         for language, title in (
             ("de", "Herald einrichten"), ("es", "Configurar Herald"), ("fr", "Configurer Herald"),
             ("ru", "Настроить Herald"), ("it", "Configura Herald"),
-            ("nl", "Set up Herald"), ("en", "Set up Herald"), ("de", "Herald einrichten"),
+            ("nl", "Herald instellen"), ("sv", "Set up Herald"), ("en", "Set up Herald"), ("de", "Herald einrichten"),
         ):
             strings = await translation.async_get_translations(hass, language, "config", ["herald"])
             assert strings["component.herald.config.step.user.title"] == title, language
@@ -1049,7 +1049,8 @@ async def exercise(hass, a, b, root):
                 ("fr", "version gratuite", "Acheter"),
                 ("ru", "бесплатная версия", "Купить"),
                 ("it", "versione gratuita", "Acquista"),
-                ("nl", "use Free", "Buy"),
+                ("nl", "gebruiken Free", "Koop"),
+                ("sv", "use Free", "Buy"),
                 ("de-DE", "kostenlose Version", "kaufen"),
             ):
                 for edition in ("standard", "play"):
@@ -1226,6 +1227,14 @@ async def exercise(hass, a, b, root):
             rejected = await import_design({**type_look, "style": bad})
             assert rejected["errors"]["design"] == "invalid_design", rejected
             manager.async_abort(rejected["flow_id"])
+        # An exact width and button borders are free. A design carries a percentage as a number.
+        for good, bad in ((33, "33"), ("384px", "383px"), ("auto", 19)):
+            offered = await import_design({**type_look, "style": {"width": good, "button_border": "thin"}})
+            assert offered["step_id"] == "review_design", offered
+            manager.async_abort(offered["flow_id"])
+            refused = await import_design({**type_look, "style": {"width": bad}})
+            assert refused["errors"]["design"] == "invalid_design", refused
+            manager.async_abort(refused["flow_id"])
         box_rt.data.update(pro=True, surface_detail_v1=False)
         for candidate in decorated:
             blocked = await import_design(candidate)
@@ -1244,6 +1253,8 @@ async def exercise(hass, a, b, root):
             ("gradient_stops_v1", {"surface": "sweep", "gradient_stops": "auto@4,#90001122@64,auto@100"}, "design_update_stops"),
             ("surface_detail_v1", {"background_effect": "aurora_glass"}, "design_update_detail"),
             ("look_motifs_v1", {"motif": "cobalt", "background": "#B73520"}, "design_update_motifs"),
+            ("card_width_v1", {"width": "720px"}, "design_update_look"),
+            ("button_border_v1", {"button_border": "thin", "button_border_color": "#FFB74D"}, "design_update_look"),
         ):
             previous = box_rt.data.copy()
             box_rt.data[flag] = True
@@ -1421,7 +1432,8 @@ async def exercise(hass, a, b, root):
             ("fr", "Revérifier cette télé", "inaccessible"),
             ("ru", "Снова проверить ТВ", "Не удалось"),
             ("it", "Ricontrolla la TV", "non raggiungibile"),
-            ("nl", "Check this TV again", "reach"),
+            ("nl", "Deze tv opnieuw controleren", "bereikbaar"),
+            ("sv", "Check this TV again", "reach"),
         ):
             for edition in ("standard", "play"):
                 # A pushed event replaces the entire status snapshot, so restore the
@@ -2172,7 +2184,7 @@ async def exercise(hass, a, b, root):
             bare_play_tv = await manager.async_configure(
                 bare_play_root["flow_id"], {"next_step_id": "tv_settings"}
             )
-            assert bare_play_tv["menu_options"] == ["offline_warnings", "init"], bare_play_tv
+            assert bare_play_tv["menu_options"] == ["tv_power", "pages", "offline_warnings", "init"], bare_play_tv
             ow_form = await manager.async_configure(
                 bare_play_tv["flow_id"], {"next_step_id": "offline_warnings"}
             )

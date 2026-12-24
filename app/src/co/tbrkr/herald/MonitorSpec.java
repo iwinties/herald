@@ -72,7 +72,7 @@ final class MonitorSpec {
         initialIndex = index;
         for (String field : request.keySet())
             if (!Arrays.asList("streams", "preload", "visibility", "id", "title", "category", "look", "icon", "style",
-                    "mode", "interval", "max", "start", "buttons", "reply_session").contains(field))
+                    "mode", "interval", "max", "start", "buttons", "reply_session", "wake").contains(field))
                 throw CardSpec.bad("monitor");
         Object kind = request.getOrDefault("mode", "single");
         if (!Arrays.asList("single", "rotate", "wall").contains(kind)) throw CardSpec.bad("monitor");

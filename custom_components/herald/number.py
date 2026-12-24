@@ -3,6 +3,7 @@ from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 
+from . import pages
 from .client import ApiError
 from .coordinator import BoxEntity
 
@@ -117,6 +118,30 @@ class HeraldSpeakerVolumeNumber(BoxEntity, NumberEntity):
             raise HomeAssistantError(exc.error) from None
 
 
+class PinnedPageWidthNumber(BoxEntity, NumberEntity):
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_native_min_value = pages.WIDTH_MIN
+    _attr_native_max_value = pages.WIDTH_MAX
+    _attr_native_step = pages.WIDTH_STEP
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_mode = NumberMode.SLIDER
+    _attr_icon = "mdi:arrow-expand-horizontal"
+
+    def __init__(self, box, page, name):
+        super().__init__(box, f"page_{page}_width", translated=True)
+        self._attr_translation_key = "page_width"
+        self._attr_translation_placeholders = {"page": name}
+        self._page = page
+
+    @property
+    def native_value(self):
+        return self.coordinator.pages.value(self._page, "width")
+
+    async def async_set_native_value(self, value):
+        width = int(round(value / pages.WIDTH_STEP)) * pages.WIDTH_STEP
+        await self.coordinator.pages.async_change(self._page, "width", width)
+
+
 async def async_setup_entry(hass, entry, async_add_entities):
     box = entry.runtime_data
     async_add_entities(
@@ -125,6 +150,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
             HeraldAnnouncementVolumeNumber(box),
         ]
     )
+    pages.track(entry, async_add_entities, "number", PinnedPageWidthNumber)
     added = False
 
     @callback

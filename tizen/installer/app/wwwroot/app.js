@@ -484,7 +484,8 @@
     const format = ms => new Date(ms).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
     const states = {
       scheduled: "First check queued", current: "Up to date", updated: "Update installed",
-      retry: "Could not connect. Retrying later.", attention: "Check the TV and installer access."
+      retry: "Could not connect. Retrying later.", attention: "Check the TV and installer access.",
+      waiting: "Update ready. Waiting until Herald shows nothing on the TV."
     };
     let busy = false;
     async function sync(change) {

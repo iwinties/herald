@@ -1583,6 +1583,67 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
     } finally { await initial.close(); }
   });
 
+  test("an update waits while Herald shows something, for at most 24 hours", async () => {
+    const w = buildTestWorkflow(path.join(tmpRoot, "auto-busy"));
+    const tv = "busy-tv", minute = 60_000, day = 86_400_000;
+    await w.enrollRootedTv({ host: "127.0.0.1", tvId: tv, sshPort: rootSshPort, authMode: "root_none" });
+    fs.writeFileSync(w.store.getKnownHostsPath(tv), "paired TV", { mode: 0o600 });
+    let installs = 0, installed = "0.0.12", answers = [];
+    w.transportFactory = () => ({
+      checkReceiverRuntime: async () => "v12.21.0",
+      inspectRootedSetup: async () => ({ hook: null, elevated: false }),
+      listApps: async () => ({ ok: true, apps: [{ id: HERALD_APP_ID, version: installed }] }),
+      installIpk: async (file, appId) => { installs++; return { ok: true, appId }; },
+    });
+    // One answer for each question, the last one stays.
+    w.probeHeraldReceiverFn = async () => answers.length > 1 ? answers.shift() : answers[0];
+    const showing = { ok: true, edition: "webos", version: installed, busy: true };
+    const idle = { ...showing, busy: false };
+    const updates = new WebWizardServer({ workflow: w, port: 0 }).updates;
+    let time = Date.now() + minute;
+    updates.now = () => time;
+    const enroll = async () => {
+      installs = 0;
+      await updates.configure(tv, false);
+      await updates.configure(tv, true);
+      await w.store.writeUpdateSettings(tv, { ...w.store.readUpdateSettings(tv), nextCheck: 0 });
+    };
+    const run = async (...probes) => { answers = probes; await updates.sweep(); return updates.list()[0]; };
+
+    await enroll();
+    const start = time;
+    let row = await run(showing);
+    assert.deepEqual([row.status, row.nextCheck - time, installs], ["waiting", 10 * minute, 0]);
+    time += 5 * minute;
+    await run(idle);
+    assert.equal(installs, 0, "not before the next look");
+    time = start + 10 * minute;
+    row = await run(idle, showing);
+    assert.deepEqual([row.status, installs], ["waiting", 0], "a card that opens during the download still counts");
+    time = start + day - minute;
+    assert.equal((await run(showing)).status, "waiting");
+    assert.equal(w.store.readUpdateSettings(tv).waitingSince, start, "the 24 hours run from the first wait");
+    time = start + day + 10 * minute;
+    await run(showing);
+    assert.equal(installs, 1, "a page that never closes can't hold an update");
+    assert.equal(w.store.readUpdateSettings(tv).waitingSince, undefined);
+
+    for (const [answer, note] of [
+      [idle, "idle"], [{ ...showing, busy: undefined }, "an older TV app says nothing"],
+      [{ ok: false, error: "ECONNREFUSED" }, "Herald isn't running"],
+    ]) {
+      await enroll();
+      await run(answer);
+      assert.equal(installs, 1, note);
+    }
+
+    // A pending verification survives the wait.
+    await enroll();
+    await w.store.writeUpdateSettings(tv, { ...w.store.readUpdateSettings(tv), status: "pending" });
+    await run(showing);
+    assert.equal(w.store.readUpdateSettings(tv).verifyPending, true);
+  });
+
   test("blocked updates need attention even while receiver verification is pending", async () => {
     const w = buildTestWorkflow(path.join(tmpRoot, "auto-blocked"));
     const tv = "blocked";

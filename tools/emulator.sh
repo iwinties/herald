@@ -2580,6 +2580,7 @@ def tv_state_control():
         pkg_dump = shell("dumpsys", "package", pkg)
         for token in (
             "PACKAGE_USAGE_STATS",
+            "READ_TV_LISTINGS",
             "TvStateNotificationListener",
             "BIND_NOTIFICATION_LISTENER_SERVICE",
             "MonitorShortcut",

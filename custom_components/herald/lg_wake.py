@@ -12,10 +12,10 @@ import logging
 import time
 
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt
 
+from . import tv_power
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -53,17 +53,7 @@ def lg_entity(hass, entry):
 
 
 def matched_entity(hass, entry):
-    host = str(entry.data.get("host") or "").strip().lower()
-    if not host:
-        return None
-    registry = er.async_get(hass)
-    for lg in hass.config_entries.async_entries(LG_DOMAIN):
-        if str(lg.data.get("host") or "").strip().lower() != host:
-            continue
-        for item in er.async_entries_for_config_entry(registry, lg.entry_id):
-            if item.domain == "media_player":
-                return item.entity_id
-    return None
+    return tv_power.matched_entity(hass, entry, (LG_DOMAIN,), ("media_player",))
 
 
 def get(hass):

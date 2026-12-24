@@ -66,6 +66,7 @@ In **Settings → Devices & services → Herald**, choose **Configure** beside t
 | Create, edit or copy YAML for a camera tour | **Camera tours** (TV Pro) |
 | Copy an action or bring in a Look or panel | **Design Studio** (TV recipes, Camera monitor, Starter YAML, Import a design) |
 | Set up remote buttons, volume or app updates | **TV settings**. Options depend on the TV app and edition. |
+| Keep a web page on the TV | **TV settings → Pinned web pages** (TV Pro) |
 | Check the household license | **Herald Pro** |
 
 Cast speakers and the default voice live in the separate [Herald settings entry](#configure-cast-speakers). In Design Studio, [TV recipes](https://herald.tbrkr.co/recipes.html) build a remote key, two sensors with two cameras, a delayed chip change or [an answer from two rooms](STUDIO_RECIPES.md#reply) ([guide](STUDIO_RECIPES.md)), and **Camera monitor** builds two-camera monitor YAML with optional Follow motion ([modes](STUDIO_RECIPES.md#motion)). Copying YAML is free. You can also [preview Cinema, Quick Controls and a camera tour](STUDIO_RECIPES.md#cinema-starter) before linking a TV.
@@ -129,8 +130,10 @@ Each paired TV gets a notification entity, a remote button event entity and sens
 | Chip visibility and screen dimming | `select.<tv>_chip_visibility`, `number.<tv>_screen_dim` |
 | Video decoder (TV app 0.7.1 or later) | `select.<tv>_video_decoder` |
 | TV app version and updates | `update.<tv>_herald_app` |
+| TV power, playback, position and volume ([details](#tv-state-and-control)) | `media_player.<tv>` |
 | Remote shortcut state | `binary_sensor.<tv>_remote_shortcut` |
 | Pause remote shortcuts | `switch.<tv>_pause_remote_shortcuts` |
+| [Pinned web pages](#pinned-web-pages) (TV Pro, one set per page) | `switch.<tv>_<page>`, `select.<tv>_<page>_position`, `number.<tv>_<page>_width` |
 
 The six audio and viewing-mode entities are localized in all six supported locales:
 - `number.<tv>_speaker_volume` and `select.<tv>_speaker_at_night` appear dynamically when the TV advertises a `speaker` output.
@@ -145,12 +148,12 @@ The six audio and viewing-mode entities are localized in all six supported local
 
 #### Updates and recovery
 
-**Samsung Tizen and LG webOS.** The update entity reports the installed TV version. The [Samsung (`0.1.3`) and LG (`0.1.8`) installers](SETUP.md#automatic-tv-updates) warn before any reinstall that could lose original Free limits and update eligible TVs daily by default (opt out per TV under **Automatic TV updates → Turn off**). HACS updates the integration separately.
+**Samsung Tizen and LG webOS.** The update entity reports the installed TV version. The [Samsung (`0.1.4`) and LG (`0.1.9`) installers](SETUP.md#automatic-tv-updates) warn before any reinstall that could lose original Free limits and update eligible TVs daily by default (opt out per TV under **Automatic TV updates → Turn off**). HACS updates the integration separately.
 
 **Android TV and Fire TV.** For a sideloaded app, enable network debugging on a trusted network and open **Configure → TV settings → TV app updates (ADB)** on that TV’s entry. Select **Allow Home Assistant to update this TV over ADB**. Debugging alone, remote buttons and shortcut recovery do not grant update permission. Google Play updates its own edition.
 
 1. Leave **ADB private key path** blank to create `/config/.storage/herald_adbkey` (or reuse a trusted key such as `/config/.storage/androidtv_adbkey`) and compare the MD5 fingerprint with the TV prompt.
-2. Leave **Keep Herald updated daily, including prereleases** checked to follow the latest official release. This defaults to on for existing TVs with ADB update permission too. Home Assistant checks about a minute after setup or restart, daily after that and in an hour if the TV is offline or a download fails. Updates restart Herald. An installation already sent to Android may finish.
+2. Leave **Keep Herald updated daily, including prereleases** checked to follow the latest official release. This defaults to on for existing TVs with ADB update permission too. Home Assistant checks about a minute after setup or restart, daily after that and in an hour if the TV is offline or a download fails. An update waits while Herald shows a card, camera, HUD or pairing code or plays a sound. It looks again every 10 minutes and installs after 24 hours at the latest. Updates restart Herald. An installation already sent to Android may finish.
 3. For manual updates only, clear the daily option. You can do this while the TV is offline. **Install** on `update.<tv>_herald_app` still works and targets the integration version. **APK edition for manual installs** lets you switch editions or select one for an older TV that cannot report its edition.
 
 Automatic installs always keep the reported Standard or Remote shortcut edition and require a newer version. Home Assistant skips Google Play, the separate Remote Keys add-on, unknown editions and versions you skipped in Home Assistant. The update entity links to the release and reports `automatic_update_status` and `next_automatic_check` when available. An `attention` result means you should check the ADB connection, authorization or package before the next daily attempt.
@@ -181,6 +184,22 @@ Open **Configure → Quick Controls** and select entities in HUD order: lights, 
 
 A `camera` tile opens a `viewport` monitor via `herald.show_monitor`. Pressed again, it puts the remote on that camera. `quick_controls_overrides` sets icons (`icon_on`, `icon_off`), actions (`tap_service`, `tap_target`, `tap_label`), step sizes, confirmations, and the camera’s Look and time limit (`camera_look`, `camera_close_after`). Unlocks, garage doors, gates and code-free arming need two **OK** presses. [Quick Controls guide](QUICK_CONTROLS.md)
 
+#### Pinned web pages
+
+Keep a clock, a weather map or a dashboard on the TV and turn it on and off like a light. This needs Pro on the TV and TV app `0.12.0` or later (Samsung `0.5.0`, LG `0.3.0`). If the TV app is too old, the step asks you to update it.
+
+1. Open **Configure → TV settings → Pinned web pages → Add a page** and enter a name and the page’s address. A TV holds four pages.
+2. Turn on the page’s switch on the TV’s device page.
+3. Choose one of nine positions and a width from 20 to 60% of the screen. A page that is showing changes right away.
+
+- **One page at a time.** Most TVs show one page at a time, so turning on another page turns off the first one. A TV app that reports room for more pages keeps more, and then the page you turned on first makes way.
+- **The remote stays with your program.** A pinned page never takes the remote, so Back doesn’t close it. Turn off its switch instead. The switch also goes off when another app or card closes or replaces the page.
+- **Restarts.** Pages that were on come back after the TV or Home Assistant restarts, in the order you turned them on.
+- **Screen off.** A page never turns the TV on. It appears once the screen is on.
+- **Sign-ins.** The TV opens the page without your browser’s sign-ins. Don’t use an address with a password or access token. Home Assistant leaves the address out of entity attributes, logs and diagnostics.
+
+To show a page for a moment instead, use `web` in `herald.show_card`. [Web cards](API.md#web-cards)
+
 #### TV state and control
 
 Every paired TV has a free `media_player.<tv>`. Its availability depends on TV state or control support. The installed apps appear in `source_list` when the TV shares them. [Check LG webOS support](#test-the-tv-connection)
@@ -192,6 +211,12 @@ Every paired TV has a free `media_player.<tv>`. Its availability depends on TV s
 | **Pro on any edition** | Playback controls, `select_source`, deep links (`play_media`), `herald.launch_app` and `herald.media_command`. Free keeps state and artwork; control calls return a Pro requirement. Supply `package` only to control one app; if that session is gone, the command fails instead of affecting another app. |
 
 **Volume and mute** start off. Android may ignore them without infrared or HDMI-CEC volume, even with `volume_fixed: false`. To allow them, turn on **Configure → TV settings → Volume and mute → Allow volume and mute commands from Home Assistant**. `herald.media_command` still offers `volume_up`, `volume_down` and `mute`.
+
+**Turn on and off** (Pro) uses the same [TV entity, MAC address and ADB connection](#turn-the-tv-on-for-a-card) as cards that turn the TV on. The buttons appear only when Home Assistant has a way to do it. A TV that can be turned on stays available while it’s off and shows **Off**.
+
+**Seek and exact volume** (Pro) appear when the TV reports `can_seek` or `volume_set_supported`. Exact volume also needs **Allow volume and mute commands from Home Assistant**. If the TV doesn’t take the command, the action fails and says why.
+
+**Series, season and episode** come from the app that plays. If the app leaves something out, Herald fills it in from the launcher’s Watch Next row, but only for the app on the screen and never for the play state or position.
 
 #### Check app and playback access
 
@@ -233,7 +258,7 @@ Hidden settings? With ADB updates, use the `usage_stats_missing` and `media_list
 | Reuse a card style | `herald.save_look` and `herald.delete_look` · [Looks and buttons](STYLES.md#named-looks) |
 | Restore a TV’s settings | `herald.restore_settings` with one of the last three snapshots. Update the TV to 0.8.0+ first if it uses individual fonts or always-visible corner icons. |
 | Launch a TV app or open a deep link (Pro) | `herald.launch_app` with `package`, `uri` or both |
-| Control playback, volume or navigation (Pro) | `herald.media_command` with `command` (`play`, `pause`, `play_pause`, `stop`, `next`, `previous`, `volume_up`, `volume_down`, `mute`, `home`, `back`) and optional `package`. Home and Back need Remote shortcut or the Herald Remote Keys add-on with Accessibility on. |
+| Control playback, volume or navigation (Pro) | `herald.media_command` with `command` (`play`, `pause`, `play_pause`, `stop`, `next`, `previous`, `volume_up`, `volume_down`, `mute`, `home`, `back`) and optional `package`. Home and Back need Remote shortcut or the Herald Remote Keys add-on with Accessibility on. The response has `confirmed` for each TV. It is `false` when Android only took a system key and Herald can’t tell whether a player reacted. |
 | Create a short-lived remote pairing invite | `herald.create_pairing_invite` for one paired TV (`device_id`) with `role` (`sender`, `household`, `manager` or `admin`), optional `client` and optional `ttl` (`30`-`600` seconds, default `300`). Returns the one-time `hi_…` secret, opaque `id` and verified TLS fingerprint. |
 | Revoke pending remote pairing invites | `herald.revoke_pairing_invites` for one or more TVs, with an optional 8-hex `invite_id`, or none to cancel all pending invites |
 | Collect diagnostics on demand | `herald.collect_diagnostics` · [Sharing diagnostics](#sharing-diagnostics) |
@@ -308,6 +333,44 @@ LG doesn’t start Herald when a Developer Mode TV turns on. If the TV is also s
 - Home Assistant tries up to three times each time the TV turns on, then waits for the next power-on. The **stopped answering** repair also tries once when you select **Submit**.
 - This hasn’t been tested on a physical LG TV yet, so it may behave differently by model and firmware.
 
+### Turn the TV on for a card
+
+Set `wake: true` on `herald.show_card` or `herald.show_monitor`. A TV that is already on stays as it is.
+
+```yaml
+action: herald.show_card
+data:
+  title: Front door
+  message: Someone is at the door
+  wake: true
+  turn_off_after: true
+```
+
+Home Assistant tries these in order:
+
+1. An Android TV that still answers in standby turns its own screen on. This needs TV app `0.12.0` or later (`screen_wake_v1`).
+2. The TV’s entity in another integration. Home Assistant finds it when **LG webOS TV**, **Samsung Smart TV**, **Android TV Remote** or **Android Debug Bridge** uses the same address as Herald. LG and Samsung entities can turn a TV on only if that integration is set up for it.
+3. A Wake-on-LAN packet to the TV’s MAC address. Turn on network standby or Wake-on-LAN in the TV’s own settings for this.
+
+Choose another entity, or enter the MAC address, under **Configure → TV settings → Power**. Home Assistant then waits up to 60 seconds for Herald to answer. If one TV can’t be turned on, the others still show the card. A TV that was off when Home Assistant started has to be on once before Herald can turn it on.
+
+**Turning it off again.** The TV stays on unless you also set `turn_off_after: true` on the card. The card has to close by itself, so it can’t have `duration: 0`. Herald turns the TV off only when all of this is true:
+
+- This action turned the TV on, and Home Assistant saw it off before.
+- The card has closed by itself, and Herald shows and plays nothing else.
+- Nothing plays, and the app on the screen is the one from right after the TV turned on.
+- Nobody pressed a Herald button, and no other Herald action used the TV in the meantime.
+
+If anything is unknown, the TV stays on. Herald looks again for up to 30 minutes, and a restart of Home Assistant ends the check. The reason is in the Home Assistant log at info level.
+
+| TV | Turning off after a card |
+|---|---|
+| Android TV and Fire TV | Needs the Remote shortcut edition with [app and playback access](#check-app-and-playback-access), and [TV app updates over ADB](#updates-and-recovery) set up. Only ADB shows whether somebody used the remote. The Standard and Google Play editions stay on. |
+| LG | Turns off through its entity, and only from the Home screen. Herald can’t see every press of the TV’s remote, such as a volume button. |
+| Samsung | Stays on. The TV doesn’t tell Herald which app is open. |
+
+This hasn’t been tested on physical TVs yet, so it may behave differently by model.
+
 ### rtsps cameras
 
 Herald 0.6.2+ plays `rtsps` (such as UniFi Protect) directly over TLS; older TVs use WebRTC, and a monitor plays it directly only if every target TV can. A camera entity with `verify_ssl` needs a trusted certificate naming the host; otherwise Home Assistant reads the certificate and the TV pins it, which supports self-signed cameras. For an `rtsps` URL you enter, the TV checks the certificate unless `verify_ssl: false`:
@@ -376,7 +439,7 @@ In Home Assistant, set `logger.set_level` `custom_components.herald.camera_perfo
 
 ### Viewing modes
 
-A Pro TV (`0.11.9`, Samsung `0.4.3`, LG `0.2.9` with integration `0.11.9`) can hold routine alerts during playback while doorbells still appear immediately. [Preview Cinema in Studio](https://herald.tbrkr.co/recipes#cinema), or set up one TV below (mode, context, panel and tour actions always require an explicit TV target).
+A Pro TV (`0.12.0`, Samsung `0.5.0`, LG `0.3.0` with integration `0.12.0`) can hold routine alerts during playback while doorbells still appear immediately. [Preview Cinema in Studio](https://herald.tbrkr.co/recipes#cinema), or set up one TV below (mode, context, panel and tour actions always require an explicit TV target).
 
 1. On the TV, open **Display → Viewing mode** (Android TV and Fire TV) or **Settings → Display · Viewing mode** (Samsung Tizen and LG webOS). Choose Cinema, Gaming, Night or Guest for a manual switch. Normal restores ordinary behavior. Auto uses the first matching rule after a two-second delay. You can match a local time range, a supported app ID, playback, a source key or a presence key. Guest is always deliberate.
 2. For playback-aware delivery, check the current signal. Android’s Remote shortcut edition can use native playback when Notification Access and the player allow it. Standard, Google Play, Fire TV Standard, Samsung Tizen and LG webOS use the explicit Home Assistant signal below (or manual mode selection) without needing TV sensing permissions. Never assume an active HDMI input or silence means pause.
@@ -572,6 +635,7 @@ Prefer your own? [Copy any of the ten workflows](../examples/automations.md) or 
 | [`phone_notification_mirror.yaml`](../blueprints/automation/herald/phone_notification_mirror.yaml) [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fherald%2Fphone_notification_mirror.yaml) | **Android phone notifications.** Show messages from the Companion app’s Last Notification sensor, limited by package name, with a Free or Pro Look. Anyone watching can see them. |
 | [`now_playing_toast.yaml`](../blueprints/automation/herald/now_playing_toast.yaml) [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fherald%2Fnow_playing_toast.yaml) | **Now playing.** Album art when the track changes. Glass (`glass`, Free), Now Playing (`turntable`) or another Pro Look. |
 | [`live_timer_chip.yaml`](../blueprints/automation/herald/live_timer_chip.yaml) [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fherald%2Flive_timer_chip.yaml) | **Live timer chip.** Follow a `timer.*` until it finishes or goes idle. `herald.set_chip` with `timer_entity` reads the timer once; the blueprint adds a trigger for changes. |
+| [`appliance_finished.yaml`](../blueprints/automation/herald/appliance_finished.yaml) [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fherald%2Fappliance_finished.yaml) | **Appliance finished.** A card when the washing machine, dryer or dishwasher is done, from the power it uses. First create a toggle helper for each appliance under **Settings → Devices & services → Helpers**: it remembers a running cycle, also through a restart. The defaults count more than 10 W for 1 minute as running and less than 5 W for 3 minutes as done. Optional: turn the TV on for the card and off afterwards, or repeat the card until someone selects **Done**. |
 | [`live_metrics_card.yaml`](../blueprints/automation/herald/live_metrics_card.yaml) [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fherald%2Flive_metrics_card.yaml) | **Live Metrics card (Pro).** Up to 6 sensors while a helper, switch or binary sensor is on, updated in place with progress bars for percentages. Closes when the entity turns off. |
 | [`lg_start_herald_on_power.yaml`](../blueprints/automation/herald_setup/lg_start_herald_on_power.yaml) [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fherald_setup%2Flg_start_herald_on_power.yaml) | **Start Herald when an LG TV turns on** (LG Developer Mode, Herald `0.2.5`+). Opens Herald quietly through the LG webOS TV integration so alerts work again after the TV restarts. [When you need it](SETUP.md#update-lg). |
 | [`show_dashboard.yaml`](../blueprints/script/herald/show_dashboard.yaml) [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fscript%2Fherald%2Fshow_dashboard.yaml) | **Show a dashboard (Pro).** From an automation or [Quick Controls](QUICK_CONTROLS.md). The TV opens it without signing in: restrict the [`trusted_networks`](https://www.home-assistant.io/docs/authentication/providers/#trusted-networks) bypass to the TV’s address and enable `allow_bypass_login`. |

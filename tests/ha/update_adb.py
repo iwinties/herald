@@ -503,6 +503,35 @@ async def schedule_checks(hass, box):
                 await fire("current")
             await configure(options, version="unreported")
             await fire("attention")
+
+            # Herald shows something: look again every 10 minutes, ask GitHub once, give up waiting after 24 hours.
+            await configure(options)
+            lookup.reset_mock()
+            install.reset_mock()
+            install.side_effect = adb.AdbUpdateError("tv_busy", "showing")
+            await fire("waiting", 600)
+            first = entity._waiting_since
+            await fire("waiting", 600)
+            assert entity._waiting_since == first and lookup.await_count == 1
+            assert install.await_args.kwargs["wait_while_busy"] is True
+            install.side_effect = adb.AdbUpdateError("adb_connect_failed", "gone")
+            with patch.object(box, "async_note_adb"):
+                await fire("retry", 3600)
+            assert entity._waiting_since == first, "an unreachable TV does not start the 24 hours again"
+            install.side_effect = None
+            entity._waiting_since = first - datetime.timedelta(hours=24)
+            await fire("updated")
+            assert install.await_args.kwargs["wait_while_busy"] is False and entity._waiting_since is None
+            # One automatic install at a time across TVs.
+            install.reset_mock()
+            async with hass.data["herald"]["adb_update_lock"]:
+                entity._timer()
+                entity._start_check(None)
+                await asyncio.sleep(0.05)
+                install.assert_not_awaited()
+            await entity._task
+            install.assert_awaited_once()
+            install.reset_mock()
             await configure(options, "standard")
             lookup.reset_mock()
             box.last_update_success = False
@@ -536,6 +565,7 @@ async def schedule_checks(hass, box):
             await entity.async_install(None, False)
             assert install.await_args.args[2:4] == (original, "standard")
             assert install.await_args.kwargs["automatic_allowed"] is None
+            assert install.await_args.kwargs["wait_while_busy"] is False
     finally:
         box.data, box.last_update_success = saved_data, True
         hass.config_entries.async_update_entry(box.entry, options=saved_options)
@@ -833,6 +863,7 @@ async def exercise(hass, a, b, root):
             ("swapped_sc", dict(has_shortcut=True), "0.8.0", "standard"),
             ("forbidden_perm", dict(request_install=True), "0.8.0", "remote_shortcut"),
             ("std_usage_stats", dict(has_shortcut=False, usage_stats=True), "0.8.0", "standard"),
+            ("std_watch_next", dict(has_shortcut=False, uses_permissions=("android.permission.READ_TV_LISTINGS",)), "0.8.0", "standard"),
             ("std_tv_listener", dict(has_shortcut=False, has_tv_state_listener=True), "0.8.0", "standard"),
             (
                 "std_notif_listener_perm",
@@ -1082,13 +1113,16 @@ async def exercise(hass, a, b, root):
                 async def close(self):
                     self.closed = True
 
-            async def automatic_install(versions, edition="remote_shortcut", *, revoke=False):
+            async def automatic_install(versions, edition="remote_shortcut", *, revoke=False, busy=(), wait=True):
                 commands.clear()
+                shows = iter(busy)
                 checks = iter(versions)
 
                 async def fresh_info(method, path, *args, **kwargs):
                     assert (method, path) == ("GET", "info")
-                    return {"app": "herald", "id": expected_tv_id, "version": next(checks), "edition": edition}
+                    info = {"app": "herald", "id": expected_tv_id, "version": next(checks), "edition": edition}
+                    shown = next(shows, None)
+                    return info if shown is None else {**info, "busy": shown}
 
                 def device(host, port):
                     assert box.adb_remote._suspended == 1
@@ -1101,12 +1135,28 @@ async def exercise(hass, a, b, root):
                             base_url=base_url, expected_cert_sha256=cert_a_sha,
                             device_factory=device, wait_timeout_s=2,
                             automatic_allowed=lambda: not (revoke and any(op == "push" for op, _ in commands)),
+                            wait_while_busy=wait,
                         )
                 finally:
                     assert box.adb_remote._suspended == 0
 
             assert await automatic_install(["0.7.0"] * 3 + ["0.8.0"]) == good_sha
             assert sum(cmd.startswith("pm install -r") for _, cmd in commands) == 1
+            sent = [cmd for op, cmd in commands if op == "shell"]
+            installed = next(i for i, cmd in enumerate(sent) if cmd.startswith("pm install"))
+            assert list(adb_updater.KEEP_RUNNING_COMMANDS) == [
+                "cmd appops set co.tbrkr.herald android:auto_start allow", "dumpsys deviceidle whitelist +co.tbrkr.herald"]
+            assert all(cmd in sent[installed:] for cmd in adb_updater.KEEP_RUNNING_COMMANDS), sent
+            # A card, camera or speech on the TV holds an automatic update, also when it starts during the transfer.
+            for busy, pushed in (([True], False), ([False, True], False), ([False, False, True], True)):
+                try:
+                    await automatic_install(["0.7.0"] * 3, busy=busy)
+                    raise AssertionError(f"installed while busy {busy}")
+                except adb_updater.AdbUpdateError as exc:
+                    assert exc.code == "tv_busy", exc.code
+                assert not any(cmd.startswith("pm install") for _, cmd in commands)
+                assert any(op == "push" for op, _ in commands) is pushed, busy
+            assert await automatic_install(["0.7.0"] * 3 + ["0.8.0"], busy=[True] * 4, wait=False) == good_sha
             for versions, ed, revoke in [
                 (["0.7.0"], "standard", False), (["unknown"], "remote_shortcut", False),
                 (["0.8.0"], "remote_shortcut", False), (["0.9.0"], "remote_shortcut", False),
@@ -1303,7 +1353,8 @@ async def exercise(hass, a, b, root):
             commands.clear()
             assert await adb_updater.restart_receiver_over_adb(
                 hass, "127.0.0.1", 5555, key_path, device_factory=lambda h, p: FakeAdbDevice(h, p)) == "ok"
-            assert commands == [("shell", "cmd deviceidle tempwhitelist -d 10000 co.tbrkr.herald; "
+            assert commands[:2] == [("shell", cmd) for cmd in adb_updater.KEEP_RUNNING_COMMANDS], commands
+            assert commands[2:] == [("shell", "cmd deviceidle tempwhitelist -d 10000 co.tbrkr.herald; "
                                           "am broadcast -a co.tbrkr.herald.action.ENABLE_RECEIVING "
                                           "-n co.tbrkr.herald/.ShellReceiver -f 32")], commands
             assert await adb_updater.restart_receiver_over_adb(

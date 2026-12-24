@@ -47,7 +47,7 @@ Keep Developer Mode enabled and Herald running on the TV. The installer uses loc
 
 For manual updates, clear **Keep Herald updated daily** in step 3 or choose **Turn off** beside the TV under **Automatic TV updates**. The installer remembers this choice even if the TV is offline or the installer restarts. A local package, a custom repository or a pinned release in the wizard also pauses automatic updates. To resume, select the TV and choose **Enable for selected TV**.
 
-Checks begin about a minute after startup. The installer retries unavailable TVs after an hour. Choose **Refresh status** for the last result and next check. The installer verifies TV identity, version, compatibility and the package checksum. Updates may interrupt Herald without bringing it to the foreground. You may need to reopen it. An installation already sent to the TV may finish. Automatic updates always use the in-place update path with your saved Author certificate profile and leave the existing TV app intact if an Author certificate mismatch occurs.
+Checks begin about a minute after startup. The installer retries unavailable TVs after an hour. An update waits while Herald shows a card, camera, HUD or pairing code or plays a sound. It looks again every 10 minutes and installs after 24 hours at the latest. Choose **Refresh status** for the last result and next check. The installer verifies TV identity, version, compatibility and the package checksum. Updates may interrupt Herald without bringing it to the foreground. You may need to reopen it. An installation already sent to the TV may finish. Automatic updates always use the in-place update path with your saved Author certificate profile and leave the existing TV app intact if an Author certificate mismatch occurs.
 
 Both Home Assistant installer apps default to **Start on boot**. If you upgraded an existing app, check that it is running and that **Start on boot** is enabled. HACS updates the Home Assistant integration separately.
 
@@ -104,13 +104,13 @@ herald-tizen-installer cert import --file ./herald-tizen-cert-default.zip
 
 # 4. Install latest SHA-256 verified release (or a local unsigned .tpk)
 herald-tizen-installer install --tv 192.0.2.50
-herald-tizen-installer install --tv 192.0.2.50 --tpk ./HeraldReceiver-0.4.3-unsigned.tpk
+herald-tizen-installer install --tv 192.0.2.50 --tpk ./HeraldReceiver-0.5.0-unsigned.tpk
 # Optional: provision a one-time headless bootstrap secret (for unpaired TVs, expires in 10 min)
 herald-tizen-installer install --tv 192.0.2.50 --bootstrap --bootstrap-client "Home Assistant"
 
 # 5. Update, sign offline, launch, or uninstall
 herald-tizen-installer update --tv 192.0.2.50
-herald-tizen-installer sign ./HeraldReceiver-0.4.3-unsigned.tpk -o ./HeraldReceiver-signed.tpk --duid <DUID>
+herald-tizen-installer sign ./HeraldReceiver-0.5.0-unsigned.tpk -o ./HeraldReceiver-signed.tpk --duid <DUID>
 herald-tizen-installer launch --tv 192.0.2.50
 herald-tizen-installer uninstall --tv 192.0.2.50
 ```

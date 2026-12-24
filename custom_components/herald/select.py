@@ -3,7 +3,7 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 
-from . import viewing
+from . import pages, viewing
 from .client import ApiError
 from .coordinator import BoxEntity
 from .services import Failure
@@ -147,6 +147,25 @@ class HeraldViewingModeSelect(BoxEntity, SelectEntity):
         await self.coordinator.async_request_refresh()
 
 
+class PinnedPagePositionSelect(BoxEntity, SelectEntity):
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_options = pages.POSITIONS
+    _attr_icon = "mdi:arrow-all"
+
+    def __init__(self, box, page, name):
+        super().__init__(box, f"page_{page}_position", translated=True)
+        self._attr_translation_key = "page_position"
+        self._attr_translation_placeholders = {"page": name}
+        self._page = page
+
+    @property
+    def current_option(self):
+        return self.coordinator.pages.value(self._page, "position")
+
+    async def async_select_option(self, option):
+        await self.coordinator.pages.async_change(self._page, "position", option)
+
+
 async def async_setup_entry(hass, entry, async_add_entities):
     box = entry.runtime_data
     async_add_entities(
@@ -155,6 +174,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
             HeraldVideoDecoderSelect(box),
         ]
     )
+    pages.track(entry, async_add_entities, "select", PinnedPagePositionSelect)
     added_speaker = False
     added_viewing = False
 

@@ -17,7 +17,8 @@ final class Style {
             "button_shape", "rounded", "button_spacing", "normal", "button_style", "solid",
             "button_background", "#303A46", "button_text_color", "#DCE3EA",
             "button_focus_background", "#526579", "button_focus_text_color", "#F3F6F8",
-            "focus_ring", "normal"));
+            "focus_ring", "normal", "button_border", "none", "button_border_color", "auto",
+            "button_focus_border_color", "auto"));
     static final Map<String, Object> TYPOGRAPHY_DEFAULTS = Collections.unmodifiableMap(Json.fields(
             "title_font", "inherit", "title_font_weight", "inherit", "title_text_scale", 100,
             "body_font", "inherit", "body_font_weight", "inherit", "body_text_scale", 100,
@@ -51,7 +52,7 @@ final class Style {
     }
 
     static Style defaults(String icon, String accent, int duration, String stacking, String size, String night) {
-        Map<String, Object> values = Json.fields("placement", "top_right", "size", size, "text_size", "medium",
+        Map<String, Object> values = Json.fields("placement", "top_right", "size", size, "width", "auto", "text_size", "medium",
                 "accent", accent, "background", "#000000", "opacity", 90, "icon", icon, "duration", duration,
                 "stacking", stacking, "sound", "none", "sound_volume", 60, "video_sound", "off", "audio_focus", "none",
                 "focus_while_shown", false,
@@ -149,6 +150,7 @@ final class Style {
                 case "placement": v = Settings.choice(v, field, "top_left top top_right left center right bottom_left bottom bottom_right fullscreen"); break;
                 case "chip_tooltip_size": case "chip_size": v = Settings.choice(v, field, "small medium large"); break;
                 case "size": v = Settings.choice(v, field, "small medium large full"); break;
+                case "width": v = LookFields.width(v, field); break;
                 case "text_size": v = Settings.choice(v, field, "small medium large xlarge"); break;
                 case "chip_focus_background": case "chip_focus_text_color": case "chip_focus_border_color":
                 case "chip_tooltip_background": case "chip_tooltip_text_color": case "chip_tooltip_border_color":
@@ -161,7 +163,7 @@ final class Style {
                     v = Settings.integer(v, field, 0, 100);
                     if ((int) v % 5 != 0) throw new Settings.Invalid(field);
                     break;
-                case "icon_color": case "live_badge_color":
+                case "icon_color": case "live_badge_color": case "button_border_color": case "button_focus_border_color":
                     if (!"auto".equals(v) && !validColor(v)) throw new Settings.Invalid(field);
                     break;
                 case "icon": v = icon(v, field); break;
@@ -198,7 +200,7 @@ final class Style {
                 case "frame_accent": v = Settings.choice(v, field, "none brackets"); break;
                 case "edge_glow": v = Settings.choice(v, field, "none top edges frame"); break;
                 case "chip_tooltip_corner": case "corner": v = Settings.choice(v, field, "none small medium large pill"); break;
-                case "chip_tooltip_border": case "border": v = Settings.choice(v, field, "none thin medium thick"); break;
+                case "chip_tooltip_border": case "border": case "button_border": v = Settings.choice(v, field, LookFields.BORDERS); break;
                 case "chip_tooltip_shadow": case "shadow": v = Settings.choice(v, field, "none soft strong"); break;
                 case "glow": v = Settings.choice(v, field, "none accent border"); break;
                 case "accent_style": v = Settings.choice(v, field, "bar badge dot underline none"); break;

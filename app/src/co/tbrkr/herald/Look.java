@@ -25,7 +25,7 @@ final class Look {
     static final Set<String> VISUAL_KEYS;
     static {
         Set<String> keys = new LinkedHashSet<>(Arrays.asList(
-            "placement", "size", "text_size", "background", "opacity", "layout", "corner", "border", "border_color",
+            "placement", "size", "width", "text_size", "background", "opacity", "layout", "corner", "border", "border_color",
             "shadow", "glow", "accent_style", "title_color", "text_color", "title_weight", "label", "animation",
             "font", "font_weight"));
         keys.add("icon");
@@ -56,7 +56,7 @@ final class Look {
         base.keySet().retainAll(VISUAL_KEYS);
         BASE = Collections.unmodifiableMap(base);
         Map<String, Object> classic = new LinkedHashMap<>(base);
-        classic.keySet().removeAll(Arrays.asList("placement", "size", "text_size", "animation"));
+        classic.keySet().removeAll(Arrays.asList("placement", "size", "width", "text_size", "animation"));
         classic.keySet().removeAll(Arrays.asList("edge_margin", "icon", "icon_color", "chip_shape", "backdrop_color", "backdrop_opacity"));
         // Type inherits unless a Look explicitly selects a shared font or a role.
         classic.keySet().removeAll(Arrays.asList("font", "font_weight"));

@@ -3,6 +3,7 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
+from . import tv_power
 from .coordinator import BoxEntity, shortcut_in_use, shortcut_signal
 
 
@@ -17,6 +18,8 @@ class Flag(BoxEntity, BinarySensorEntity):
 
     @property
     def is_on(self):
+        if self.key == "screen_on" and tv_power.linked_off(self.coordinator):
+            return False
         return self.coordinator.data.get(self.key)
 
     @property

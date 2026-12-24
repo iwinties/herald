@@ -707,8 +707,8 @@ async def exercise(hass, a, b, root):
     assert entry.options["external_marker"] == external_marker
     print("PASS existing Quick Controls flow preserves unrelated panel options")
 
-    # 9. Translations load in real HA for all 6 locales + German runtime flow check.
-    for lang in ("de", "en", "es", "fr", "it", "ru"):
+    # 9. Translations load in real HA for all 7 locales + German runtime flow check.
+    for lang in ("de", "en", "es", "fr", "it", "nl", "ru"):
         exc_tr = await translation.async_get_translations(
             hass, lang, "exceptions", ["herald"]
         )
@@ -738,7 +738,7 @@ async def exercise(hass, a, b, root):
     assert "Aktives Panel" in de_summary and "Kino" in de_summary, de_summary
     options_mgr.async_abort(de_view["flow_id"])
     box.quick_controls.panels = real
-    print("PASS all 6 locales resolve service, exception, common and options panel strings in real HA")
+    print("PASS all 7 locales resolve service, exception, common and options panel strings in real HA")
 
 
 run(exercise)

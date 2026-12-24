@@ -18,7 +18,11 @@ final class CardSpec {
     final boolean idGiven, phoneReply;
     final String delivery;
     final int waitSeconds;
-    final boolean urgent;
+    final boolean urgent, liveText;
+    /** Turns the screen on when this card would show (CardBoard). */
+    final boolean wake;
+    /** Unix seconds for {remaining}; null counts to the card's own end. */
+    final Long countdownUntil;
     // Set at the authenticated boundary only, never from a JSON key.
     String owner = "";
     boolean voice, privateOrigin, redacted;
@@ -244,6 +248,7 @@ final class CardSpec {
                 for (Map.Entry<String, Object> entry : colors.entrySet()) {
                     switch (entry.getKey()) {
                         case "background": case "text_color": case "focus_background": case "focus_text_color":
+                        case "border_color": case "focus_border_color":
                             if (!Style.validColor(entry.getValue())) throw bad("buttons");
                             break;
                         default: throw bad("buttons");
@@ -286,6 +291,10 @@ final class CardSpec {
         waitSeconds = ((Number)wait).intValue();
         if (!(doc.getOrDefault("urgent", false) instanceof Boolean)) throw bad("urgent");
         urgent = Boolean.TRUE.equals(doc.get("urgent"));
+        if (!(doc.getOrDefault("wake", false) instanceof Boolean)) throw bad("wake");
+        wake = Boolean.TRUE.equals(doc.get("wake"));
+        liveText = LiveText.enabled(doc);
+        countdownUntil = LiveText.until(doc, liveText);
         title = text(doc, "title", 120);
         message = text(doc, "message", 1000);
         from = text(doc, "from", 40);
@@ -350,7 +359,7 @@ final class CardSpec {
                 requestedStyle = rawStyle.isEmpty()
                         ? java.util.Collections.emptyMap()
                         : java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(rawStyle));
-                Style base = settings.resolve(category, requestedLook, rawStyle);
+                Style base = LookFields.implied(settings.resolve(category, requestedLook, rawStyle), rawStyle);
                 style = doc.containsKey("icon") ? base.merge(Json.fields("icon", doc.get("icon")), "style") : base;
             }
         } catch (Settings.Invalid invalid) { throw bad("style"); }
@@ -384,6 +393,9 @@ final class CardSpec {
         delivery = source.delivery;
         waitSeconds = source.waitSeconds;
         urgent = source.urgent;
+        wake = source.wake;
+        liveText = source.liveText;
+        countdownUntil = source.countdownUntil;
         voice = source.voice;
         privateOrigin = source.privateOrigin;
         redacted = source.redacted;
@@ -399,6 +411,9 @@ final class CardSpec {
         buttons = pill ? java.util.Collections.emptyList() : source.buttons;
         replySession = pill ? null : source.replySession;
     }
+
+    /** Words for speech. A clock or countdown would be old before it is heard. */
+    String spoken(String text) { return liveText ? LiveText.spoken(text) : text; }
 
     CardSpec withId(String id) { return new CardSpec(this, id, style); }
 

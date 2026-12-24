@@ -33,7 +33,7 @@ Use the [Fire TV instructions](docs/SETUP.md#amazon-fire-tv) to install Herald a
 
 Already installed? Update through Google Play if you installed Herald there. For other editions, [update in place](docs/SETUP.md#updating-herald) to keep your settings, pairings and [original Free limits](docs/MIGRATION.md#keep-your-original-free-limits). [Manage daily updates](docs/SETUP.md#automatic-tv-updates).
 
-[Deutsch](https://herald.tbrkr.co/de?ref=github) · [Français](https://herald.tbrkr.co/fr?ref=github) · [Русский](https://herald.tbrkr.co/ru?ref=github) · [Italiano](https://herald.tbrkr.co/it?ref=github) · [Español](https://herald.tbrkr.co/es?ref=github)
+[Deutsch](https://herald.tbrkr.co/de?ref=github) · [Français](https://herald.tbrkr.co/fr?ref=github) · [Русский](https://herald.tbrkr.co/ru?ref=github) · [Italiano](https://herald.tbrkr.co/it?ref=github) · [Español](https://herald.tbrkr.co/es?ref=github) · [Nederlands](https://herald.tbrkr.co/nl?ref=github)
 
 ### Send from your phone
 
@@ -49,11 +49,11 @@ Try “Dinner’s ready” with **On my way** as a reply. Select it with the TV 
 
 [![Open Herald in Home Assistant Marketplace or HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=iwinties&repository=herald&category=integration) [![Add Herald to Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=herald)
 
-### What’s new in 0.11.9
+### What’s new in 0.12.0
 
-On LG (`0.2.9`), cards without buttons leave the remote with what you’re watching, and volume, mute and switching inputs work without root. [Release notes](CHANGELOG.md#0119)
+Cards can now turn the TV on. Set an exact card width and border colors, show a live clock or countdown, pin web pages, and get a card when the washing machine is done. Home Assistant and the Android TV app now speak Dutch. [Release notes](CHANGELOG.md#0120)
 
-Since 0.11.8 you can get back to any camera on screen from the HUD, its Quick Controls tile or a remote key, and web cards show dashboards and any web page the same way on every TV. [0.11.8 notes](CHANGELOG.md#0118)
+Since 0.11.9, cards without buttons leave the remote with what you’re watching on LG. Since 0.11.8 you can get back to any camera on screen from the HUD, its Quick Controls tile or a remote key, and web cards show dashboards and any web page the same way on every TV. [0.11.8 notes](CHANGELOG.md#0118)
 
 <details>
 <summary>Which Android APK do I need for remote shortcuts?</summary>

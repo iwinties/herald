@@ -2301,6 +2301,8 @@ async def exercise(hass, a, b, root):
         ("floating_icons_v1", floating, "corner icons"),
         ("gradient_stops_v1", {"gradient_stops": "#001122@0,#334455@100"}, "gradient stops"),
         ("focus_ring_v1", {"focus_ring": "large"}, "focus_ring"),
+        ("card_width_v1", {"width": 40}, "exact card width"),
+        ("button_border_v1", {"button_border_color": "#4FC3F7"}, "button borders"),
         ("focus_hold_v1", {"focus_while_shown": True}, "pause playback"),
         ("style_v4", {"camera_icon_buttons": "top_end"}, "camera icon"),
         ("style_v3", {"surface": "sweep"}, "surface"),
@@ -2322,7 +2324,7 @@ async def exercise(hass, a, b, root):
         assert parts.pop()["style"] == style
         b.flags[flag] = True
         await y.async_refresh()
-    print("PASS incompatible category and Look snapshots stop before writes for 10 TV capabilities")
+    print("PASS incompatible category and Look snapshots stop before writes for 12 TV capabilities")
     # Doorbell answer mode T03: focus_while_shown needs focus_hold_v1; select_monitor_feed needs monitor_select_v1.
     assert (await action(hass, "show_card", device_id=y.device_id, title="Door",
                          style={"audio_focus": "pause", "focus_while_shown": True}))[y.device_id]["ok"]
@@ -3268,6 +3270,18 @@ async def exercise(hass, a, b, root):
     assert len(a.seen("POST", "tv/media")) == media_before
     assert (await east("media_command", command="pause"))["ok"]
     a.flags["media_target_v1"] = True
+
+    # Android can only send a system key when no player is reachable. The action says so and still succeeds.
+    unconfirmed = "sent the key but no player confirmed it"
+    for told, warned in ((True, 0), (False, 1), (None, 0)):
+        a.media_confirmed = told
+        with patch("custom_components.herald.services._LOGGER.warning") as warning:
+            reply = await east("media_command", command="pause")
+            assert reply["ok"] and reply["confirmed"] is told, reply
+            assert warning.call_count == warned and (not warned or unconfirmed in warning.call_args.args[0])
+            await hass.services.async_call("media_player", "media_pause", {"entity_id": mp_id}, blocking=True)
+            assert warning.call_count == 2 * warned
+    a.media_confirmed = True
     a.flags["tv_control_v1"] = False
     await x.async_refresh()
     res_old_tv = await east("media_command", command="play")
@@ -3449,6 +3463,183 @@ async def exercise(hass, a, b, root):
         await hass.async_block_till_done()
         await x.async_refresh()
     print("PASS tv control media_player, sensors, actions, Free vs Pro 402, artwork, and opt-in ADB grant repairs")
+
+    # Power, seek, exact volume and the episode on the media player.
+    from homeassistant.components.media_player import MediaPlayerEntityFeature as MpFeature
+    from homeassistant.exceptions import HomeAssistantError as MpError
+    from custom_components.herald import tv_power
+
+    async def mp(service, **data):
+        await hass.services.async_call("media_player", service, {"entity_id": mp_id, **data}, blocking=True)
+
+    async def mp_error(service, **data):
+        try:
+            await mp(service, **data)
+        except MpError as exc:
+            return str(exc)
+        raise AssertionError(service)
+
+    async def mp_show(**tv):
+        a.flags["tv"].update(tv)
+        await x.async_refresh()
+        await hass.async_block_till_done()
+        return hass.states.get(mp_id)
+
+    def mp_has(*wanted):
+        features = hass.states.get(mp_id).attributes["supported_features"]
+        return [bool(features & feature) for feature in wanted]
+
+    power = (MpFeature.TURN_ON, MpFeature.TURN_OFF, MpFeature.SEEK, MpFeature.VOLUME_SET)
+    saved_mp_flags, saved_mp_opts = _tv_deepcopy(a.flags), dict(x.entry.options or {})
+    mp_calls = []
+
+    # tv_power.py tests the call to the other integration itself.
+    async def tv_switch(_power, entity_id, command):
+        assert entity_id == "switch.tv"
+        mp_calls.append(command)
+        hass.states.async_set(entity_id, command.removeprefix("turn_"))
+        a.broken.pop(("GET", "status"), None)
+        a.screen(command == "turn_on")
+        return True
+
+    switch_patch = patch.object(tv_power.TvPower, "_command", tv_switch)
+    switch_patch.start()
+    try:
+        # An older TV app reports none of the new fields.
+        hass.config_entries.async_update_entry(x.entry, options={**saved_mp_opts, "tv_volume_enabled": True})
+        shown = await mp_show()
+        assert mp_has(*power) == [False] * 4 and mp_has(MpFeature.PLAY, MpFeature.VOLUME_STEP) == [True, True]
+        assert not {"volume_level", "is_volume_muted", "media_series_title", "media_season",
+                    "media_episode"} & shown.attributes.keys(), shown.attributes
+        a.broken[("GET", "status")] = (503, {"ok": False, "error": "busy"})
+        await x.async_refresh()
+        assert hass.states.get(mp_id).state == "unavailable", "nothing can turn this TV on"
+        a.broken.clear()
+
+        a.flags["screen_wake_v1"] = True
+        shown = await mp_show(can_seek=True, volume_set_supported=True, volume_level=35, muted=False)
+        assert mp_has(*power) == [True, False, True, True]
+        assert shown.attributes["volume_level"] == 0.35 and shown.attributes["is_volume_muted"] is False
+        await mp("media_seek", seek_position=12.5)
+        assert a.seen("POST", "tv/media")[-1] == {"command": "seek", "position_ms": 12500}
+        await mp("volume_set", volume_level=0.29)
+        assert a.seen("POST", "tv/media")[-1] == {"command": "volume_set", "level": 29}
+        for service, data, error in (("volume_set", {"volume_level": 0.5}, "volume not changed"),
+                                     ("media_seek", {"seek_position": 5}, "seek not supported")):
+            a.next[("POST", "tv/media")] = (409, {"ok": False, "error": error})
+            assert await mp_error(service, **data) == error
+        await mp_show(volume_level=None, muted=None)
+        assert hass.states.get(mp_id).attributes.get("volume_level") is None
+        hass.config_entries.async_update_entry(x.entry, options=saved_mp_opts)
+        await hass.async_block_till_done()
+        assert mp_has(*power) == [True, False, True, False], "exact volume follows the volume setting"
+        print("PASS media player seek and exact volume follow what the TV reports, and a refusal names the reason")
+
+        # The TV sends no event for these, so the player must not wait for the next status check.
+        hass.config_entries.async_update_entry(x.entry, options={**saved_mp_opts, "tv_volume_enabled": True})
+        saved_media = a.flags["tv"].get("media")
+        await mp_show(volume_level=35, muted=True, media={
+            "state": "playing", "title": "Film", "package": "org.example.film",
+            "position_ms": 1000, "duration_ms": 600000, "updated_at_ms": 1000})
+        with patch.object(x, "async_request_refresh", AsyncMock()) as refresh:
+            await mp("volume_set", volume_level=0.29)
+            assert hass.states.get(mp_id).attributes["volume_level"] == 0.29
+            await mp("volume_up")
+            await mp("volume_mute", is_volume_muted=False)
+            assert refresh.await_count == 3, "up, down and mute only show in the next status"
+        before = time.time()
+        await mp("media_seek", seek_position=300)
+        moved = hass.states.get(mp_id).attributes
+        assert moved["media_position"] == 300 and moved["media_title"] == "Film", moved
+        assert abs(moved["media_position_updated_at"].timestamp() - before) < 5, moved
+        await mp_show(volume_level=None, muted=None, media=saved_media)
+        hass.config_entries.async_update_entry(x.entry, options=saved_mp_opts)
+        await hass.async_block_till_done()
+        print("PASS media player shows a new volume and position at once")
+
+        # Without Pro all four say so, and nothing reaches the TV.
+        hass.states.async_set("switch.tv", "on")
+        hass.config_entries.async_update_entry(x.entry, options={
+            **saved_mp_opts, "tv_volume_enabled": True, "tv_power_entity": "switch.tv"})
+        a.flags["pro"] = False
+        await mp_show(volume_level=35)
+        assert mp_has(*power) == [True] * 4
+        sent = len(a.seen("POST", "tv/media"))
+        with patch("custom_components.herald.pro.box_has_pro", return_value=False):
+            wanted = await mp_error("media_play")
+            assert "Pro" in wanted
+            for service, data in (("turn_on", {}), ("turn_off", {}), ("media_seek", {"seek_position": 5}),
+                                  ("volume_set", {"volume_level": 0.5})):
+                assert await mp_error(service, **data) == wanted, service
+        assert len(a.seen("POST", "tv/media")) == sent and mp_calls == []
+        a.flags["pro"] = True
+        await x.async_refresh()
+        print("PASS power, seek and exact volume on the media player need Pro and say so like the other controls")
+
+        # Off and still answering, then off the network.
+        a.screen(False)
+        assert (await mp_show()).state == "off"
+        await mp("turn_on")
+        assert a.seen("POST", "tv/media")[-1] == {"command": "wake"} and mp_calls == []
+        assert (await mp_show()).state != "off"
+        await mp("turn_off")
+        assert mp_calls == ["turn_off"]
+        a.broken[("GET", "status")] = (503, {"ok": False, "error": "busy"})
+        await x.async_refresh()
+        shown = hass.states.get(mp_id)
+        assert shown.state == "off" and hass.states.get("binary_sensor.east_screen_on").state == "unavailable"
+        hass.states.async_set("switch.tv", "on")
+        await hass.async_block_till_done()
+        assert hass.states.get(mp_id).state == "unavailable", "the TV is on, only Herald does not answer"
+        hass.states.async_set("switch.tv", "off")
+        await hass.async_block_till_done()
+        assert hass.states.get(mp_id).state == "off"
+        with patch.object(tv_power, "POLL", 0.05):
+            await mp("turn_on")
+        assert mp_calls == ["turn_off", "turn_on"] and x.last_update_success
+        assert (await mp_show()).state not in ("off", "unavailable")
+        with patch.object(tv_power.TvPower, "_command", AsyncMock(return_value=False)):
+            assert await mp_error("turn_off") == "The TV entity did not turn the TV off"
+        print("PASS the media player stays available while the TV is off and turns it on and off")
+
+        # A media player command is somebody using the TV.
+        touched = x.power._turn
+        await mp("media_pause")
+        assert x.power._turn == touched + 1
+
+        # Series, season and episode. The launcher's row fills gaps for the app in front only.
+        front = {"package": "com.example.stream", "label": "Stream"}
+        row = {"package": "com.example.stream", "title": "Pilot", "series": "Harbour", "season": 2, "episode": 5,
+               "duration_ms": 1800000, "position_ms": 600000, "artwork_url": "https://example.com/row.jpg"}
+        shown = await mp_show(app=front, watch_next=None, media={
+            "state": "playing", "package": "com.example.stream", "title": "Own", "series": "Own series",
+            "season": 0, "episode": "7", "duration_ms": 60000, "position_ms": 1000})
+        read = lambda s: [s.attributes.get(k) for k in (
+            "media_title", "media_series_title", "media_season", "media_episode", "media_duration", "media_position")]
+        assert read(shown) == ["Own", "Own series", "0", "7", 60, 1], shown.attributes
+        assert shown.attributes["media_content_type"] == "tvshow"
+        shown = await mp_show(watch_next=row, media={
+            "state": "paused", "package": "com.example.stream", "title": "", "duration_ms": 0})
+        assert shown.state == "paused" and read(shown) == ["Pilot", "Harbour", "2", "5", 1800, None], shown.attributes
+        assert mp_entity.media_image_url == "https://example.com/row.jpg"
+        shown = await mp_show(media=None)
+        assert shown.state == "idle" and read(shown) == ["Pilot", "Harbour", "2", "5", 1800, None]
+        for changed in ({"app": {"package": "com.example.music"}}, {"app": None},
+                        {"app": front, "media": {"state": "playing", "package": "com.example.music", "title": "Song"}}):
+            shown = await mp_show(**changed)
+            assert read(shown)[1:5] == [None] * 4 and read(shown)[0] in (None, "Song"), (changed, shown.attributes)
+        await mp_show(app=front, media=None, usage_stats_allowed=False)
+        assert read(hass.states.get(mp_id)) == [None] * 6, "no app access, no row"
+        print("PASS the episode comes from the player and Watch Next only fills gaps for the app in front")
+    finally:
+        switch_patch.stop()
+        hass.states.async_remove("switch.tv")
+        a.broken.clear()
+        a.flags.clear()
+        a.flags.update(saved_mp_flags)
+        hass.config_entries.async_update_entry(x.entry, options=saved_mp_opts)
+        await hass.async_block_till_done()
+        await x.async_refresh()
     # Phase 2: timer_entity active/paused/idle + explicit countdown_until/countdown_format.
     from datetime import datetime, timedelta, timezone
     future_iso = (datetime.now(timezone.utc) + timedelta(minutes=12)).isoformat()
@@ -3466,6 +3657,92 @@ async def exercise(hass, a, b, root):
     assert (await east("set_chip", id="cd_raw", text="Pizza", countdown_until=2000000000, countdown_format="short"))["ok"]
     assert a.seen("PUT", "chips/cd_raw")[-1]["countdown_format"] == "short"
     print("PASS timer countdown chips mirror HA timer states (active, paused, idle) and forward countdown fields")
+    # Live text: a clock and the time left in a card, checked against the rules every TV app uses.
+    from datetime import date
+    from importlib.util import module_from_spec, spec_from_file_location
+    from homeassistant.util import dt as dt_util
+    from custom_components.herald.services import spoken_text
+    fixtures = Path(__file__).parents[1] / "fixtures"
+    spec = spec_from_file_location("check_live_text", fixtures / "check_live_text.py")
+    live_rules = module_from_spec(spec)
+    spec.loader.exec_module(live_rules)
+    live_cases = json.loads((fixtures / "live_text_r1.json").read_text())
+    zone = hass.config.time_zone
+    await hass.config.async_set_time_zone("Europe/Amsterdam")
+    summer = int(datetime(2027, 7, 1, 16, 0, tzinfo=timezone.utc).timestamp())
+    finishes = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(minutes=42)
+    hass.states.async_set("timer.dishwasher", "active", {"finishes_at": finishes.isoformat()})
+    for value, expected in (
+        ("2027-07-01 18:00", summer), ("2027-07-01T18:00:00", summer), ("2027-07-01T18:00:00+01:00", summer + 3600),
+        ("2027-07-01T16:00:00Z", summer), (datetime(2027, 7, 1, 18, 0), summer), (dt_util.utc_from_timestamp(summer), summer),
+        ("2020-01-01 00:00:00", 1577833200), ("timer.dishwasher", int(finishes.timestamp())),
+    ):
+        assert (await east("show_card", title="Dishwasher", message="Done in {remaining}", live_text=True,
+                           countdown_until=value))["ok"], value
+        sent = last(a, "cards")
+        assert sent["countdown_until"] == expected and type(sent["countdown_until"]) is int, (value, sent)
+        assert sent["live_text"] is True and sent["message"] == "Done in {remaining}", sent
+        assert live_rules.error(sent) is None, sent
+    await hass.config.async_set_time_zone(zone)
+    assert (await east("show_card", title="{clock}", live_text=True))["ok"]
+    assert last(a, "cards")["title"] == "{clock}" and "countdown_until" not in last(a, "cards")
+    assert (await east("show_card", title="Plain {clock}", live_text=False))["ok"]
+    posts = len(a.seen("POST", "cards"))
+    for bad in ("tomorrow", "18:00", "", "2026-13-45 10:00", "1798027200", 1798027200, True, None, date(2026, 12, 24),
+                "2200-01-01 00:00", "timer.", "sensor.dishwasher"):
+        try:
+            await east("show_card", title="Bad", live_text=True, countdown_until=bad)
+        except vol.Invalid:
+            pass
+        else:
+            raise AssertionError(f"accepted countdown_until {bad!r}")
+    for bad in ("yes", 1, None):
+        try:
+            await east("show_card", title="Bad", live_text=bad)
+        except vol.Invalid:
+            pass
+        else:
+            raise AssertionError(f"accepted live_text {bad!r}")
+
+    async def refused(**fields):
+        try:
+            await east("show_card", title="Dishwasher", **fields)
+        except ServiceValidationError as exc:
+            return str(exc)
+        raise AssertionError(f"accepted {fields}")
+
+    for fields in ({}, {"live_text": False}):
+        assert "live_text" in await refused(countdown_until="timer.dishwasher", **fields)
+    for state, attributes in (("idle", {}), ("paused", {"remaining": "0:08:15"}), ("unavailable", {})):
+        hass.states.async_set("timer.dishwasher", state, attributes)
+        assert "timer.dishwasher is not running" in await refused(live_text=True, countdown_until="timer.dishwasher"), state
+    assert "timer.missing is not running" in await refused(live_text=True, countdown_until="timer.missing")
+    hass.states.async_set("timer.dishwasher", "active", {})
+    assert "has no end time" in await refused(live_text=True, countdown_until="timer.dishwasher")
+    assert len(a.seen("POST", "cards")) == posts
+    # Speech leaves the tokens out. The card keeps them.
+    for case in live_cases["spoken"]:
+        if case["out"]:
+            assert spoken_text({"message": case["text"], "live_text": True}) == case["out"], case
+            assert spoken_text({"announce_text": case["text"], "live_text": True}) == case["out"], case
+        assert spoken_text({"message": case["text"]}) == case["text"], case
+    assert spoken_text({"title": "Laundry done at {clock}", "message": "Oven {remaining} left", "live_text": True}) \
+        == "Laundry done at. Oven left"
+    assert (await east("show_card", title="Oven {remaining} left", live_text=True, announce=True))["ok"]
+    sent = last(a, "cards")
+    assert sent["title"] == "Oven {remaining} left" and sent["live_text"] is True, sent
+    assert sent["announce"]["text"] == "Oven left" and "live_text" not in sent["announce"], sent
+    a.flags["live_text_v1"] = False
+    await x.async_refresh()
+    posts = len(a.seen("POST", "cards"))
+    for live in (True, False):
+        reply = await east("show_card", title="Old {clock}", live_text=live)
+        assert not reply["ok"] and reply["error"] == "update the TV app to show live text", reply
+    assert len(a.seen("POST", "cards")) == posts
+    assert (await east("show_card", title="Old {clock}"))["ok"] and last(a, "cards")["title"] == "Old {clock}"
+    a.flags["live_text_v1"] = True
+    await x.async_refresh()
+    print("PASS live text takes a date and time or a running timer, stays out of speech and needs a current TV app")
     # Phase 3 & 4: set_display.dnd and audio_focus (pause/duck).
     assert (await east("set_display", dnd=True))["ok"]
     assert a.settings["display"]["dnd"] is True
@@ -4645,6 +4922,75 @@ async def exercise(hass, a, b, root):
         assert not res["ok"] and "focus_ring" in str(res), (svc_name, res)
     a.flags["focus_ring_v1"] = True
     await x.async_refresh()
+
+    # (e2) Exact card width and button borders follow the cases every TV app uses.
+    contract = json.loads((Path(__file__).parents[1] / "fixtures/look_fields_r1.json").read_text())
+    base = {"show_card": {}, "show_monitor": {}, "save_look": {"id": "contract"}}
+
+    def accepts(service, data):
+        try:
+            return registered[service].schema({**base[service], **data})
+        except vol.Invalid:
+            return None
+
+    for case in contract["parse"]:
+        for service in base:
+            parsed = accepts(service, {"style": {case["field"]: case["value"]}})
+            assert (parsed is not None) is case["ok"], (service, case)
+            if parsed:
+                assert parsed["style"] == {case["field"]: case["value"]}, (service, parsed)
+    for case in contract["parse_button"]:
+        if case["field"] == "border":
+            continue  # The TV checks the other fields of a button's style, as before.
+        for service in ("show_card", "show_monitor"):
+            button = {"id": "ok", "label": "OK", "style": {case["field"]: case["value"]}}
+            parsed = accepts(service, {"buttons": [button]})
+            assert (parsed is not None) is case["ok"], (service, case)
+            if parsed:
+                assert parsed["buttons"] == [button], (service, parsed)
+    assert (await east("show_card", id="lf-card", title="Wide", style={"width": "40", "button_border": "medium"},
+                       buttons=[{"id": "ok", "label": "OK", "style": {"border_color": "#2ECC71"}}]))["ok"]
+    sent = last(a, "cards")
+    assert sent["style"] == {"width": 40, "button_border": "medium"} and type(sent["style"]["width"]) is int, sent
+    assert sent["buttons"][0]["style"] == {"border_color": "#2ECC71"}, sent
+    # The TV decides about a thin border when only a color is given.
+    assert (await east("show_card", id="lf-color", title="Color", style={"border_color": "#2ECC71"}))["ok"]
+    assert last(a, "cards")["style"] == {"border_color": "#2ECC71"}, last(a, "cards")
+    assert (await east("save_look", id="lf_look", name="LF", style={"width": "720px", "button_focus_border_color": "auto"}))["ok"]
+    assert a.seen("PUT", "looks/lf_look")[-1]["style"] == {"width": "720px", "button_focus_border_color": "auto"}
+    assert (await east("announce", message="Hi", show=True, card={"title": "Hi", "style": {"width": "33"}}))["ok"]
+    assert last(a)["card"]["style"] == {"width": 33}, last(a)
+    own = [{"id": "ok", "label": "OK", "style": {"focus_border_color": "#FFFFFF"}}, {"id": "dismiss", "label": "Close", "action": "dismiss"}]
+    feeds = [{"url": "rtsp://fixture.invalid/1", "buttons": own}, {"url": "rtsp://fixture.invalid/2"}]
+    for flag, message, refused in (
+        ("card_width_v1", "update the TV app to use an exact card width", (
+            ("show_card", {"title": "W", "style": {"width": "auto"}}),
+            ("show_monitor", {"streams": ["rtsp://fixture.invalid/live"], "style": {"width": 50}}),
+            ("save_look", {"id": "lf_off", "style": {"width": "720px"}}),
+            ("announce", {"message": "W", "show": True, "card": {"title": "W", "style": {"width": 50}}}),
+        )),
+        ("button_border_v1", "update the TV app to use button borders", (
+            ("show_card", {"title": "B", "style": {"button_border": "none"}}),
+            ("show_card", {"title": "B", "buttons": own}),
+            ("show_monitor", {"streams": ["rtsp://fixture.invalid/live"], "buttons": own}),
+            ("show_monitor", {"streams": feeds}),
+            ("save_look", {"id": "lf_off", "style": {"button_border_color": "#4FC3F7"}}),
+        )),
+    ):
+        a.flags[flag] = False
+        await x.async_refresh()
+        for service, payload in refused:
+            reply = await east(service, **payload)
+            assert not reply["ok"] and reply["error"] == message, (service, payload, reply)
+        assert not a.seen("PUT", "looks/lf_off")
+        assert (await east("show_card", title="Plain", style={"border_color": "#2ECC71"},
+                           buttons=[{"id": "ok", "label": "OK", "style": {"background": "#305478"}}]))["ok"], flag
+        a.flags[flag] = True
+        await x.async_refresh()
+        for service, payload in refused:
+            if service != "save_look":
+                assert (await east(service, **payload))["ok"], (service, payload)
+    print(f"PASS exact card width and button borders match {len(contract['parse'])} shared cases and need a current TV app")
 
     # (f) diagnostics output includes animated_gif_v1 and leaks neither secret token.
     diag_mg = await diagnostic()

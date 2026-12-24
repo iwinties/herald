@@ -83,6 +83,7 @@ _TV_STATE_SERVICE_NAMES = frozenset({
 })
 _FORBIDDEN_STANDARD_PERMISSIONS = frozenset({
     "android.permission.PACKAGE_USAGE_STATS",
+    "android.permission.READ_TV_LISTINGS",
     "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE",
     "android.permission.BIND_ACCESSIBILITY_SERVICE",
 })
@@ -1135,7 +1136,7 @@ async def probe_tcp(host: str, port: int, timeout: float = 5.0) -> str:
 
 
 async def _verify_paired_tv_identity(
-    box, configured_edition: str, *, upgrade_to: str | None = None
+    box, configured_edition: str, *, upgrade_to: str | None = None, wait_while_busy: bool = False
 ) -> tuple[str, str]:
     """Perform a fresh pinned /v1/info check confirming paired TV identity and resolving edition."""
     expected_id = getattr(box.entry, "unique_id", None)
@@ -1158,7 +1159,26 @@ async def _verify_paired_tv_identity(
         installed, candidate = version_parts(info.get("version")), version_parts(upgrade_to)
         if info.get("edition") != configured_edition or not installed or not candidate or installed >= candidate:
             raise AdbUpdateError("update_changed", "The TV edition changed or the update is no longer newer")
+    # Older TV apps don't report busy.
+    if wait_while_busy and info.get("busy") is True:
+        raise AdbUpdateError("tv_busy", "Herald is showing or playing something on this TV")
     return expected_id, edition
+
+
+# TCL closes apps in the background and blocks their start at boot unless both are allowed.
+# Other brands know neither or only the second one, so the answers don't matter.
+KEEP_RUNNING_COMMANDS = (
+    f"cmd appops set {_PACKAGE_ID} android:auto_start allow",
+    f"dumpsys deviceidle whitelist +{_PACKAGE_ID}",
+)
+
+
+async def _keep_running(dev) -> None:
+    for command in KEEP_RUNNING_COMMANDS:
+        try:
+            await dev.shell(command, read_timeout_s=10.0)
+        except Exception as exc:
+            _LOGGER.debug("Herald background permission not set (%s)", type(exc).__name__)
 
 
 # Android 12+ refuses a foreground-service start from a broadcast to a stopped app
@@ -1181,6 +1201,7 @@ async def restart_receiver_over_adb(
     """Ask Herald to start receiving again; -f 32 (FLAG_INCLUDE_STOPPED_PACKAGES) reaches a force-stopped app."""
     dev = await _connect_adb(hass, host, port, key_path, device_factory=device_factory)
     try:
+        await _keep_running(dev)
         out = await dev.shell(RESTART_COMMAND, read_timeout_s=15.0)
         return "ok" if "result=-1" in (out or "") else "refused"
     except AdbUpdateError:
@@ -1397,6 +1418,7 @@ async def async_install_release(
     wait_timeout_s: float = POST_INSTALL_WAIT_S,
     release_tag: str | None = None,
     automatic_allowed: Callable[[], bool] | None = None,
+    wait_while_busy: bool = False,
 ) -> str:
     """Verify paired TV identity, download & verify release APK, install via ADB, and confirm."""
 
@@ -1415,7 +1437,8 @@ async def async_install_release(
     async def verify_target():
         check_permission()
         identity = await _verify_paired_tv_identity(
-            box, configured_edition, upgrade_to=version if automatic_allowed is not None else None
+            box, configured_edition, upgrade_to=version if automatic_allowed is not None else None,
+            wait_while_busy=wait_while_busy,
         )
         check_permission()
         return identity
@@ -1530,6 +1553,7 @@ async def async_install_release(
                     "Installed APK checksum on TV did not match the verified release",
                 )
 
+            await _keep_running(dev)
             report(92)
             deadline = time.monotonic() + max(1.0, wait_timeout_s)
             nudged = False

@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 
-from .editor_fields import DETAILS, HUD, HUD_KEYS, MOTIFS, NAV_LAYOUTS, TILES, TYPOGRAPHY, VISUAL, uses_card_effects, uses_motifs, valid_detail, valid_named_font, valid_stops, valid_typography
+from .editor_fields import DETAILS, HUD, HUD_KEYS, MOTIFS, NAV_LAYOUTS, TILES, TYPOGRAPHY, VISUAL, uses_card_effects, uses_motifs, valid_detail, valid_named_font, valid_stops, valid_typography, valid_width
 from .allowances import LEGACY_CONTROLS
 from .pro import is_pro_style_override
 from .quick_controls import MAX_QUICK_CONTROLS, QUICK_CONTROL_DOMAINS
@@ -24,6 +24,15 @@ class UnsupportedStops(UnsupportedDesign):
     """A design requires a newer receiver."""
 
     error = "design_update_stops"
+
+
+BUTTON_BORDERS = {"button_border", "button_border_color", "button_focus_border_color"}
+
+
+class UnsupportedLookFields(UnsupportedDesign):
+    """The TV cannot draw an exact card width or button borders yet."""
+
+    error = "design_update_look"
 
 
 class UnsupportedDetails(UnsupportedDesign):
@@ -90,6 +99,8 @@ def _fields(values, specs):
             valid = (rule == "tile-mask" and value == "inherit") or valid_detail(key, value)
         elif rule in ("stops", "tile-stops"):
             valid = (rule == "tile-stops" and value == "inherit") or valid_stops(value)
+        elif rule == "width":
+            valid = valid_width(value)
         elif rule == "boolean":
             valid = type(value) is bool
         elif key in ("icon", "icon_on", "icon_off") and isinstance(value, str) and value.startswith("mdi:"):

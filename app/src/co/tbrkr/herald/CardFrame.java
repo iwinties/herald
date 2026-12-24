@@ -47,6 +47,8 @@ final class CardFrame {
             if (bottom) cursor = Math.min(cursor,screenH-marginY);
             int x = placement.endsWith("left") ? marginX : placement.endsWith("right")
                     ? screenW - marginX - w : Math.round((screenW - w) / 2f);
+            // An exact width can leave less room than the margins ask for. The card stays whole.
+            x = Math.max(0, Math.min(x, screenW - w));
             int y = bottom ? cursor - h : cursor;
             if (h == screenH) y = 0;
             origins[i][0] = x;

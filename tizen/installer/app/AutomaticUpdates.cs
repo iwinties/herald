@@ -10,10 +10,13 @@ namespace Herald.TizenInstaller.App;
 
 // Enrollment is separate from signing profiles. A certificate can cover many TVs.
 internal sealed record TvSubscription(string Tv, string Profile, string Duid, string Pin,
-    Guid Consent, string Version, string Status, long? LastCheck, long NextCheck);
+    Guid Consent, string Version, string Status, long? LastCheck, long NextCheck, long? WaitingSince = null);
 
 internal sealed record UpdateGuard(TvSubscription Target, string InstalledVersion, string Candidate,
-    HeraldTizenReleaseInfo Release, Func<bool> StillEnabled);
+    HeraldTizenReleaseInfo Release, Func<bool> StillEnabled, bool WaitWhileBusy);
+
+// Herald shows or plays something that an update would cut off.
+internal sealed class TvShowingException() : Exception("Herald is showing or playing something on this TV.");
 
 internal sealed class AutomaticUpdates(WebWizardOptions options, CertificateProfileStore profiles,
     InstallerWorkflow workflow, ConcurrentDictionary<string, string> jobs)
@@ -24,6 +27,9 @@ internal sealed class AutomaticUpdates(WebWizardOptions options, CertificateProf
     private const int MaxTvs = 50;
     private DateTimeOffset _nextDiscovery;
     private const string Disabled = "disabled";
+    // A page or card that never closes can't hold an update forever.
+    private static readonly TimeSpan BusyRetry = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan BusyLimit = TimeSpan.FromHours(24);
     private bool Official => options.DefaultReleaseOwner == HeraldReleaseClient.DefaultOwner &&
         options.DefaultReleaseRepo == HeraldReleaseClient.DefaultRepo;
     private static readonly Regex VersionPattern = new(@"\A(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}\z");
@@ -228,7 +234,7 @@ internal sealed class AutomaticUpdates(WebWizardOptions options, CertificateProf
         return match.Groups[1].Value;
     }
 
-    private async Task<TvSubscription> CheckAsync(TvSubscription r, CancellationToken ct)
+    private async Task<TvSubscription> CheckAsync(TvSubscription r, DateTimeOffset now, CancellationToken ct)
     {
         var (device, info) = await InspectAsync(r.Tv, r.Profile, ct).ConfigureAwait(false);
         if (device.Duid != r.Duid || info.CertSha256 != r.Pin) throw new InvalidDataException("TV identity changed.");
@@ -239,11 +245,14 @@ internal sealed class AutomaticUpdates(WebWizardOptions options, CertificateProf
         string candidate = Candidate(release, device.PlatformVersion!);
         string floor = Version.Parse(info.Version!) > Version.Parse(r.Version) ? info.Version! : r.Version;
         if (Version.Parse(candidate) <= Version.Parse(floor)) return r with { Status = "current", Version = floor };
+        bool waitWhileBusy = r.WaitingSince is not { } since || now.ToUnixTimeMilliseconds() - since < BusyLimit.TotalMilliseconds;
+        // Older receivers don't report busy.
+        if (waitWhileBusy && info.Busy == true) throw new TvShowingException();
         var install = new InstallOptions {
             TvIp = r.Tv, ProfileName = r.Profile, NoLaunch = true,
             SdbPort = options.DefaultSdbPort, RestPort = options.DefaultRestPort, HeraldPort = options.DefaultHeraldPort,
             HeraldProbeTimeout = TimeSpan.Zero,
-            Automatic = new(r, info.Version!, candidate, release, () => Enabled(r))
+            Automatic = new(r, info.Version!, candidate, release, () => Enabled(r), waitWhileBusy)
         };
         var result = await workflow.RunInstallAsync(install, ct: ct).ConfigureAwait(false);
         return result.Success && result.PackageVersion == candidate
@@ -265,12 +274,16 @@ internal sealed class AutomaticUpdates(WebWizardOptions options, CertificateProf
             {
                 if (!Enabled(r)) continue;
                 TvSubscription next;
-                try { next = await CheckAsync(r, ct).ConfigureAwait(false); }
+                try { next = await CheckAsync(r, now, ct).ConfigureAwait(false); }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (TvShowingException) { next = r with { Status = "waiting" }; }
                 catch (InvalidDataException) { next = r with { Status = "attention" }; }
                 catch (Exception) { next = r with { Status = "retry" }; }
                 next = next with { LastCheck = now.ToUnixTimeMilliseconds(),
-                    NextCheck = now.AddHours(next.Status == "retry" ? 1 : 24).ToUnixTimeMilliseconds() };
+                    WaitingSince = next.Status == "waiting" ? r.WaitingSince ?? now.ToUnixTimeMilliseconds()
+                        : next.Status == "retry" ? r.WaitingSince : null,
+                    NextCheck = (now + (next.Status == "waiting" ? BusyRetry
+                        : TimeSpan.FromHours(next.Status == "retry" ? 1 : 24))).ToUnixTimeMilliseconds() };
                 lock (_gate)
                 {
                     var entries = Read();

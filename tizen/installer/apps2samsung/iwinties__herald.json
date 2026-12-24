@@ -1,6 +1,6 @@
 {
   "name": "Herald",
-  "description": "Local smart-home notifications, live cameras, Quick Controls, and Home Assistant/Companion alerts overlay for Samsung Tizen 9.0+ TVs.",
+  "description": "Show smart home alerts and live cameras over your show. Free with optional TV Pro for more controls and shared replies. Samsung Tizen 4.0+ preview.",
   "category": "home",
   "repo": "iwinties/herald",
   "repo_label": "iwinties",
@@ -8,12 +8,19 @@
   "branch": "main",
   "cert_level": "public",
   "flags": [
-    "closed-source"
+    "closed-source",
+    "freemium"
   ],
   "assets": [
     {
       "match": "^HeraldReceiver-v?[0-9]+\\.[0-9]+\\.[0-9]+-unsigned[.]tpk$",
-      "output_name": "Herald.tpk"
+      "output_name": "Herald.tpk",
+      "variant": "Tizen 9+"
+    },
+    {
+      "match": "^HeraldReceiver-v?[0-9]+\\.[0-9]+\\.[0-9]+-tizen40-unsigned[.]tpk$",
+      "output_name": "Herald-tizen40.tpk",
+      "variant": "Tizen 4-8"
     }
   ]
 }

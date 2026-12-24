@@ -29,9 +29,15 @@ interface Backend {
     default void releaseCardFocus(String id) {}
     void testChime(int volume);
     boolean screenOn();
+    /** This TV can turn its own screen on (screen_wake_v1). */
+    default boolean canWake() { return false; }
+    /** Asks for the screen. screenOn() tells whether it came on. */
+    default void wake() {}
     boolean overlayAllowed();
     boolean pairingAllowed();
     default boolean pairingVisible() { return false; }
+    /** Herald's own speech and chimes, never the sound of other apps. */
+    default boolean audioBusy() { return false; }
     default boolean hasHudChips() { return false; }
     /** Installed build edition: "standard", "remote_shortcut", or "play". */
     default String edition() { return "standard"; }

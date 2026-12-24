@@ -241,6 +241,10 @@ final class SettingsModel {
             case "chip_focus_text_color": return "Selected chip text";
             case "button_focus_background": return "Selected button fill";
             case "focus_ring": return "Remote focus ring";
+            case "button_border": return "Button border";
+            case "button_border_color": return "Button border color";
+            case "button_focus_border_color": return "Selected button border";
+            case "width": return "Card width";
             case "camera_header": return "Camera header";
             case "live_badge": return "Live badge";
             case "live_badge_color": return "Live badge color";
@@ -380,6 +384,9 @@ final class SettingsModel {
             case "dnd": return "Suppress non-urgent cards and routine chips while watching movies.";
             case "audio_focus": return "None mixes audio. Duck and Pause ask other apps to lower their volume or pause playback.";
             case "focus_while_shown": return "Keep the audio setting until the card closes. Most apps stay paused or play at a lower volume.";
+            case "width": return "Set the part of the screen a card fills. By size follows the size setting.";
+            case "button_border_color": return "Auto uses the button text color.";
+            case "button_focus_border_color": return "Auto keeps the usual ring around the selected button.";
             case "focus_ring": return "Highlight the selected button. Choose Strong or Large to see it from across the room.";
             default: return null;
         }
@@ -409,6 +416,7 @@ final class SettingsModel {
         if (key.equals("pattern_x") || key.equals("pattern_y") || key.equals("effect_x") || key.equals("effect_y"))
             return Integer.valueOf(-1).equals(value) ? "Auto" : value + "%";
         if (key.equals("effect_scale") || key.equals("pattern_scale")) return value + "%";
+        if (key.equals("width")) return "auto".equals(value) ? "By size" : value instanceof Number ? value + "%" : value + " at 1080p";
         if (key.equals("speaker_at_night") && "urgent".equals(value)) return "Urgent only";
         if (key.equals("volume_tv") || key.equals("volume_speaker") || key.equals("opacity") || key.equals("chip_tooltip_opacity")
                 || key.equals("camera_icon_opacity")) return value + "%";

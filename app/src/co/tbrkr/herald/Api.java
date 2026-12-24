@@ -232,7 +232,7 @@ final class Api {
                 return Json.fields("ok", true, "app", "herald", "version", version, "edition", backend.edition(),
                         "api", 2, "tls", true, "cert_sha256", backend.certSha256(), "pin_sha256", backend.pinSha256(),
                         "id", id, "name", settings.name(), "model", model, "pairing", backend.pairingAllowed(),
-                        "companion_v1", true, "remote_pairing_v1", true);
+                        "companion_v1", true, "remote_pairing_v1", true, "busy", cards.busy());
             case "/v1/pair/start":
                 method(req, "POST");
                 Map<String, Object> start = body(req, in);
@@ -333,6 +333,10 @@ final class Api {
                 status.put("web_cards_v2", true);
                 status.put("webview_available", backend.webViewAvailable());
                 status.put("focus_ring_v1", true);
+                status.put("button_border_v1", true);
+                status.put("card_width_v1", true);
+                status.put("live_text_v1", true);
+                status.put("screen_wake_v1", backend.canWake());
                 status.put("chip_alt_v1", true);
                 status.put("chip_lit_v1", true);
                 if (backend.remoteKeysSupported()) status.put("remote_keys_v1", true);

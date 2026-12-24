@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
@@ -476,6 +477,47 @@ public static class AppAndWizardTests
         }
     }
 
+    private static async Task TestUpdateWaitsWhileBusyAsync(WebWizardOptions options, MockSdbdServer sdb,
+        MockHeraldHttpsServer receiver, DateTimeOffset start)
+    {
+        string file = Path.Combine(options.DataDir!, "automatic-updates.json");
+        string before = File.ReadAllText(file);
+        // The file as an installer without WaitingSince wrote it, and an installed version older than the release.
+        File.WriteAllText(file, Regex.Replace(before, ",\"WaitingSince\":[^,}]*", "")
+            .Replace("\"Version\":\"0.5.0\"", "\"Version\":\"0.4.12\"").Replace("\"Status\":\"current\"", "\"Status\":\"scheduled\""));
+        string enrolled = File.ReadAllText(file);
+        AssertTrue(!enrolled.Contains("WaitingSince") && enrolled.Contains("0.4.12"), "Old saved format");
+        await using var server = new WebWizardServer(options);
+        bool Installed() => sdb.PushedFiles.Keys.Any(key => key.EndsWith(".tpk", StringComparison.Ordinal));
+        async Task<JsonElement> Run(DateTimeOffset at, params bool?[] answers)
+        {
+            receiver.Busy.Clear();
+            foreach (var answer in answers) receiver.Busy.Enqueue(answer);
+            await server.Updates.RunDueAsync(at, default).ConfigureAwait(false);
+            return JsonDocument.Parse(File.ReadAllText(file)).RootElement[0];
+        }
+
+        start = start.AddDays(1);
+        var row = await Run(start, true).ConfigureAwait(false);
+        AssertEqual("waiting", row.GetProperty("Status").GetString(), "A card on the TV holds the update");
+        AssertEqual(start.AddMinutes(10).ToUnixTimeMilliseconds(), row.GetProperty("NextCheck").GetInt64(), "Look again in 10 minutes");
+        row = await Run(start.AddMinutes(10), false, true).ConfigureAwait(false);
+        AssertEqual("waiting", row.GetProperty("Status").GetString(), "A card that opens during the download still counts");
+        AssertEqual(start.ToUnixTimeMilliseconds(), row.GetProperty("WaitingSince").GetInt64(), "24 hours from the first wait");
+        AssertTrue(!Installed(), "Nothing uploaded while busy");
+        row = await Run(start.AddHours(24), true).ConfigureAwait(false);
+        AssertEqual("updated", row.GetProperty("Status").GetString(), "A page that never closes can't hold an update");
+        AssertTrue(Installed() && row.GetProperty("WaitingSince").ValueKind == JsonValueKind.Null, "Installed once, wait forgotten");
+
+        sdb.PushedFiles.Clear();
+        File.WriteAllText(file, enrolled);
+        await Run(start.AddDays(3), (bool?)null).ConfigureAwait(false);
+        AssertTrue(Installed(), "An older receiver without busy updates as before");
+        sdb.PushedFiles.Clear();
+        File.WriteAllText(file, before);
+        receiver.Busy.Clear();
+    }
+
     private static async Task TestAutomaticUpdatesAsync()
     {
         using var temp = new TempTestDir();
@@ -563,6 +605,7 @@ public static class AppAndWizardTests
         await server.Updates.RunDueAsync(now.AddDays(2), default);
         AssertEqual("current", await Status(), "Previous installed version prevents repeated installs on stale reports");
         AssertTrue(sdb.PushedFiles.IsEmpty, "Equal version skipped");
+        await TestUpdateWaitsWhileBusyAsync(options, sdb, receiver, now.AddDays(2.5)).ConfigureAwait(false);
         await using var missing = new MockHeraldHttpsServer("0.1.0");
         await using (var other = new WebWizardServer(options with { DefaultHeraldPort = missing.Port }))
         {
@@ -2263,6 +2306,8 @@ public static class AppAndWizardTests
         private readonly Task _loop;
         private readonly X509Certificate2 _cert;
         private readonly string _bodyJson;
+        /// <summary>One answer for each question, the last one stays. Null leaves the field out, like an older receiver.</summary>
+        public ConcurrentQueue<bool?> Busy { get; } = new();
 
         public int Port { get; }
         public string CertSha256Hex { get; }
@@ -2313,7 +2358,11 @@ public static class AppAndWizardTests
                         await ssl.AuthenticateAsServerAsync(_cert, false, SslProtocols.Tls12 | SslProtocols.Tls13, false).ConfigureAwait(false);
                         byte[] buf = new byte[2048];
                         _ = await ssl.ReadAsync(buf, _cts.Token).ConfigureAwait(false);
-                        byte[] payload = Encoding.UTF8.GetBytes(_bodyJson);
+                        bool? busy = null;
+                        if (!(Busy.Count > 1 ? Busy.TryDequeue(out busy) : Busy.TryPeek(out busy))) busy = null;
+                        string body = busy is { } shows
+                            ? _bodyJson[..^1] + (shows ? ",\"busy\":true}" : ",\"busy\":false}") : _bodyJson;
+                        byte[] payload = Encoding.UTF8.GetBytes(body);
                         string header = $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {payload.Length}\r\nConnection: close\r\n\r\n";
                         await ssl.WriteAsync(Encoding.ASCII.GetBytes(header)).ConfigureAwait(false);
                         await ssl.WriteAsync(payload).ConfigureAwait(false);

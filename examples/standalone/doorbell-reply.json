@@ -1,0 +1,146 @@
+[
+  {
+    "id": "f30c4dffd0009000",
+    "type": "tab",
+    "label": "Herald · Leave it",
+    "disabled": true,
+    "info": "Start with one TV. Set its MQTT broker in Herald. Edit the shared broker here and replace REPLACE_TV_ID on both MQTT nodes with that TV’s ID. Keep retain off. Enable this tab and deploy. Click Ring once. Select Leave it on the TV within 30 seconds. Debug should show the exact text you can route to a speaker later. Dismiss does nothing. The example only logs the reply. For a camera, see Build delivery card. Keep credentials out of the flow."
+  },
+  {
+    "id": "f30c4dffd0009001",
+    "z": "f30c4dffd0009000",
+    "type": "inject",
+    "name": "Ring",
+    "x": 100,
+    "y": 100,
+    "wires": [
+      [
+        "f30c4dffd0009002"
+      ]
+    ],
+    "once": false,
+    "repeat": "",
+    "onceDelay": 0.1,
+    "crontab": "",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "payload": "",
+    "payloadType": "date"
+  },
+  {
+    "id": "f30c4dffd0009002",
+    "z": "f30c4dffd0009000",
+    "type": "function",
+    "name": "Build delivery card",
+    "x": 330,
+    "y": 100,
+    "wires": [
+      [
+        "f30c4dffd0009003"
+      ]
+    ],
+    "func": "// Optional: replace the empty string with a stream the TV can play.\n// Do not use a URL supplied by the trigger or embed credentials.\nconst camera = \"\";\nconst id = \"delivery_\" + msg._msgid;\nconst card = {\n    id, title: \"Front door\", message: \"Package delivery\", category: \"doorbell\",\n    style: { duration: 30, sound: \"none\" },\n    buttons: [\n        {id: \"leave\", label: \"Leave it\"},\n        {id: \"dismiss\", label: \"Dismiss\", action: \"dismiss\"}\n    ]\n};\nif (camera) card.video = {url: camera};\nflow.set(\"delivery\", {id, until: Date.now() + 30000});\nreturn {payload: JSON.stringify(card), retain: false};\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": []
+  },
+  {
+    "id": "f30c4dffd0009003",
+    "z": "f30c4dffd0009000",
+    "type": "mqtt out",
+    "name": "TV · card",
+    "x": 600,
+    "y": 100,
+    "wires": [],
+    "broker": "f30c4dffd0009008",
+    "topic": "herald/REPLACE_TV_ID/cmd/card",
+    "qos": "0",
+    "retain": "false"
+  },
+  {
+    "id": "f30c4dffd0009004",
+    "z": "f30c4dffd0009000",
+    "type": "mqtt in",
+    "name": "TV · button",
+    "x": 120,
+    "y": 220,
+    "wires": [
+      [
+        "f30c4dffd0009005"
+      ]
+    ],
+    "broker": "f30c4dffd0009008",
+    "topic": "herald/REPLACE_TV_ID/button",
+    "qos": "0",
+    "datatype": "json",
+    "nl": false,
+    "rap": true,
+    "rh": 2,
+    "inputs": 0
+  },
+  {
+    "id": "f30c4dffd0009005",
+    "z": "f30c4dffd0009000",
+    "type": "function",
+    "name": "First valid reply only",
+    "x": 350,
+    "y": 220,
+    "wires": [
+      [
+        "f30c4dffd0009006"
+      ]
+    ],
+    "func": "const p = msg.payload;\nconst pending = flow.get(\"delivery\");\nif (msg.retain || !pending || !p || typeof p !== \"object\" ||\n    p.card !== pending.id || Date.now() >= pending.until) return null;\nif (p.event_type === \"dismissed\") {\n    flow.set(\"delivery\", null);\n    return null;\n}\nif (p.event_type !== \"button\" || p.button !== \"leave\") return null;\nflow.set(\"delivery\", null);\nreturn {payload: \"Please leave the package at the door. Thank you.\"};\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": []
+  },
+  {
+    "id": "f30c4dffd0009006",
+    "z": "f30c4dffd0009000",
+    "type": "debug",
+    "name": "Spoken text · preview only",
+    "x": 640,
+    "y": 220,
+    "wires": [],
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg"
+  },
+  {
+    "id": "f30c4dffd0009007",
+    "z": "f30c4dffd0009000",
+    "type": "comment",
+    "name": "Set your broker and TV ID on both purple nodes before enabling.",
+    "x": 310,
+    "y": 40,
+    "wires": [],
+    "info": "Click Ring. You can connect the reply to your own action after testing. Only the newest ring is active."
+  },
+  {
+    "id": "f30c4dffd0009008",
+    "type": "mqtt-broker",
+    "name": "Set your local broker",
+    "broker": "127.0.0.1",
+    "port": "1883",
+    "clientid": "",
+    "autoConnect": true,
+    "usetls": false,
+    "protocolVersion": "4",
+    "keepalive": "60",
+    "cleansession": true,
+    "autoUnsubscribe": true
+  }
+]

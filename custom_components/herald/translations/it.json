@@ -7,6 +7,9 @@
       },
       "speaker_volume": {
         "name": "Volume altoparlante"
+      },
+      "page_width": {
+        "name": "Larghezza di {page}"
       }
     },
     "switch": {
@@ -32,6 +35,20 @@
           "gaming": "Gioco",
           "guest": "Ospite",
           "night": "Notte"
+        }
+      },
+      "page_position": {
+        "name": "Posizione di {page}",
+        "state": {
+          "top_left": "In alto a sinistra",
+          "top": "In alto",
+          "top_right": "In alto a destra",
+          "left": "A sinistra",
+          "center": "Al centro",
+          "right": "A destra",
+          "bottom_left": "In basso a sinistra",
+          "bottom": "In basso",
+          "bottom_right": "In basso a destra"
         }
       }
     },
@@ -167,6 +184,22 @@
           "name": "Attesa massima",
           "description": "Solo per la consegna differita. Il valore predefinito è 300 secondi."
         },
+        "live_text": {
+          "name": "Testo in tempo reale",
+          "description": "Mostra l’ora o il tempo rimanente nel titolo e nel messaggio e li tiene aggiornati. Scrivi clock o remaining tra parentesi graffe nel punto desiderato."
+        },
+        "countdown_until": {
+          "name": "Conto alla rovescia fino a",
+          "description": "Richiede il testo in tempo reale. Inserisci data e ora, come 2026-12-24 18:00, o un timer attivo, come timer.dishwasher. Se lasci vuoto, il conto arriva alla chiusura della scheda."
+        },
+        "wake": {
+          "name": "Accendi la TV",
+          "description": "Accende prima la TV se è spenta. Poi resta accesa, a meno che tu non scelga anche Spegni la TV dopo."
+        },
+        "turn_off_after": {
+          "name": "Spegni la TV dopo",
+          "description": "Richiede Accendi la TV e una scheda che si chiude da sola. La TV si spegne solo se è stata accesa da questa azione e nessuno l’ha usata da allora. Se Herald non ne è sicuro, resta accesa. Le TV Android hanno bisogno dell’edizione Remote shortcut e di ADB, da configurare negli aggiornamenti app TV. Su Samsung e LG, Herald non vede ogni pressione del telecomando. LG si spegne solo dalla schermata Home e Samsung resta accesa."
+        },
         "webos_playback": {
           "name": "Modalità di riproduzione webOS",
           "description": "Sostituisce la preferenza salvata solo sulle TV LG webOS. Ignorata sulle altre TV."
@@ -270,6 +303,9 @@
     },
     "tour_busy": {
       "message": "Un altro aggiornamento dei tour telecamere è già in corso su questa TV. Attendi un momento e riprova."
+    },
+    "pages_unavailable": {
+      "message": "Al momento questa TV non può mostrare pagine web."
     }
   },
   "common": {
@@ -497,6 +533,8 @@
           "adb_remote": "Tasti del telecomando (ADB)",
           "webos_playback": "Riproduzione telecamera (webOS)",
           "lg_wake": "Avvia Herald su LG",
+          "pages": "Pagine web fissate",
+          "tv_power": "Accensione e spegnimento",
           "offline_warnings": "Avvisi offline"
         },
         "menu_option_descriptions": {
@@ -506,6 +544,8 @@
           "adb_recovery": "Riattiva i tasti tramite ADB.",
           "adb_remote": "Avvia automazioni insieme alla normale azione della TV.",
           "webos_playback": "Scegli Automatica, Proteggi la riproduzione in corso o Preferisci la qualità video.",
+          "pages": "Tieni una pagina web sullo schermo (Pro).",
+          "tv_power": "Accendi la TV per una scheda e spegnila dopo.",
           "offline_warnings": "Avvisa se questa TV smette di rispondere."
         }
       },
@@ -713,6 +753,51 @@
         },
         "submit": "Salva impostazioni"
       },
+      "pages": {
+        "title": "Pagine web fissate",
+        "description": "Tieni una pagina web su **{name}**, come un orologio, una mappa meteo o una dashboard. Con Pro puoi salvare fino a quattro pagine.\n\nOgni pagina ha un interruttore, una posizione e una larghezza nella pagina del dispositivo della TV. La maggior parte delle TV mostra una sola pagina alla volta. La TV non si accende mai per mostrarla.",
+        "menu_options": {
+          "pages_add": "Aggiungi una pagina",
+          "pages_edit": "Modifica una pagina",
+          "pages_remove": "Rimuovi una pagina",
+          "tv_settings": "Torna alle impostazioni TV"
+        }
+      },
+      "pages_add": {
+        "title": "Fissa una pagina web",
+        "data": {
+          "name": "Nome",
+          "url": "Indirizzo"
+        },
+        "data_description": {
+          "name": "Fino a 40 caratteri. L’interruttore della pagina riceve questo nome.",
+          "url": "Inizia con http o https. La TV apre la pagina senza i tuoi accessi. Non usare un indirizzo che contiene una password o un token di accesso."
+        }
+      },
+      "pages_edit": {
+        "title": "Scegli una pagina",
+        "data": {
+          "page": "Pagina"
+        }
+      },
+      "pages_change": {
+        "title": "Modifica questa pagina",
+        "data": {
+          "name": "Nome",
+          "url": "Indirizzo"
+        },
+        "data_description": {
+          "name": "Fino a 40 caratteri. L’interruttore della pagina riceve questo nome.",
+          "url": "Inizia con http o https. La TV apre la pagina senza i tuoi accessi. Non usare un indirizzo che contiene una password o un token di accesso."
+        }
+      },
+      "pages_remove": {
+        "title": "Rimuovi una pagina fissata",
+        "description": "L’interruttore, la posizione e la larghezza della pagina vengono rimossi. Se la pagina è sulla TV, si chiude.",
+        "data": {
+          "page": "Pagina"
+        }
+      },
       "lg_wake": {
         "title": "Avvia Herald su questa TV LG",
         "description": "LG non avvia Herald all’accensione della TV. Se **{name}** è configurata anche nell’integrazione LG webOS TV di Home Assistant, Home Assistant può aprire Herald in modo discreto quando la TV è accesa e Herald non risponde. Sullo schermo non compare nulla. La TV deve avere Herald 0.2.5 o successivo.",
@@ -723,6 +808,19 @@
         "data_description": {
           "lg_wake_enabled": "Home Assistant prova fino a tre volte a ogni accensione della TV.",
           "lg_wake_entity": "Lascia vuoto per usare la TV LG allo stesso indirizzo. Scegline una se Home Assistant non riesce ad abbinarla."
+        },
+        "submit": "Salva impostazioni"
+      },
+      "tv_power": {
+        "title": "Accensione e spegnimento",
+        "description": "Una scheda o un monitor telecamera può accendere **{name}** quando l’azione lo richiede. Le TV Android con una versione recente di Herald lo fanno da sole in standby. Per le altre, Home Assistant usa l’entità della TV o un pacchetto di rete al suo indirizzo MAC. Per spegnere una TV Android dopo una scheda serve anche ADB, da configurare negli aggiornamenti app TV.",
+        "data": {
+          "tv_power_entity": "Entità della TV",
+          "tv_power_mac": "Indirizzo MAC"
+        },
+        "data_description": {
+          "tv_power_entity": "Lascia vuoto per usare la TV allo stesso indirizzo. Scegline una se Home Assistant non riesce ad abbinarla.",
+          "tv_power_mac": "Usato quando l’entità non può accendere la TV, per esempio 00:00:5E:00:53:01. Lascia vuoto per usare l’indirizzo che Home Assistant conosce."
         },
         "submit": "Salva impostazioni"
       },
@@ -1326,6 +1424,7 @@
       "design_update_typography": "Aggiorna Herald sulla TV per regolare i singoli testi o usa la versione gratuita in Studio.",
       "design_update_icons": "Per icone sempre visibili negli angoli installa Herald 0.8.0 o successivo sulla TV o scegli «When focused» in Studio.",
       "design_update_stops": "Aggiorna Herald sulla TV per personalizzare i punti del gradiente o scegli «Reset stops» in Studio.",
+      "design_update_look": "Aggiorna Herald sulla TV per usare una larghezza esatta della scheda o i bordi dei pulsanti, oppure ripristina i valori predefiniti in Studio.",
       "design_pro": "Attiva Pro sulla TV o scegli «Use Free settings» in Design Studio.",
       "confirm_design": "Verifica TV e design, poi spunta la casella.",
       "design_entities": "Scegli un’entità supportata diversa per ciascun comando.",
@@ -1353,6 +1452,13 @@
       "shortcuts_paused": "Le scorciatoie del telecomando sono in pausa. Disattiva «Pause remote shortcuts» sulla TV o in Home Assistant e riprova.",
       "learning": "La TV attende già un tasto. Riprova tra poco.",
       "tv_unreachable": "Herald non risponde. Verifica che la TV sia accesa e la ricezione attiva, poi riprova.",
+      "page_name": "Usa una sola riga di massimo 40 caratteri.",
+      "page_name_taken": "Un’altra pagina di questa TV ha già questo nome.",
+      "page_url": "Inserisci un indirizzo web completo che inizia con http o https.",
+      "pages_full": "Questa TV ha già quattro pagine. Rimuovine prima una.",
+      "pages_pro": "Le pagine web fissate richiedono Herald Pro su questa TV.",
+      "pages_update": "Aggiorna l’app TV per fissare pagine web.",
+      "pages_no_web": "Questa TV non può mostrare pagine web.",
       "monitor_id": "Usa da 1 a 64 lettere, cifre, trattini bassi, punti o trattini. Non iniziare con un punto.",
       "monitor_sensor": "Scegli un sensore binario per ogni telecamera.",
       "monitor_duplicate": "Scegli un’entità diversa per la seconda telecamera o il secondo sensore.",
@@ -1382,7 +1488,8 @@
       "tour_wall_preload": "I tour a mosaico supportano solo il precaricamento Su richiesta.",
       "tour_duplicate_camera": "Scegli ciascuna telecamera una sola volta.",
       "tour_confirm": "Seleziona la casella di conferma per eliminare questo tour telecamere.",
-      "webos_only": "Le impostazioni di riproduzione telecamera webOS si applicano solo alle TV LG webOS."
+      "webos_only": "Le impostazioni di riproduzione telecamera webOS si applicano solo alle TV LG webOS.",
+      "invalid_mac": "Inserisci l’indirizzo MAC della TV, per esempio 00:00:5E:00:53:01."
     }
   },
   "issues": {

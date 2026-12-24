@@ -7,6 +7,9 @@
       },
       "speaker_volume": {
         "name": "Volumen del altavoz"
+      },
+      "page_width": {
+        "name": "Ancho de {page}"
       }
     },
     "switch": {
@@ -32,6 +35,20 @@
           "gaming": "Juegos",
           "guest": "Invitado",
           "night": "Noche"
+        }
+      },
+      "page_position": {
+        "name": "Posición de {page}",
+        "state": {
+          "top_left": "Arriba a la izquierda",
+          "top": "Arriba",
+          "top_right": "Arriba a la derecha",
+          "left": "Izquierda",
+          "center": "Centro",
+          "right": "Derecha",
+          "bottom_left": "Abajo a la izquierda",
+          "bottom": "Abajo",
+          "bottom_right": "Abajo a la derecha"
         }
       }
     },
@@ -167,6 +184,22 @@
           "name": "Espera máxima",
           "description": "Solo para la entrega diferida. El valor predeterminado es de 300 segundos."
         },
+        "live_text": {
+          "name": "Texto en vivo",
+          "description": "Muestra la hora o el tiempo restante en el título y el mensaje, y los mantiene al día. Escribe clock o remaining entre llaves donde quieras que aparezcan."
+        },
+        "countdown_until": {
+          "name": "Cuenta atrás hasta",
+          "description": "Requiere texto en vivo. Escribe una fecha y hora, como 2026-12-24 18:00, o un temporizador en marcha, como timer.dishwasher. Si lo dejas vacío, cuenta hasta que se cierra la tarjeta."
+        },
+        "wake": {
+          "name": "Encender el televisor",
+          "description": "Enciende primero el televisor si está apagado. Después se queda encendido, salvo que elijas también Apagar el televisor después."
+        },
+        "turn_off_after": {
+          "name": "Apagar el televisor después",
+          "description": "Necesita Encender el televisor y una tarjeta que se cierre sola. El televisor solo se apaga si esta acción lo encendió y nadie lo ha usado desde entonces. Si Herald no está seguro, se queda encendido. Los televisores Android necesitan la edición Remote shortcut y ADB, que se configura en las actualizaciones de la aplicación del televisor. En Samsung y LG, Herald no ve todas las pulsaciones del mando. LG solo se apaga desde su pantalla de inicio y Samsung se queda encendido."
+        },
         "webos_playback": {
           "name": "Modo de reproducción webOS",
           "description": "Anula la preferencia de reproducción guardada solo en televisores LG webOS. Se ignora en otros televisores."
@@ -270,6 +303,9 @@
     },
     "tour_busy": {
       "message": "Ya hay otra actualización de recorridos de cámaras en curso en este televisor. Espera un momento e inténtalo de nuevo."
+    },
+    "pages_unavailable": {
+      "message": "Este televisor no puede mostrar páginas web en este momento."
     }
   },
   "common": {
@@ -497,6 +533,8 @@
           "adb_remote": "Botones del mando (ADB)",
           "webos_playback": "Reproducción de cámara (webOS)",
           "lg_wake": "Iniciar Herald en LG",
+          "pages": "Páginas web fijadas",
+          "tv_power": "Encendido y apagado",
           "offline_warnings": "Avisos de desconexión"
         },
         "menu_option_descriptions": {
@@ -506,6 +544,8 @@
           "adb_recovery": "Vuelve a activar los botones del mando mediante ADB.",
           "adb_remote": "Ejecuta automatizaciones junto con la acción normal del televisor.",
           "webos_playback": "Elige Automático, Proteger la reproducción actual o Preferir calidad de vídeo.",
+          "pages": "Mantén una página web en pantalla (Pro).",
+          "tv_power": "Enciende el televisor para una tarjeta y apágalo después.",
           "offline_warnings": "Avisar cuando este televisor deje de responder."
         }
       },
@@ -713,6 +753,51 @@
         },
         "submit": "Guardar ajustes"
       },
+      "pages": {
+        "title": "Páginas web fijadas",
+        "description": "Mantén una página web en **{name}**, como un reloj, un mapa del tiempo o un panel. Con Pro puedes guardar hasta cuatro páginas.\n\nCada página tiene un interruptor, una posición y un ancho en la página del dispositivo del televisor. La mayoría de los televisores muestran una sola página a la vez. El televisor nunca se enciende para mostrarla.",
+        "menu_options": {
+          "pages_add": "Añadir una página",
+          "pages_edit": "Cambiar una página",
+          "pages_remove": "Eliminar una página",
+          "tv_settings": "Volver a los ajustes del televisor"
+        }
+      },
+      "pages_add": {
+        "title": "Fijar una página web",
+        "data": {
+          "name": "Nombre",
+          "url": "Dirección"
+        },
+        "data_description": {
+          "name": "Hasta 40 caracteres. El interruptor de la página recibe este nombre.",
+          "url": "Empieza por http o https. El televisor abre la página sin tus inicios de sesión. No uses una dirección que contenga una contraseña o un token de acceso."
+        }
+      },
+      "pages_edit": {
+        "title": "Elegir una página",
+        "data": {
+          "page": "Página"
+        }
+      },
+      "pages_change": {
+        "title": "Cambiar esta página",
+        "data": {
+          "name": "Nombre",
+          "url": "Dirección"
+        },
+        "data_description": {
+          "name": "Hasta 40 caracteres. El interruptor de la página recibe este nombre.",
+          "url": "Empieza por http o https. El televisor abre la página sin tus inicios de sesión. No uses una dirección que contenga una contraseña o un token de acceso."
+        }
+      },
+      "pages_remove": {
+        "title": "Eliminar una página fijada",
+        "description": "Se eliminan el interruptor, la posición y el ancho de la página. Si la página está en el televisor, se cierra.",
+        "data": {
+          "page": "Página"
+        }
+      },
       "lg_wake": {
         "title": "Iniciar Herald en este televisor LG",
         "description": "LG no inicia Herald al encender el televisor. Si **{name}** también está configurado en la integración LG webOS TV de Home Assistant, Home Assistant puede abrir Herald discretamente cuando el televisor esté encendido y Herald no responda. No aparece nada en pantalla. El televisor necesita Herald 0.2.5 o posterior.",
@@ -723,6 +808,19 @@
         "data_description": {
           "lg_wake_enabled": "Home Assistant lo intenta hasta tres veces cada vez que se enciende el televisor.",
           "lg_wake_entity": "Déjalo vacío para usar el televisor LG con la misma dirección. Elige uno si Home Assistant no logra identificarlo."
+        },
+        "submit": "Guardar ajustes"
+      },
+      "tv_power": {
+        "title": "Encendido y apagado",
+        "description": "Una tarjeta o un monitor de cámara puede encender **{name}** cuando la acción lo pide. Los televisores Android con una versión actual de Herald lo hacen por sí mismos en reposo. Con los demás, Home Assistant usa la entidad del televisor o un paquete de red a su dirección MAC. Para apagar un televisor Android después de una tarjeta también hace falta ADB, que se configura en las actualizaciones de la aplicación del televisor.",
+        "data": {
+          "tv_power_entity": "Entidad del televisor",
+          "tv_power_mac": "Dirección MAC"
+        },
+        "data_description": {
+          "tv_power_entity": "Déjalo vacío para usar el televisor con la misma dirección. Elige uno si Home Assistant no logra identificarlo.",
+          "tv_power_mac": "Se usa cuando la entidad no puede encender el televisor, por ejemplo 00:00:5E:00:53:01. Déjalo vacío para usar la dirección que Home Assistant conoce."
         },
         "submit": "Guardar ajustes"
       },
@@ -1326,6 +1424,7 @@
       "design_update_typography": "Actualiza Herald en el televisor para personalizar cada texto o usa la versión gratuita de este diseño en Studio.",
       "design_update_icons": "Actualiza Herald en el televisor a la versión 0.8.0 o posterior para mantener visibles los iconos de las esquinas o elige When focused en Studio.",
       "design_update_stops": "Actualiza Herald en el televisor para personalizar los puntos del degradado o elige Reset stops en Studio.",
+      "design_update_look": "Actualiza Herald en el televisor para usar un ancho exacto de tarjeta o bordes en los botones, o restablece esos valores en Studio.",
       "design_pro": "Activa Pro en este televisor o elige Use Free settings en Design Studio.",
       "confirm_design": "Comprueba el televisor y el diseño y marca la casilla de confirmación.",
       "design_entities": "Elige una entidad compatible distinta para cada control.",
@@ -1353,6 +1452,13 @@
       "shortcuts_paused": "Los accesos directos del mando están en pausa. Desactiva «Pause remote shortcuts» en el televisor o en Home Assistant y vuelve a intentarlo.",
       "learning": "El televisor ya está esperando que pulses un botón. Vuelve a intentarlo en un momento.",
       "tv_unreachable": "No se puede conectar con Herald. Comprueba que el televisor esté encendido y que Herald esté recibiendo y vuelve a intentarlo.",
+      "page_name": "Usa una sola línea de hasta 40 caracteres.",
+      "page_name_taken": "Otra página de este televisor ya tiene este nombre.",
+      "page_url": "Introduce una dirección web completa que empiece por http o https.",
+      "pages_full": "Este televisor ya tiene cuatro páginas. Elimina una primero.",
+      "pages_pro": "Las páginas web fijadas requieren Herald Pro en este televisor.",
+      "pages_update": "Actualiza la aplicación del televisor para fijar páginas web.",
+      "pages_no_web": "Este televisor no puede mostrar páginas web.",
       "monitor_id": "Usa de 1 a 64 letras, números, guiones bajos, puntos o guiones. No empieces con un punto.",
       "monitor_sensor": "Elige un sensor binario para cada cámara.",
       "monitor_duplicate": "Elige una entidad distinta para la segunda cámara o el segundo sensor.",
@@ -1382,7 +1488,8 @@
       "tour_wall_preload": "Los recorridos en muro solo admiten la precarga Bajo demanda.",
       "tour_duplicate_camera": "Elige cada cámara una sola vez.",
       "tour_confirm": "Marca la casilla de confirmación para eliminar este recorrido de cámaras.",
-      "webos_only": "Los ajustes de reproducción de cámara de webOS solo se aplican a televisores LG webOS."
+      "webos_only": "Los ajustes de reproducción de cámara de webOS solo se aplican a televisores LG webOS.",
+      "invalid_mac": "Introduce la dirección MAC del televisor, por ejemplo 00:00:5E:00:53:01."
     }
   },
   "issues": {

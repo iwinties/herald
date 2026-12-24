@@ -2,10 +2,11 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.start import async_at_started
 
 from .client import ApiError, HeraldClient, valid_pin
 from .const import DOMAIN, PLATFORMS, SPEAKERS
-from . import adb_remote, lg_wake, panels, pro, push_stream, usage, webrtc
+from . import adb_remote, lg_wake, pages, panels, pro, push_stream, usage, webrtc
 from .coordinator import Box, offline_warnings_enabled
 from .preview import PreviewView
 from .quick_controls import QuickControls, owned_store_for
@@ -67,6 +68,7 @@ async def async_setup_entry(hass, entry):
         raise ConfigEntryNotReady(exc.error) from None
     box.register_device()
     entry.runtime_data = box
+    await box.pages.async_load()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     hass.data[DOMAIN]["boxes"][box.device_id] = box
     update_snapshots(hass)
@@ -76,8 +78,12 @@ async def async_setup_entry(hass, entry):
     box.quick_controls = QuickControls(hass, box)
     await pro.async_sync_box_on_start(hass, box)
     await box.quick_controls.async_start()
+    await box.pages.async_reconcile()
     box.adb_remote = adb_remote.setup(box)
     entry.async_on_unload(entry.add_update_listener(_options_updated))
+    # The integration that knows the TV's own device may load after this one.
+    entry.async_on_unload(async_at_started(hass, box.link_device))
+    entry.async_on_unload(box.power.listen)
     entry.async_create_background_task(
         hass, usage.tracker(hass).async_record_setup(), "Herald usage setup"
     )
@@ -88,6 +94,7 @@ async def _options_updated(hass, entry):
     if entry.unique_id == SPEAKERS:
         return
     box = entry.runtime_data
+    box.link_device()
     box.async_update_listeners()
     if not offline_warnings_enabled(entry):
         ir.async_delete_issue(hass, DOMAIN, box.issue_id())
@@ -96,6 +103,7 @@ async def _options_updated(hass, entry):
         box._check_overlay(box.data)
         box._check_shortcut(box.data)
         box._check_tv_grants(box.data)
+    await box.pages.async_options_updated()
     tour_save = getattr(box, "tours", None) and box.tours.internal_update()
     if getattr(box, "quick_controls", None) and not box.quick_controls.panels.internal_update() and not tour_save:
         await box.quick_controls.async_reload()
@@ -121,6 +129,7 @@ async def async_unload_entry(hass, entry):
             box.adb_remote.stop()
         if getattr(box, "tours", None):
             await box.tours.stop()
+        box.pages.stop()
         await box.viewing.stop()
         await webrtc.shutdown(box)
         await push_stream.shutdown(box)
@@ -148,6 +157,7 @@ async def async_remove_entry(hass, entry):
     except Exception:
         pass
     await pro.async_forget_device_opt_outs(hass, opt_out_ids)
+    await pages.async_forget(hass, entry)
     store = owned_store_for(hass, entry.entry_id)
     transition = panels.journal(hass, entry.entry_id)
     try:

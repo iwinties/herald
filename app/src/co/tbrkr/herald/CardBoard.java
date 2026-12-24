@@ -30,6 +30,8 @@ final class CardBoard {
         long turn;
         String state, reason;
         long spaceUntil, retryAt;
+        /** Monotonic ms until which this card waits for the screen it asked for; 0 without a wake. */
+        long wakeUntil;
         Style appearance;
         long deadline, position, minimumDurationMs, waitUntil, audioHoldUntil;
         boolean quietFallback;
@@ -83,6 +85,7 @@ final class CardBoard {
             audioHoldUntil = e.audioHoldUntil;
             spaceUntil = e.spaceUntil;
             retryAt = e.retryAt;
+            wakeUntil = e.wakeUntil;
             quietFallback = e.quietFallback;
             attached = e.attached;
             expanded = e.expanded;
@@ -222,7 +225,7 @@ final class CardBoard {
     }
 
     private CardSpec anonymous(CardSpec spec) {
-        CardSpec copy = new CardSpec(Json.fields("id", spec.id, "title", "Private alert", "priority", spec.priority,
+        CardSpec copy = new CardSpec(Json.fields("id", spec.id, "title", "Private alert", "priority", spec.priority, "wake", spec.wake,
                 "style", Json.fields("duration", 5, "focus", "never", "sound", "none", "label", "none",
                         "size", "small", "placement", "top_right")), settings, spec.phoneReply);
         copy.redacted = true;
@@ -568,6 +571,7 @@ final class CardBoard {
             e.expanded = false;
             e.userExpanded = false;
         }
+        if ((night || compact) && !"auto".equals(s.get("width"))) patch.put("width", LookFields.smaller(s.get("width")));
         if (gaming) patch.put("corner", "pill");
         e.spec.forceMute = guest() || pill(e) || silent(e.spec, false) || (e.monitor != null && e.monitor.isTour());
         if (e.spec.forceMute) patch.putAll(Json.fields("audio_focus", "none", "sound", "none",
@@ -694,7 +698,16 @@ final class CardBoard {
 
     private String eligibility(Entry e, boolean screenOn) {
         if (guest() && sensitive(e.spec)) return "privacy";
-        if (!screenOn) return e.spec.sticky() ? "waiting" : "screen_off";
+        if (!screenOn) {
+            // Only a card that would really show may turn the TV on.
+            if (e.spec.wake && !e.spec.deferred() && backend.canWake() && "showing".equals(eligibility(e, true))) {
+                e.wakeUntil = viewing.elapsed() + WAKE_WAIT_MS;
+                return "waiting";
+            }
+            return e.spec.sticky() ? "waiting" : "screen_off";
+        }
+        // The screen is on. If someone turns it off now, this card must not turn it on again.
+        e.wakeUntil = 0;
         Map<String, Object> s = e.spec.style.fields;
         boolean night = night(settings.display(), clock.getAsLong());
         if (e.spec.rank() < 3) {
@@ -706,6 +719,26 @@ final class CardBoard {
         }
         appearance(e);
         return "showing";
+    }
+
+    private static final long WAKE_WAIT_MS = 15_000, WAKE_AGAIN_MS = 10_000;
+    private long lastWake = Long.MIN_VALUE;
+
+    /** One start serves every card that waits for the screen. A start that did nothing is repeated once. */
+    private void wake() {
+        if (interactive) return;
+        long now = viewing.elapsed();
+        boolean asked = false;
+        for (Entry e : in("waiting")) {
+            if (e.wakeUntil == 0) continue;
+            if (now < e.wakeUntil) { asked = true; continue; }
+            e.wakeUntil = 0;
+            // A card that stays open keeps waiting for the screen, as without a wake.
+            if (!e.spec.sticky()) finish(e, "skipped", "screen_off");
+        }
+        if (!asked || lastWake != Long.MIN_VALUE && now - lastWake < WAKE_AGAIN_MS) return;
+        lastWake = now;
+        backend.wake();
     }
 
     private static String smaller(Object value) {
@@ -920,6 +953,7 @@ final class CardBoard {
             view.put(id, admitted);
             changes.add(() -> {
                 active.put(id, admitted);
+                wake();
                 if ("showing".equals(admitted.state) && (admitted.waitUntil > 0 || admitted.spaceUntil > 0) && admitted.spec.image != null
                         && !admitted.spec.image.containsKey("icon")) display.loadImage(admitted.spec);
                 if (cameraOrder == admitted.order) {
@@ -1245,6 +1279,13 @@ final class CardBoard {
     }
     synchronized boolean interruptsSettings() {
         if (guest() || hudOpen || hudPaused) return true;
+        for (Entry e : active.values()) if (!"hidden".equals(e.state)) return true;
+        return false;
+    }
+
+    /** An update now would cut off something Herald shows or plays. Public in /v1/info: never other apps or the screen. */
+    synchronized boolean busy() {
+        if (hudOpen || backend.pairingVisible() || backend.audioBusy()) return true;
         for (Entry e : active.values()) if (!"hidden".equals(e.state)) return true;
         return false;
     }
@@ -2098,6 +2139,7 @@ final class CardBoard {
         if (panels != null && panels.reconcile()) changed();
         // A request may reach the service before delivery of the screen broadcast.
         screen(backend.screenOn());
+        wake();
         expire();
         if (tours != null) tours.tick(this);
         rotate();

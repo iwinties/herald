@@ -4,8 +4,10 @@ import logging
 import time
 from datetime import timedelta
 
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.core import callback
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
@@ -17,7 +19,7 @@ from homeassistant.helpers.update_coordinator import (
 from homeassistant.util import dt
 
 from .client import RETRYABLE, ApiError, HeraldClient
-from . import allowances, adb_remote, button_receipts, camera_actions, camera_health, const, lg_wake, pro, push_stream, tours, viewing, webos_playback, webrtc
+from . import allowances, adb_remote, button_receipts, camera_actions, camera_health, const, lg_wake, pages, pro, push_stream, tours, tv_power, viewing, webos_playback, webrtc
 from .const import DOMAIN
 from .diagnostics import receiver_status, visible_tv
 from .monitor_setup import MonitorReport
@@ -142,6 +144,7 @@ class Box(DataUpdateCoordinator):
         self._adb_restart_at = None
         self._adb_restart_task = None
         self.adb_remote = adb_remote.Monitor(self)
+        self.power = tv_power.TvPower(self)
         self.webrtc = webrtc.tokens()
         self.webrtc_stats = webrtc.stats()
         self.webrtc_store = webrtc.store_for(hass, entry.unique_id)
@@ -188,6 +191,7 @@ class Box(DataUpdateCoordinator):
         self._last_pro = None
         self.viewing = viewing.Publisher(self)
         self.tours = tours.Tours(self)
+        self.pages = pages.Pages(self)
 
     def clear_receiver_diagnostics(self):
         self.last_receiver_diagnostics = None
@@ -668,6 +672,13 @@ class Box(DataUpdateCoordinator):
             self.async_set_updated_data(snapshot)
         return allowances.usable(self)
 
+    @callback
+    def note_tv(self, values):
+        """Show what the TV just confirmed. The next status check replaces it."""
+        tv = self.data.get("tv")
+        self.data = {**self.data, "tv": {**(tv if isinstance(tv, dict) else {}), **values}}
+        self.async_update_listeners()
+
     async def probe_connection(self):
         """Share concurrent checks. A cancelled automation cannot cancel another check."""
         if self._probe_task is None or self._probe_task.done():
@@ -962,6 +973,7 @@ class Box(DataUpdateCoordinator):
                         await self.quick_controls.panels.reconnect()
                         await self.quick_controls.async_retry_dirty()
                         last_dirty_retry = time.monotonic()
+                    await self.pages.async_reconcile()
                     reconcile_due = False
                 else:
                     if pro_retry_at > 0.0 and time.monotonic() >= pro_retry_at:
@@ -974,6 +986,7 @@ class Box(DataUpdateCoordinator):
                     ):
                         await self.quick_controls.async_retry_dirty()
                         last_dirty_retry = time.monotonic()
+                    await self.pages.async_retry()
                 delay = 5
             except ConfigEntryAuthFailed:
                 return
@@ -1050,6 +1063,7 @@ class Box(DataUpdateCoordinator):
                 camera_health.on_card_media(self.hass, self, event)
             elif kind in ("card.ended", "card.skipped"):
                 webos_playback.on_card_terminal(self, event)
+                self.pages.on_card_gone(event.get("id"))
             if "camera" in event:
                 if event["seq"] > data.get("event_seq", 0):
                     data["last_camera"] = event["camera"]
@@ -1150,6 +1164,25 @@ class Box(DataUpdateCoordinator):
             manufacturer="Herald",
         )
         self.device_id = device.id
+        self.link_device()
+
+    @callback
+    def link_device(self, _hass=None):
+        """Show the TV's own device under Connected via. The two devices stay separate."""
+        registry = dr.async_get(self.hass)
+        entity_id = tv_power.linked_entity(self.hass, self.entry)
+        self.power.listen(entity_id)
+        linked = er.async_get(self.hass).async_get(entity_id) if entity_id else None
+        via = linked.device_id if linked else None
+        if via == self.device_id or via and registry.async_get(via) is None:
+            via = None
+        device = registry.async_get(self.device_id)
+        if device is None or device.via_device_id == via:
+            return
+        try:
+            registry.async_update_device(self.device_id, via_device_id=via)
+        except HomeAssistantError as exc:
+            _LOGGER.debug("Herald on %s: could not link the TV's device (%s)", self.entry.title, exc)
 
 
 class BoxEntity(CoordinatorEntity):

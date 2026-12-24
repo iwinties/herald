@@ -1,0 +1,38 @@
+POWER MANAGER (dumpsys power)
+
+Power Manager State:
+  mDirty=0x0
+  mWakefulness=Asleep
+  mWakefulnessChanging=false
+  mIsPowered=true
+  mPlugType=1
+  mBatteryLevel=100
+  mStayOn=false
+  mBootCompleted=true
+  mSystemReady=true
+  mWakeLockSummary=0x0
+  mNotifyLongScheduled=(none)
+  mUserActivitySummary=0x1
+  mRequestWaitForNegativeProximity=false
+  mSandmanScheduled=false
+  mLastWakeTime=9000000 (42000 ms ago)
+  mLastSleepTime=9039000 (3000 ms ago)
+  mLastUserActivityTime=9000003 (41997 ms ago)
+  mLastUserActivityTimeNoChangeLights=0 (9042000 ms ago)
+  mLastInteractivePowerHintTime=9000000 (42000 ms ago)
+  mLastScreenBrightnessBoostTime=0 (9042000 ms ago)
+  mScreenBrightnessBoostInProgress=false
+  mDisplayReady=true
+
+Settings and Configuration:
+  mDreamsSupportedConfig=true
+  mScreenOffTimeoutSetting=600000
+  mSleepTimeoutSetting=-1
+
+UID states (changing=false changeCount=0):
+  UID 1000: ACTIVE  count=0 state=0
+
+Wake Locks: size=0
+
+Suspend Blockers: size=1
+  PowerManagerService.Display: ref count=1

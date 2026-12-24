@@ -1,0 +1,968 @@
+POWER MANAGER (dumpsys power)
+
+Power Manager State:
+  Settings power_manager_constants:
+    no_cached_wake_locks=true
+  mDirty=0x0
+  mWakefulness=Awake
+  mWakefulnessChanging=false
+  mIsPowered=true
+  mPlugType=1
+  mBatteryLevel=0
+  mDreamsBatteryLevelDrain=0
+  mDockState=0
+  mStayOn=true
+  mProximityPositive=false
+  mBootCompleted=true
+  mSystemReady=true
+  mEnhancedDischargeTimeElapsed=0
+  mLastEnhancedDischargeTimeUpdatedElapsed=0
+  mEnhancedDischargePredictionIsPersonalized=false
+  mUseAutoSuspend=true
+  mHalAutoSuspendModeEnabled=false
+  mHalInteractiveModeEnabled=true
+  mWakeLockSummary=0x0
+  mNotifyLongScheduled=(none)
+  mNotifyLongDispatched=-314ms
+  mNotifyLongNextCheck=(none)
+  mRequestWaitForNegativeProximity=false
+  mInterceptedPowerKeyForProximity=false
+  mSandmanScheduled=false
+  mBatteryLevelLow=false
+  mLightDeviceIdleMode=false
+  mDeviceIdleMode=false
+  mDeviceIdleWhitelist=[2000, 10022, 10027, 10043, 10052, 10077, 10085]
+  mDeviceIdleTempWhitelist=[1000, 10050, 10088]
+  mLowPowerStandbyActive=false
+  mLastWakeTime=0 (336485 ms ago)
+  mLastSleepTime=0 (336485 ms ago)
+  mLastSleepReason=application
+  mLastGlobalWakeTimeRealtime=0 (336485 ms ago)
+  mLastGlobalSleepTimeRealtime=0 (336485 ms ago)
+  mLastInteractivePowerHintTime=332963 (3522 ms ago)
+  mLastScreenBrightnessBoostTime=0 (336485 ms ago)
+  mScreenBrightnessBoostInProgress=false
+  mHoldingWakeLockSuspendBlocker=false
+  mHoldingDisplaySuspendBlocker=true
+  mLastFlipTime=0
+  mIsFaceDown=false
+
+Settings and Configuration:
+  mDecoupleHalAutoSuspendModeFromDisplayConfig=false
+  mDecoupleHalInteractiveModeFromDisplayConfig=false
+  mWakeUpWhenPluggedOrUnpluggedConfig=false
+  mWakeUpWhenPluggedOrUnpluggedInTheaterModeConfig=false
+  mTheaterModeEnabled=false
+  mKeepDreamingWhenUnplugging=false
+  mSuspendWhenScreenOffDueToProximityConfig=false
+  mDreamsSupportedConfig=true
+  mDreamsEnabledByDefaultConfig=true
+  mDreamsActivatedOnSleepByDefaultConfig=false
+  mDreamsActivatedOnDockByDefaultConfig=true
+  mDreamsActivatedWhilePosturedByDefaultConfig=false
+  mDreamsEnabledOnBatteryConfig=false
+  mDreamsBatteryLevelMinimumWhenPoweredConfig=-1
+  mDreamsBatteryLevelMinimumWhenNotPoweredConfig=15
+  mDreamsBatteryLevelDrainCutoffConfig=5
+  mDreamsEnabledSetting=true
+  mDreamsActivateOnSleepSetting=false
+  mDreamsActivateOnDockSetting=true
+  mDreamsActivateWhilePosturedSetting=false
+  mDozeAfterScreenOff=true
+  mBrightWhenDozingConfig=false
+  mMinimumScreenOffTimeoutConfig=10000
+  mMaximumScreenDimDurationConfig=7000
+  mMaximumScreenDimRatioConfig=0.20000005
+  mAttentiveTimeoutConfig=-1
+  mAttentiveTimeoutSetting=-1
+  mAttentiveWarningDurationConfig=30000
+  mScreenOffTimeoutSetting=2147483647
+  mSleepTimeoutSetting=86400000
+  mMaximumScreenOffTimeoutFromDeviceAdmin=9223372036854775807 (enforced=false)
+  mStayOnWhilePluggedInSetting=1
+  mUserActivityTimeoutOverrideFromWindowManager=-1
+  mUserInactiveOverrideFromWindowManager=false
+  mDozeScreenStateOverrideFromDreamManager=0
+  mDrawWakeLockOverrideFromSidekick=false
+  mDozeScreenBrightnessOverrideFromDreamManager=-1
+  mUseNormalBrightnessForDoze=false
+  mScreenBrightnessMinimum=0.035433073
+  mScreenBrightnessMaximum=1.0
+  mScreenBrightnessDefault=0.39763778
+  mDoubleTapWakeEnabled=false
+  mForegroundProfile=0
+  mUserId=0
+
+Attentive timeout: -1 ms
+Sleep timeout: 86400000 ms
+Screen off timeout: 86400000 ms
+Screen dim duration: 7000 ms
+
+UID states (changing=false changed=false):
+  UID 1000:   ACTIVE  count=0 state=0
+  UID 1002:   ACTIVE  count=0 state=0
+  UID 1068:   ACTIVE  count=0 state=0
+  UID 1073:   ACTIVE  count=0 state=0
+  UID 2000: INACTIVE  count=0 state=19
+  UID u0a22: INACTIVE  count=0 state=19
+  UID u0a24: INACTIVE  count=0 state=19
+  UID u0a25: INACTIVE  count=0 state=19
+  UID u0a27: INACTIVE  count=0 state=19
+  UID u0a28: INACTIVE  count=0 state=19
+  UID u0a30:   ACTIVE  count=0 state=3
+  UID u0a32: INACTIVE  count=0 state=19
+  UID u0a43:   ACTIVE  count=0 state=4
+  UID u0a44:   ACTIVE  count=0 state=2
+  UID u0a45:   ACTIVE  count=0 state=3
+  UID u0a46: INACTIVE  count=0 state=19
+  UID u0a49: INACTIVE  count=0 state=19
+  UID u0a50:   ACTIVE  count=0 state=19
+  UID u0a52:   ACTIVE  count=0 state=3
+  UID u0a55: INACTIVE  count=0 state=19
+  UID u0a57:   ACTIVE  count=0 state=5
+  UID u0a58: INACTIVE  count=0 state=19
+  UID u0a59:   ACTIVE  count=0 state=7
+  UID u0a62:   ACTIVE  count=0 state=0
+  UID u0a69:   ACTIVE  count=0 state=3
+  UID u0a76:   ACTIVE  count=0 state=6
+  UID u0a77: INACTIVE  count=0 state=19
+  UID u0a78:   ACTIVE  count=0 state=19
+  UID u0a80: INACTIVE  count=0 state=19
+  UID u0a81:   ACTIVE  count=0 state=0
+  UID u0a83: INACTIVE  count=0 state=19
+  UID u0a84: INACTIVE  count=0 state=19
+  UID u0a85: INACTIVE  count=0 state=19
+  UID u0a88:   ACTIVE  count=0 state=4
+
+Looper state:
+  Looper (PowerManagerService, tid 46) {2672bb4}
+    (MessageQueue is using Concurrent implementation)
+    State: android.os.MessageQueue$TimedParkStateNode@4f23e23
+    PriorityQueue Messages: 
+    AsyncPriorityQueue Messages: 
+    Message 1: { when=+23h59m49s478ms what=1 target=android.os.Handler }
+    (Total messages: 2, polling=true, quitting=false)
+
+Wake Locks: size=0
+
+Suspend Blockers: size=5
+  PowerManagerService.Booting: ref count=0 []
+  PowerManagerService.WakeLocks: ref count=0 []
+  PowerManagerService.Display: ref count=1 [holding display: (12-23 17:30:30.314)]
+  PowerManagerService.Broadcasts: ref count=0 []
+  PowerManagerService.WirelessChargerDetector: ref count=0 []
+
+Display Power: com.android.server.power.PowerManagerService$1@c254f20
+
+Battery saving stats:
+  Battery Saver is currently: OFF
+    Times full enabled: 0
+    Times adaptive enabled: 0
+  
+  Drain stats:
+                     Battery saver OFF                          ON
+  NonDoze NonIntr:      0m      0mAh(  0%)      0.0mAh/h          0m      0mAh(  0%)      0.0mAh/h
+             Intr:      0m      0mAh(  0%)      0.0mAh/h          0m      0mAh(  0%)      0.0mAh/h
+  Deep    NonIntr:      0m      0mAh(  0%)      0.0mAh/h          0m      0mAh(  0%)      0.0mAh/h
+             Intr:      0m      0mAh(  0%)      0.0mAh/h          0m      0mAh(  0%)      0.0mAh/h
+  Light   NonIntr:      0m      0mAh(  0%)      0.0mAh/h          0m      0mAh(  0%)      0.0mAh/h
+             Intr:      0m      0mAh(  0%)      0.0mAh/h          0m      0mAh(  0%)      0.0mAh/h
+
+Battery saver policy (*NOTE* they only apply when battery saver is ON):
+  Settings: battery_saver_constants
+    value: 
+  Settings: (overlay)
+    value: 
+  DeviceConfig: battery_saver
+    N/A
+  mAccessibilityEnabled=false
+  mAutomotiveProjectionActive=false
+  mPolicyLevel=0
+  
+  Policy 'default full'
+    advertise_is_enabled=true
+    disable_vibration=false
+    disable_animation=false
+    defer_full_backup=true
+    defer_keyvalue_backup=true
+    enable_firewall=true
+    enable_datasaver=false
+    disable_launch_boost=true
+    enable_brightness_adjustment=false
+    adjust_brightness_factor=0.5
+    location_mode=3
+    force_all_apps_standby=true
+    force_background_check=true
+    disable_optional_sensors=true
+    disable_aod=true
+    soundtrigger_mode=1
+    enable_quick_doze=true
+    enable_night_mode=true
+  
+  Policy 'current full'
+    advertise_is_enabled=true
+    disable_vibration=false
+    disable_animation=false
+    defer_full_backup=true
+    defer_keyvalue_backup=true
+    enable_firewall=true
+    enable_datasaver=false
+    disable_launch_boost=true
+    enable_brightness_adjustment=false
+    adjust_brightness_factor=0.5
+    location_mode=3
+    force_all_apps_standby=true
+    force_background_check=true
+    disable_optional_sensors=true
+    disable_aod=true
+    soundtrigger_mode=1
+    enable_quick_doze=true
+    enable_night_mode=true
+  
+  Policy 'default adaptive'
+    advertise_is_enabled=false
+    disable_vibration=false
+    disable_animation=false
+    defer_full_backup=false
+    defer_keyvalue_backup=false
+    enable_firewall=false
+    enable_datasaver=false
+    disable_launch_boost=false
+    enable_brightness_adjustment=false
+    adjust_brightness_factor=1.0
+    location_mode=0
+    force_all_apps_standby=false
+    force_background_check=false
+    disable_optional_sensors=false
+    disable_aod=false
+    soundtrigger_mode=0
+    enable_quick_doze=false
+    enable_night_mode=false
+  
+  Policy 'current adaptive'
+    advertise_is_enabled=false
+    disable_vibration=false
+    disable_animation=false
+    defer_full_backup=false
+    defer_keyvalue_backup=false
+    enable_firewall=false
+    enable_datasaver=false
+    disable_launch_boost=false
+    enable_brightness_adjustment=false
+    adjust_brightness_factor=1.0
+    location_mode=0
+    force_all_apps_standby=false
+    force_background_check=false
+    disable_optional_sensors=false
+    disable_aod=false
+    soundtrigger_mode=0
+    enable_quick_doze=false
+    enable_night_mode=false
+  
+  Policy 'effective'
+    advertise_is_enabled=false
+    disable_vibration=false
+    disable_animation=false
+    defer_full_backup=false
+    defer_keyvalue_backup=false
+    enable_firewall=false
+    enable_datasaver=false
+    disable_launch_boost=false
+    enable_brightness_adjustment=false
+    adjust_brightness_factor=1.0
+    location_mode=0
+    force_all_apps_standby=false
+    force_background_check=false
+    disable_optional_sensors=false
+    disable_aod=false
+    soundtrigger_mode=0
+    enable_quick_doze=false
+    enable_night_mode=false
+
+Battery saver state machine:
+  Enabled=false
+    full=false
+    adaptive=false
+  mState=1
+  mLastChangedIntReason=0
+  mLastChangedStrReason=null
+  mBootCompleted=true
+  mSettingsLoaded=true
+  mBatteryStatusSet=true
+  mIsPowered=true
+  mBatteryLevel=0
+  mIsBatteryLevelLow=false
+  mSettingAutomaticBatterySaver=0
+  mSettingBatterySaverEnabled=false
+  mSettingBatterySaverEnabledSticky=false
+  mSettingBatterySaverStickyAutoDisableEnabled=true
+  mSettingBatterySaverStickyAutoDisableThreshold=90
+  mSettingBatterySaverTriggerThreshold=0
+  mBatterySaverStickyBehaviourDisabled=false
+  mBatterySaverTurnedOffNotificationEnabled=true
+  mDynamicPowerSavingsDefaultDisableThreshold=80
+  mDynamicPowerSavingsDisableThreshold=80
+  mDynamicPowerSavingsEnableBatterySaver=false
+  mLastAdaptiveBatterySaverChangedExternallyElapsed=0
+AttentionDetector:
+ mIsSettingEnabled=false
+ mMaxExtensionMillis=900000
+ mPreDimCheckDurationMillis=2000
+ mEffectivePostDimTimeout=0
+ mLastUserActivityTime(excludingAttention)=332963
+ mAttentionServiceSupported=false
+ mRequested=false
+
+Profile power states: size=0
+Display Group User Activity:
+  displayGroupId=0
+  userActivitySummary=0x1
+  lastUserActivityTime=332963 (3523 ms ago)
+  lastUserActivityTimeNoChangeLights=0 (336486 ms ago)
+  mWakeLockSummary=0x0
+
+Wireless Charger Detector State:
+  mGravitySensor=null
+  mPoweredWirelessly=false
+  mAtRest=false
+  mRestX=0.0, mRestY=0.0, mRestZ=0.0
+  mDetectionInProgress=false
+  mDetectionStartTime=0 (never)
+  mMustUpdateRestPosition=false
+  mTotalSamples=0
+  mMovingSamples=0
+  mFirstSampleX=0.0, mFirstSampleY=0.0, mFirstSampleZ=0.0
+  mLastSampleX=0.0, mLastSampleY=0.0, mLastSampleZ=0.0
+Notifier:
+Partial Wakelock Log:
+Wake Lock Log
+  12-23 17:31:18.888 - --- - ACQ UNKNOWN (partial)
+  12-23 17:31:18.940 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:31:19.115 - 1000 (System) - ACQ NetworkStats (partial)
+  12-23 17:31:19.133 - 1000 (System) - REL NetworkStats
+  12-23 17:31:19.134 - 1000 (System) - ACQ NetworkStats (partial)
+  12-23 17:31:19.215 - 1000 (System) - REL NetworkStats
+  12-23 17:31:19.538 - 1000 (System) - ACQ NetworkStats (partial)
+  12-23 17:31:19.691 - 1000 (System) - REL NetworkStats
+  12-23 17:31:20.992 - --- (System) - ACQ UNKNOWN (partial)
+  12-23 17:31:20.993 - --- (System) - ACQ UNKNOWN (partial)
+  12-23 17:31:21.016 - --- (System) - REL UNKNOWN
+  12-23 17:31:21.024 - --- (System) - ACQ UNKNOWN (partial)
+  12-23 17:31:21.025 - --- (System) - ACQ UNKNOWN (partial)
+  12-23 17:31:21.028 - --- (System) - REL UNKNOWN
+  12-23 17:31:21.035 - --- (System) - REL UNKNOWN
+  12-23 17:31:21.397 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:31:21.398 - --- (System) - REL UNKNOWN
+  12-23 17:31:21.433 - 1000 (System) - ACQ NetworkStats (partial)
+  12-23 17:31:21.492 - --- (System) - REL UNKNOWN
+  12-23 17:31:21.504 - 1000 (System) - REL NetworkStats
+  12-23 17:31:21.967 - 1000 (System) - ACQ NetworkStats (partial)
+  12-23 17:31:21.981 - 1000 (System) - REL NetworkStats
+  12-23 17:31:21.985 - 1000 (System) - ACQ NetworkStats (partial)
+  12-23 17:31:22.035 - 1000 (System) - REL NetworkStats
+  12-23 17:31:22.079 - 1000 (System) - ACQ NetworkTimeUpdateService (partial)
+  12-23 17:31:22.145 - 1000 (System) - REL NetworkTimeUpdateService
+  12-23 17:31:22.222 - 1000 (System) - ACQ UwbServiceCore:mUwbWakeLock (partial)
+  12-23 17:31:22.674 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:31:22.689 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:31:22.690 - 1000 (System) - ACQ *launch* (partial)
+  12-23 17:31:22.915 - 1000 (System) - ACQ SyncLoopWakeLock (partial)
+  12-23 17:31:22.915 - 1000 (System) - REL SyncLoopWakeLock
+  12-23 17:31:24.356 - 1000 (System) - REL UwbServiceCore:mUwbWakeLock
+  12-23 17:31:24.383 - 10081 (com.google.android.providers.media.module) - ACQ *job*r/com.google.android.providers.media.module/com.android.providers.media.MediaService (partial)
+  12-23 17:31:24.383 - 10081 (com.google.android.providers.media.module) - ACQ *job*r/com.google.android.providers.media.module/com.android.providers.media.MediaService (partial)
+  12-23 17:31:24.386 - 10081 (com.google.android.providers.media.module) - REL *job*r/com.google.android.providers.media.module/com.android.providers.media.MediaService
+  12-23 17:31:25.174 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:31:25.265 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:31:25.412 - 10052 (com.google.android.gms) - ACQ wake:com.google.android.gms/.auth.account.be.accountstate.LoginAccountsChangedIntentService - 999 (partial)
+  12-23 17:31:25.487 - 10045 (com.google.android.tvrecommendations) - ACQ NotificationManagerService:post:com.google.android.tvrecommendations (partial)
+  12-23 17:31:25.503 - 10045 (com.google.android.tvrecommendations) - REL NotificationManagerService:post:com.google.android.tvrecommendations
+  12-23 17:31:25.681 - 10044 (com.google.android.tvlauncher) - REL *launch*
+  12-23 17:31:26.364 - 1000 (System) - ACQ UwbServiceCore:mUwbWakeLock (partial)
+  12-23 17:31:26.365 - 1000 (System) - REL UwbServiceCore:mUwbWakeLock
+  12-23 17:31:26.366 - 1000 (System) - ACQ UwbServiceCore:mUwbWakeLock (partial)
+  12-23 17:31:26.390 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:31:26.395 - 1000 (System) - REL UwbServiceCore:mUwbWakeLock
+  12-23 17:31:26.403 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:31:26.601 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:31:26.632 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:31:26.783 - 10052 (com.google.android.gms) - REL wake:com.google.android.gms/.auth.account.be.accountstate.LoginAccountsChangedIntentService - 999
+  12-23 17:31:26.841 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:31:26.849 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:31:26.852 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:31:26.864 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:31:26.865 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:31:26.878 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:31:26.900 - 10052 (com.google.android.gms) - ACQ Wakeful StateMachine: GeofencerStateMachine (partial)
+  12-23 17:31:26.908 - 10052 (com.google.android.gms) - REL Wakeful StateMachine: GeofencerStateMachine
+  12-23 17:31:26.944 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:31:26.989 - 10052 (com.google.android.gms) - ACQ Wakeful StateMachine: GeofencerStateMachine (partial)
+  12-23 17:31:27.127 - 1000 (System) - ACQ ConnectivityService (partial)
+  12-23 17:31:27.141 - 1000 (System) - REL ConnectivityService
+  12-23 17:31:27.390 - 10027 (com.android.providers.calendar) - ACQ CalendarReceiver_Provider (partial)
+  12-23 17:31:27.442 - 10027 (com.android.providers.calendar) - REL CalendarReceiver_Provider
+  12-23 17:31:27.454 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:31:27.484 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:31:27.500 - 10052 (com.google.android.gms) - REL Wakeful StateMachine: GeofencerStateMachine
+  12-23 17:31:27.554 - 1000 (System) - ACQ *job*r/@class com.android.server.healthconnect.migration.MigrationStateChangeJob@android/com.android.server.healthconnect.HealthConnectDailyService (partial)
+  12-23 17:31:27.554 - 1000 (System) - ACQ *job*r/@class com.android.server.healthconnect.migration.MigrationStateChangeJob@android/com.android.server.healthconnect.HealthConnectDailyService (partial)
+  12-23 17:31:27.575 - 1000 (System) - REL *job*r/@class com.android.server.healthconnect.migration.MigrationStateChangeJob@android/com.android.server.healthconnect.HealthConnectDailyService
+  12-23 17:31:27.601 - 1000 (System) - REL *job*r/@class com.android.server.healthconnect.migration.MigrationStateChangeJob@android/com.android.server.healthconnect.HealthConnectDailyService
+  12-23 17:31:27.712 - 1073 (com.google.android.networkstack,...) - ACQ *alarm* (partial)
+  12-23 17:31:28.003 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:31:28.004 - 1073 (com.google.android.networkstack,...) - REL *alarm*
+  12-23 17:31:28.341 - 10076 (com.google.android.permissioncontroller) - ACQ *job*r/com.google.android.permissioncontroller/com.android.permissioncontroller.hibernation.HibernationJobService (partial)
+  12-23 17:31:28.342 - 10076 (com.google.android.permissioncontroller) - ACQ *job*r/com.google.android.permissioncontroller/com.android.permissioncontroller.hibernation.HibernationJobService (partial)
+  12-23 17:31:28.342 - 10076 (com.google.android.permissioncontroller) - REL *job*r/com.google.android.permissioncontroller/com.android.permissioncontroller.hibernation.HibernationJobService
+  12-23 17:31:28.345 - 10076 (com.google.android.permissioncontroller) - REL *job*r/com.google.android.permissioncontroller/com.android.permissioncontroller.hibernation.HibernationJobService
+  12-23 17:31:28.349 - 10052 (com.google.android.gms) - ACQ CallbackRunner (partial)
+  12-23 17:31:28.528 - 10076 (com.google.android.permissioncontroller) - ACQ *job*r/com.google.android.permissioncontroller/com.android.permissioncontroller.permission.service.PermissionEventCleanupJobService (partial)
+  12-23 17:31:28.703 - 10076 (com.google.android.permissioncontroller) - ACQ *job*r/com.google.android.permissioncontroller/com.android.permissioncontroller.permission.service.PermissionEventCleanupJobService (partial)
+  12-23 17:31:28.705 - 10052 (com.google.android.gms) - ACQ GOOGLE_C2DM (partial)
+  12-23 17:31:28.716 - 10076 (com.google.android.permissioncontroller) - REL *job*r/com.google.android.permissioncontroller/com.android.permissioncontroller.permission.service.PermissionEventCleanupJobService
+  12-23 17:31:28.719 - 10050 (com.android.vending) - ACQ *job*r/com.android.vending/com.google.android.finsky.instantapps.PhenotypeUpdateService (partial)
+  12-23 17:31:28.719 - 10050 (com.android.vending) - ACQ *job*r/com.android.vending/com.google.android.finsky.instantapps.PhenotypeUpdateService (partial)
+  12-23 17:31:28.728 - 10050 (com.android.vending) - REL *job*r/com.android.vending/com.google.android.finsky.instantapps.PhenotypeUpdateService
+  12-23 17:31:28.815 - 10076 (com.google.android.permissioncontroller) - REL *job*r/com.google.android.permissioncontroller/com.android.permissioncontroller.permission.service.PermissionEventCleanupJobService
+  12-23 17:31:28.994 - 10052 (com.google.android.gms) - REL CallbackRunner
+  12-23 17:31:29.023 - 10052 (com.google.android.gms) - REL GOOGLE_C2DM
+  12-23 17:31:29.185 - 10052 (com.google.android.gms) - ACQ GCM_CONN_ALARM (partial)
+  12-23 17:31:29.186 - 10052 (com.google.android.gms) - ACQ GCM_WORK (partial)
+  12-23 17:31:29.191 - 10052 (com.google.android.gms) - ACQ CallbackRunner (partial)
+  12-23 17:31:29.312 - 10052 (com.google.android.gms) - REL CallbackRunner
+  12-23 17:31:30.394 - 10052 (com.google.android.gms) - REL GCM_CONN_ALARM
+  12-23 17:31:30.482 - 10052 (com.google.android.gms) - ACQ wake:com.google.android.gms/.auth.account.be.accountstate.LoginAccountsChangedIntentService - 999 (partial)
+  12-23 17:31:30.502 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:31:30.531 - 10052 (com.google.android.gms) - REL wake:com.google.android.gms/.auth.account.be.accountstate.LoginAccountsChangedIntentService - 999
+  12-23 17:31:30.532 - 10052 (com.google.android.gms) - ACQ wake:com.google.android.gms/.chimera.GmsIntentOperationService - 913 (partial)
+  12-23 17:31:30.536 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:31:30.602 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:31:30.694 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:31:30.701 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:31:30.708 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:31:30.708 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:31:30.709 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.a.AppDoctorConfigChangedIntentOperation (partial)
+  12-23 17:31:30.735 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:31:30.742 - 10052 (com.google.android.gms) - REL GCM_WORK
+  12-23 17:31:30.756 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:31:30.786 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:31:30.816 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:31:30.828 - 10052 (com.google.android.gms) - ACQ Checkin Service (partial)
+  12-23 17:31:30.834 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:31:31.081 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:31:31.089 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:31:31.116 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:31:31.116 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:31:31.116 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:31:31.117 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:31:31.142 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:31:31.536 - 10081 (com.google.android.providers.media.module) - REL *job*r/com.google.android.providers.media.module/com.android.providers.media.MediaService
+  12-23 17:31:31.598 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:31:31.633 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:31:31.701 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:31:31.723 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:31:31.914 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:31:31.935 - 10050 (com.android.vending) - ACQ *job*e/com.android.vending/com.google.android.finsky.scheduler.process.mainimpl.PhoneskyJobServiceMain (partial)
+  12-23 17:31:31.936 - 10050 (com.android.vending) - ACQ *job*e/com.android.vending/com.google.android.finsky.scheduler.process.mainimpl.PhoneskyJobServiceMain (partial)
+  12-23 17:31:32.008 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:31:32.195 - 10050 (com.android.vending) - REL *job*e/com.android.vending/com.google.android.finsky.scheduler.process.mainimpl.PhoneskyJobServiceMain
+  12-23 17:31:32.394 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:31:32.421 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:31:32.486 - 10027 (com.android.providers.calendar) - ACQ *alarm* (partial)
+  12-23 17:31:32.494 - 10027 (com.android.providers.calendar) - ACQ *job*e/com.android.providers.calendar/.CalendarProviderJobService (partial)
+  12-23 17:31:32.497 - 10027 (com.android.providers.calendar) - ACQ *job*e/com.android.providers.calendar/.CalendarProviderJobService (partial)
+  12-23 17:31:32.500 - 10027 (com.android.providers.calendar) - REL *job*e/com.android.providers.calendar/.CalendarProviderJobService
+  12-23 17:31:32.596 - 10027 (com.android.providers.calendar) - REL *alarm*
+  12-23 17:31:32.602 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:31:32.603 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:31:32.612 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:31:32.631 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:31:32.682 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:31:32.694 - 10027 (com.android.providers.calendar) - REL *job*e/com.android.providers.calendar/.CalendarProviderJobService
+  12-23 17:31:32.796 - 10052 (com.google.android.gms) - ACQ Icing (partial)
+  12-23 17:31:34.316 - 10043 (com.google.android.apps.mediashell) - ACQ NotificationManagerService:post:com.google.android.apps.mediashell (partial)
+  12-23 17:31:34.382 - 1000 (System) - ACQ UwbServiceCore:mUwbWakeLock (partial)
+  12-23 17:31:34.394 - 1000 (System) - REL UwbServiceCore:mUwbWakeLock
+  12-23 17:31:34.428 - 10043 (com.google.android.apps.mediashell) - REL NotificationManagerService:post:com.google.android.apps.mediashell
+  12-23 17:31:34.897 - 10050 (com.android.vending) - ACQ fiid-sync (partial)
+  12-23 17:31:35.183 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:31:35.338 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:31:35.347 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:31:35.356 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:31:35.371 - 10052 (com.google.android.gms) - ACQ IntentOp:.a.f.FrpUpdateIntentOperation (partial)
+  12-23 17:31:35.374 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:31:35.408 - 10052 (com.google.android.gms) - REL IntentOp:.a.f.FrpUpdateIntentOperation
+  12-23 17:31:35.514 - 10052 (com.google.android.gms) - ACQ *alarm* (partial)
+  12-23 17:31:35.535 - 10052 (com.google.android.gms) - ACQ GCM_WORK (partial)
+  12-23 17:31:35.542 - 10052 (com.google.android.gms) - ACQ GCM_CONN_ALARM (partial)
+  12-23 17:31:35.574 - 10052 (com.google.android.gms) - REL *alarm*
+  12-23 17:31:35.582 - 10052 (com.google.android.gms) - REL GCM_CONN_ALARM
+  12-23 17:31:35.584 - 10052 (com.google.android.gms) - ACQ wake:com.google.android.gms/.chimera.GmsIntentOperationService - 913 (partial)
+  12-23 17:31:35.584 - 10052 (com.google.android.gms) - REL GCM_WORK
+  12-23 17:31:35.656 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*/c.g.a.g/.p.s.s.PhenotypeConfigurator (partial)
+  12-23 17:31:35.656 - 10050 (com.android.vending) - REL fiid-sync
+  12-23 17:31:35.788 - 10052 (com.google.android.gms) - REL Checkin Service
+  12-23 17:31:35.790 - 10052 (com.google.android.gms) - REL wake:com.google.android.gms/.chimera.GmsIntentOperationService - 913
+  12-23 17:31:35.811 - 10052 (com.google.android.gms) - ACQ Checkin Service (partial)
+  12-23 17:31:35.823 - 10052 (com.google.android.gms) - REL Checkin Service
+  12-23 17:31:35.826 - 10052 (com.google.android.gms) - REL wake:com.google.android.gms/.chimera.GmsIntentOperationService - 913
+  12-23 17:31:35.909 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*/c.g.a.g/.d.DroidGuardFastRefreshGmsTaskBoundService (partial)
+  12-23 17:31:35.917 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:31:35.918 - 10052 (com.google.android.gms) - REL IntentOp:.c.a.AppDoctorConfigChangedIntentOperation
+  12-23 17:31:36.026 - 10055 (com.google.android.syncadapters.calendar) - ACQ ChimeExecutorApi::com.google.android.syncadapters.calendar (partial)
+  12-23 17:31:36.111 - 1000 (System) - ACQ *alarm* (partial)
+  12-23 17:31:36.112 - 1000 (System) - ACQ NetworkStats (partial)
+  12-23 17:31:36.132 - 1000 (System) - REL NetworkStats
+  12-23 17:31:36.138 - 1000 (System) - REL *alarm*
+  12-23 17:31:36.218 - 10052 (com.google.android.gms) - ACQ UlrDispSvcFastWL (partial)
+  12-23 17:31:36.219 - 10052 (com.google.android.gms) - REL UlrDispSvcFastWL
+  12-23 17:31:36.219 - 10052 (com.google.android.gms) - ACQ UlrDispSvcFastWL (partial)
+  12-23 17:31:36.229 - 10050 (com.android.vending) - ACQ NotificationManagerService:post:com.android.vending (partial)
+  12-23 17:31:36.249 - 10050 (com.android.vending) - REL NotificationManagerService:post:com.android.vending
+  12-23 17:31:36.291 - 10050 (com.android.vending) - REL *job*r/com.android.vending/com.google.android.finsky.instantapps.PhenotypeUpdateService
+  12-23 17:31:36.310 - 10055 (com.google.android.syncadapters.calendar) - REL ChimeExecutorApi::com.google.android.syncadapters.calendar
+  12-23 17:31:36.311 - 10052 (com.google.android.gms) - REL UlrDispSvcFastWL
+  12-23 17:31:36.355 - 10052 (com.google.android.gms) - ACQ UlrDispSvcFastWL (partial)
+  12-23 17:31:36.368 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:31:36.370 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:31:36.400 - 1000 (System) - ACQ installer:packages (partial)
+  12-23 17:31:36.439 - 10052 (com.google.android.gms) - REL *gms_scheduler*/c.g.a.g/.d.DroidGuardFastRefreshGmsTaskBoundService
+  12-23 17:31:36.465 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:31:36.614 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:31:36.625 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:31:36.658 - 10052 (com.google.android.gms) - REL UlrDispSvcFastWL
+  12-23 17:31:36.727 - 10052 (com.google.android.gms) - ACQ IntentOp:.u.e.InstallationIntentOperation (partial)
+  12-23 17:31:36.733 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*/c.g.a.g/.u.s.UsageReportingChimeraService$CheckboxRestoringTaskBoundService (partial)
+  12-23 17:31:36.739 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:31:36.754 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:31:36.841 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:31:36.864 - 10052 (com.google.android.gms) - REL *gms_scheduler*/c.g.a.g/.u.s.UsageReportingChimeraService$CheckboxRestoringTaskBoundService
+  12-23 17:31:36.893 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:31:36.950 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:31:36.951 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:31:36.964 - 10052 (com.google.android.gms) - REL IntentOp:.u.e.InstallationIntentOperation
+  12-23 17:31:37.060 - 10052 (com.google.android.gms) - ACQ IntentOp:.u.e.InstallationIntentOperation (partial)
+  12-23 17:31:37.063 - 10052 (com.google.android.gms) - REL IntentOp:.u.e.InstallationIntentOperation
+  12-23 17:31:37.097 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*/c.g.a.g/.a.a.i.d.DeviceAccountTaskService (partial)
+  12-23 17:31:37.102 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:31:37.185 - 10052 (com.google.android.gms) - REL *gms_scheduler*/c.g.a.g/.a.a.i.d.DeviceAccountTaskService
+  12-23 17:31:37.197 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:31:37.237 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:31:37.237 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:31:37.240 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*/c.g.a.g/.a.a.b.l.AuthCronService (partial)
+  12-23 17:31:37.245 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:31:37.384 - 1000 (System) - REL installer:packages
+  12-23 17:31:38.313 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:31:38.322 - 10088 (co.tbrkr.herald) - ACQ *launch* (partial)
+  12-23 17:31:38.387 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$GmsReceiverIntentOperation (partial)
+  12-23 17:31:38.443 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:31:38.453 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$GmsReceiverIntentOperation
+  12-23 17:31:38.813 - 10052 (com.google.android.gms) - REL *gms_scheduler*/c.g.a.g/.a.a.b.l.AuthCronService
+  12-23 17:31:38.818 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:31:38.862 - 10050 (com.android.vending) - ACQ *job*e/com.android.vending/com.google.android.finsky.scheduler.process.backgroundimpl.PhoneskyJobServiceBackground (partial)
+  12-23 17:31:38.862 - 10050 (com.android.vending) - ACQ *job*e/com.android.vending/com.google.android.finsky.scheduler.process.backgroundimpl.PhoneskyJobServiceBackground (partial)
+  12-23 17:31:38.864 - 10050 (com.android.vending) - REL *job*e/com.android.vending/com.google.android.finsky.scheduler.process.backgroundimpl.PhoneskyJobServiceBackground
+  12-23 17:31:39.030 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*/c.g.a.g/.g.c.SchedulePeriodicTasksService (partial)
+  12-23 17:31:39.093 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:31:39.167 - 10052 (com.google.android.gms) - REL *gms_scheduler*/c.g.a.g/.g.c.SchedulePeriodicTasksService
+  12-23 17:31:39.204 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:31:39.329 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*/c.g.a.g/.c.u.QosUploaderService (partial)
+  12-23 17:31:39.412 - 10050 (com.android.vending) - ACQ *job*e/com.android.vending/com.google.android.finsky.scheduler.process.quicklaunchimpl.PhoneskyJobServiceQuickLaunch (partial)
+  12-23 17:31:39.413 - 10050 (com.android.vending) - ACQ *job*e/com.android.vending/com.google.android.finsky.scheduler.process.quicklaunchimpl.PhoneskyJobServiceQuickLaunch (partial)
+  12-23 17:31:39.423 - 10050 (com.android.vending) - REL *job*e/com.android.vending/com.google.android.finsky.scheduler.process.quicklaunchimpl.PhoneskyJobServiceQuickLaunch
+  12-23 17:31:39.458 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:31:39.516 - 10050 (com.android.vending) - REL *job*e/com.android.vending/com.google.android.finsky.scheduler.process.backgroundimpl.PhoneskyJobServiceBackground
+  12-23 17:31:39.550 - 10088 (co.tbrkr.herald) - REL *launch*
+  12-23 17:31:39.645 - 10052 (com.google.android.gms) - REL *gms_scheduler*/c.g.a.g/.c.u.QosUploaderService
+  12-23 17:31:39.645 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:31:39.650 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:31:39.650 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:31:39.741 - 10050 (com.android.vending) - REL *job*e/com.android.vending/com.google.android.finsky.scheduler.process.quicklaunchimpl.PhoneskyJobServiceQuickLaunch
+  12-23 17:31:39.785 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*/c.g.a.g/.d.DroidGuardFastRefreshGmsTaskBoundService (partial)
+  12-23 17:31:40.093 - 10088 (co.tbrkr.herald) - ACQ NotificationManagerService:post:co.tbrkr.herald (partial)
+  12-23 17:31:40.101 - 10088 (co.tbrkr.herald) - ACQ *job*r/co.tbrkr.herald/.Watchdog (partial)
+  12-23 17:31:40.103 - 10088 (co.tbrkr.herald) - ACQ *job*r/co.tbrkr.herald/.Watchdog (partial)
+  12-23 17:31:40.118 - 10088 (co.tbrkr.herald) - REL *job*r/co.tbrkr.herald/.Watchdog
+  12-23 17:31:40.126 - 10088 (co.tbrkr.herald) - REL NotificationManagerService:post:co.tbrkr.herald
+  12-23 17:31:40.224 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:31:40.373 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:31:40.396 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:31:40.416 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:31:40.418 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:31:40.426 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:31:40.432 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:31:40.445 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:31:40.454 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:31:40.469 - 1000 (System) - ACQ *alarm* (partial)
+  12-23 17:31:40.829 - 10058 (com.google.android.play.games) - REL *alarm*
+  12-23 17:31:40.930 - 10052 (com.google.android.gms) - REL *gms_scheduler*/c.g.a.g/.d.DroidGuardFastRefreshGmsTaskBoundService
+  12-23 17:31:40.946 - 10088 (co.tbrkr.herald) - REL *job*r/co.tbrkr.herald/.Watchdog
+  12-23 17:31:41.009 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:31:41.017 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:31:41.017 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:31:41.067 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.c.InitConfigOperation (partial)
+  12-23 17:31:41.320 - 10052 (com.google.android.gms) - REL Icing
+  12-23 17:31:41.589 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*/c.g.a.g/.g.g.GcmInGmsTaskService (partial)
+  12-23 17:31:41.655 - 10057 (com.google.android.tts) - ACQ Application creation -> Application.onCreate -> Startup Listeners -> AfterPackageReplaced -> StartupAfterPackageReplaced (partial)
+  12-23 17:31:41.716 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:31:41.956 - 10052 (com.google.android.gms) - REL *gms_scheduler*/c.g.a.g/.p.s.s.PhenotypeConfigurator
+  12-23 17:31:41.956 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:31:41.963 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:31:41.963 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:31:41.970 - 10052 (com.google.android.gms) - REL IntentOp:.c.c.InitConfigOperation
+  12-23 17:31:41.986 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*/c.g.a.g/.p.s.s.PhenotypeConfigurator (partial)
+  12-23 17:31:41.993 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:31:42.096 - 10052 (com.google.android.gms) - REL *gms_scheduler*/c.g.a.g/.g.g.GcmInGmsTaskService
+  12-23 17:31:42.100 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:31:42.181 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*/c.g.a.g/.u.s.UdcContextInitService (partial)
+  12-23 17:31:42.215 - 1041 (com.google.android.gms) - ACQ AudioMix (partial)
+  12-23 17:31:42.217 - 1041 (com.google.android.gms) - ACQ AudioMix (partial)
+  12-23 17:31:42.249 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:31:42.720 - 10052 (com.google.android.gms) - REL *gms_scheduler*/c.g.a.g/.u.s.UdcContextInitService
+  12-23 17:31:42.722 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:31:42.842 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*/c.g.a.g/.g.g.GcmInGmsTaskService (partial)
+  12-23 17:31:42.869 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:31:42.980 - 10052 (com.google.android.gms) - REL *gms_scheduler*/c.g.a.g/.g.g.GcmInGmsTaskService
+  12-23 17:31:42.984 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:31:42.993 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:31:43.000 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:31:43.050 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*/c.g.a.g/.m.PackageMeasurementTaskService (partial)
+  12-23 17:31:43.161 - 10052 (com.google.android.gms) - REL *gms_scheduler*/c.g.a.g/.m.PackageMeasurementTaskService
+  12-23 17:31:43.163 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:31:43.253 - 10057 (com.google.android.tts) - ACQ Application creation -> Application.onCreate -> Startup Listeners -> AfterPackageReplaced -> StartupAfterPackageReplaced (partial)
+  12-23 17:31:43.308 - 10057 (com.google.android.tts) - REL Application creation -> Application.onCreate -> Startup Listeners -> AfterPackageReplaced -> StartupAfterPackageReplaced
+  12-23 17:31:43.406 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:31:43.420 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:31:43.446 - 10052 (com.google.android.gms) - REL *gms_scheduler*/c.g.a.g/.p.s.s.PhenotypeConfigurator
+  12-23 17:31:43.461 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:31:43.489 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:31:43.557 - 10057 (com.google.android.tts) - REL Application creation -> Application.onCreate -> Startup Listeners -> AfterPackageReplaced -> StartupAfterPackageReplaced
+  12-23 17:31:45.218 - 1041 (com.google.android.tts) - REL AudioMix
+  12-23 17:31:45.219 - 1041 (com.google.android.tts) - REL AudioMix
+  12-23 17:31:45.574 - 10050 (com.android.vending) - REL *job*e/com.android.vending/com.google.android.finsky.scheduler.process.mainimpl.PhoneskyJobServiceMain
+  12-23 17:31:47.572 - 10052 (com.google.android.gms) - ACQ *alarm* (partial)
+  12-23 17:31:47.573 - 10052 (com.google.android.gms) - ACQ GCM_WORK (partial)
+  12-23 17:31:47.574 - 10052 (com.google.android.gms) - ACQ GCM_CONN_ALARM (partial)
+  12-23 17:31:47.574 - 10052 (com.google.android.gms) - REL *alarm*
+  12-23 17:31:47.578 - 10052 (com.google.android.gms) - REL GCM_CONN_ALARM
+  12-23 17:31:47.579 - 10052 (com.google.android.gms) - REL GCM_WORK
+  12-23 17:31:49.368 - 1000 (System) - ACQ installer:packages (partial)
+  12-23 17:31:49.781 - 1000 (System) - REL installer:packages
+  12-23 17:31:50.748 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$GmsReceiverIntentOperation (partial)
+  12-23 17:31:50.783 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:31:50.784 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:31:50.786 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$GmsReceiverIntentOperation
+  12-23 17:31:50.787 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$GmsReceiverIntentOperation (partial)
+  12-23 17:31:50.793 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:31:50.803 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$GmsReceiverIntentOperation
+  12-23 17:31:50.820 - 10088 (co.tbrkr.herald) - ACQ *launch* (partial)
+  12-23 17:31:50.841 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:31:50.896 - 10088 (co.tbrkr.herald) - ACQ NotificationManagerService:post:co.tbrkr.herald (partial)
+  12-23 17:31:50.899 - 10088 (co.tbrkr.herald) - REL NotificationManagerService:post:co.tbrkr.herald
+  12-23 17:31:50.901 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:31:50.948 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:31:50.954 - 10052 (com.google.android.gms) - ACQ Icing (partial)
+  12-23 17:31:51.024 - 10052 (com.google.android.gms) - REL Icing
+  12-23 17:31:51.033 - 10052 (com.google.android.gms) - ACQ Icing (partial)
+  12-23 17:31:51.809 - 10088 (co.tbrkr.herald) - REL *launch*
+  12-23 17:31:52.397 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:31:52.403 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:31:52.403 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:31:52.412 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:31:52.432 - 10052 (com.google.android.gms) - REL Icing
+  12-23 17:31:53.913 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:31:53.920 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:31:58.195 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:31:58.198 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:32:00.000 - 1000 (System) - ACQ *alarm* (partial)
+  12-23 17:32:00.001 - 1000 (System) - REL *alarm*
+  12-23 17:32:03.439 - 10044 (com.google.android.tvlauncher) - ACQ *launch* (partial)
+  12-23 17:32:03.500 - 10044 (com.google.android.tvlauncher) - REL *launch*
+  12-23 17:32:05.888 - 1000 (System) - ACQ *alarm* (partial)
+  12-23 17:32:05.893 - 1000 (System) - REL *alarm*
+  12-23 17:32:06.011 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:32:06.016 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:32:10.100 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:32:10.107 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:32:11.593 - 10052 (com.google.android.gms) - ACQ *alarm* (partial)
+  12-23 17:32:11.595 - 10052 (com.google.android.gms) - ACQ GCM_WORK (partial)
+  12-23 17:32:11.596 - 10052 (com.google.android.gms) - REL *alarm*
+  12-23 17:32:11.597 - 10052 (com.google.android.gms) - ACQ GCM_CONN_ALARM (partial)
+  12-23 17:32:11.600 - 10052 (com.google.android.gms) - REL GCM_CONN_ALARM
+  12-23 17:32:11.601 - 10052 (com.google.android.gms) - REL GCM_WORK
+  12-23 17:32:12.207 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:32:12.210 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:32:14.337 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:32:14.343 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:32:16.615 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:32:16.618 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:32:18.697 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:32:18.702 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:32:20.833 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:32:20.835 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:32:23.183 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:32:23.186 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:32:25.391 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:32:25.490 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:32:25.911 - 1000 (System) - ACQ *alarm* (partial)
+  12-23 17:32:25.914 - 1000 (System) - ACQ NetworkTimeUpdateService (partial)
+  12-23 17:32:25.924 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:32:25.929 - 10052 (com.google.android.gms) - REL *alarm*
+  12-23 17:32:25.982 - 1000 (System) - REL NetworkTimeUpdateService
+  12-23 17:32:25.993 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*/c.g.a.g/.d.DroidGuardFastRefreshGmsTaskBoundService (partial)
+  12-23 17:32:25.997 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:32:26.209 - 10052 (com.google.android.gms) - REL *gms_scheduler*/c.g.a.g/.d.DroidGuardFastRefreshGmsTaskBoundService
+  12-23 17:32:26.211 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:32:26.217 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:32:26.219 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:32:26.225 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*/c.g.a.g/.a.a.b.l.AuthCronService (partial)
+  12-23 17:32:26.228 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:32:26.231 - 10052 (com.google.android.gms) - REL *gms_scheduler*/c.g.a.g/.a.a.b.l.AuthCronService
+  12-23 17:32:26.231 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:32:26.234 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:32:26.234 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:32:26.237 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*/c.g.a.g/.d.DroidGuardFastRefreshGmsTaskBoundService (partial)
+  12-23 17:32:26.238 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:32:26.403 - 10052 (com.google.android.gms) - REL *gms_scheduler*/c.g.a.g/.d.DroidGuardFastRefreshGmsTaskBoundService
+  12-23 17:32:26.409 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:32:26.500 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*/c.g.a.g/.g.g.GcmInGmsTaskService (partial)
+  12-23 17:32:26.581 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:32:26.797 - 10052 (com.google.android.gms) - REL *gms_scheduler*/c.g.a.g/.g.g.GcmInGmsTaskService
+  12-23 17:32:26.798 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:32:26.801 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:32:26.802 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:32:26.804 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*/c.g.a.g/.g.g.GcmInGmsTaskService (partial)
+  12-23 17:32:26.810 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:32:26.815 - 10052 (com.google.android.gms) - REL *gms_scheduler*/c.g.a.g/.g.g.GcmInGmsTaskService
+  12-23 17:32:26.816 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:32:26.819 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:32:35.280 - 1000 (System) - ACQ installer:packages (partial)
+  12-23 17:32:35.576 - 1000 (System) - REL installer:packages
+  12-23 17:32:35.788 - 10088 (co.tbrkr.herald) - ACQ *launch* (partial)
+  12-23 17:32:36.081 - 10088 (co.tbrkr.herald) - ACQ NotificationManagerService:post:co.tbrkr.herald (partial)
+  12-23 17:32:36.083 - 10088 (co.tbrkr.herald) - REL NotificationManagerService:post:co.tbrkr.herald
+  12-23 17:32:36.117 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:32:36.123 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:32:36.123 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$GmsReceiverIntentOperation (partial)
+  12-23 17:32:36.131 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$GmsReceiverIntentOperation
+  12-23 17:32:36.134 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:32:36.137 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:32:36.141 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$GmsReceiverIntentOperation (partial)
+  12-23 17:32:36.146 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$GmsReceiverIntentOperation
+  12-23 17:32:36.151 - 10052 (com.google.android.gms) - ACQ Icing (partial)
+  12-23 17:32:36.151 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:32:36.157 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:32:36.195 - 10052 (com.google.android.gms) - REL Icing
+  12-23 17:32:36.241 - 10052 (com.google.android.gms) - ACQ Icing (partial)
+  12-23 17:32:36.994 - 10088 (co.tbrkr.herald) - REL *launch*
+  12-23 17:32:37.135 - 10044 (com.google.android.tvlauncher) - ACQ *launch* (partial)
+  12-23 17:32:37.201 - 10044 (com.google.android.tvlauncher) - REL *launch*
+  12-23 17:32:37.316 - 10052 (com.google.android.gms) - REL Icing
+  12-23 17:32:39.795 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:32:39.800 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:32:43.898 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:32:43.904 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:32:45.929 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:32:45.931 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:32:48.384 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:32:48.399 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:32:50.410 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:32:50.412 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:32:52.489 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:32:52.497 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:32:54.613 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:32:54.616 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:32:55.291 - 10050 (com.android.vending) - ACQ *alarm* (partial)
+  12-23 17:32:55.295 - 10052 (com.google.android.gms) - REL *alarm*
+  12-23 17:32:55.295 - 10050 (com.android.vending) - ACQ *job*r/com.android.vending/com.google.android.finsky.scheduler.process.mainimpl.PhoneskyJobServiceMain (partial)
+  12-23 17:32:55.295 - 10050 (com.android.vending) - ACQ *job*r/com.android.vending/com.google.android.finsky.scheduler.process.mainimpl.PhoneskyJobServiceMain (partial)
+  12-23 17:32:55.314 - 10050 (com.android.vending) - REL *job*r/com.android.vending/com.google.android.finsky.scheduler.process.mainimpl.PhoneskyJobServiceMain
+  12-23 17:32:55.572 - 10050 (com.android.vending) - REL *job*r/com.android.vending/com.google.android.finsky.scheduler.process.mainimpl.PhoneskyJobServiceMain
+  12-23 17:32:56.797 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:32:56.802 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:32:58.990 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:32:58.997 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:32:59.603 - 10052 (com.google.android.gms) - ACQ *alarm* (partial)
+  12-23 17:32:59.607 - 10052 (com.google.android.gms) - ACQ GCM_WORK (partial)
+  12-23 17:32:59.680 - 10052 (com.google.android.gms) - REL *alarm*
+  12-23 17:32:59.682 - 10052 (com.google.android.gms) - ACQ GCM_CONN_ALARM (partial)
+  12-23 17:32:59.700 - 10052 (com.google.android.gms) - REL GCM_CONN_ALARM
+  12-23 17:32:59.790 - 10052 (com.google.android.gms) - REL GCM_WORK
+  12-23 17:33:00.001 - 1000 (System) - ACQ *alarm* (partial)
+  12-23 17:33:00.001 - 1000 (System) - REL *alarm*
+  12-23 17:33:02.741 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:33:02.744 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:33:04.878 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:33:04.881 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:33:07.011 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:33:07.014 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:33:09.176 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:33:09.181 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:33:11.324 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:33:11.326 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:33:13.529 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:33:13.531 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:33:15.900 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:33:15.902 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:33:18.488 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:33:18.493 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:33:20.585 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:33:20.593 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:33:23.500 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:33:23.503 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:33:26.927 - 1000 (System) - ACQ NotificationManagerService:post:android (partial)
+  12-23 17:33:26.931 - 1000 (System) - REL NotificationManagerService:post:android
+  12-23 17:34:00.006 - 1000 (System) - ACQ *alarm* (partial)
+  12-23 17:34:00.007 - 1000 (System) - REL *alarm*
+  12-23 17:34:10.864 - 1000 (System) - ACQ *alarm* (partial)
+  12-23 17:34:10.865 - 1000 (System) - ACQ NetworkTimeUpdateService (partial)
+  12-23 17:34:10.872 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:34:10.873 - 10052 (com.google.android.gms) - REL *alarm*
+  12-23 17:34:10.873 - 1000 (System) - REL NetworkTimeUpdateService
+  12-23 17:34:10.880 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*/c.g.a.g/.d.DroidGuardFastRefreshGmsTaskBoundService (partial)
+  12-23 17:34:10.900 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:34:10.925 - 10052 (com.google.android.gms) - REL *gms_scheduler*/c.g.a.g/.d.DroidGuardFastRefreshGmsTaskBoundService
+  12-23 17:34:10.926 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:34:10.929 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:34:10.930 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:34:10.932 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*/c.g.a.g/.c.u.QosUploaderService (partial)
+  12-23 17:34:10.934 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:34:10.993 - 10052 (com.google.android.gms) - REL *gms_scheduler*/c.g.a.g/.c.u.QosUploaderService
+  12-23 17:34:10.993 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:34:10.996 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:34:10.996 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:34:10.999 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*/c.g.a.g/.c.u.QosUploaderService (partial)
+  12-23 17:34:11.001 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:34:11.003 - 10052 (com.google.android.gms) - REL *gms_scheduler*/c.g.a.g/.c.u.QosUploaderService
+  12-23 17:34:11.004 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:34:11.008 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:34:11.008 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:34:11.010 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*/c.g.a.g/.c.c.ConfigService (partial)
+  12-23 17:34:11.011 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:34:11.079 - 10052 (com.google.android.gms) - REL *gms_scheduler*/c.g.a.g/.c.c.ConfigService
+  12-23 17:34:11.081 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:34:11.085 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:34:11.086 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:34:11.090 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*/c.g.a.g/.a.a.b.l.AuthCronService (partial)
+  12-23 17:34:11.093 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:34:11.200 - 10052 (com.google.android.gms) - REL *gms_scheduler*/c.g.a.g/.a.a.b.l.AuthCronService
+  12-23 17:34:11.201 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:34:11.204 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:34:11.204 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:34:11.206 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*/c.g.a.g/.d.DroidGuardFastRefreshGmsTaskBoundService (partial)
+  12-23 17:34:11.208 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:34:11.221 - 10052 (com.google.android.gms) - REL *gms_scheduler*/c.g.a.g/.d.DroidGuardFastRefreshGmsTaskBoundService
+  12-23 17:34:11.222 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:34:11.227 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:34:11.227 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:34:11.229 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*/c.g.a.g/.g.g.GcmInGmsTaskService (partial)
+  12-23 17:34:11.231 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:34:11.239 - 10052 (com.google.android.gms) - REL *gms_scheduler*/c.g.a.g/.g.g.GcmInGmsTaskService
+  12-23 17:34:11.240 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:34:11.250 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:34:11.251 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:34:11.253 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*/c.g.a.g/.g.g.GcmInGmsTaskService (partial)
+  12-23 17:34:11.257 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:34:11.262 - 10052 (com.google.android.gms) - REL *gms_scheduler*/c.g.a.g/.g.g.GcmInGmsTaskService
+  12-23 17:34:11.262 - 10052 (com.google.android.gms) - ACQ *gms_scheduler*:internal (partial)
+  12-23 17:34:11.265 - 10052 (com.google.android.gms) - REL *gms_scheduler*:internal
+  12-23 17:34:35.700 - 10052 (com.google.android.gms) - ACQ *alarm* (partial)
+  12-23 17:34:35.702 - 10052 (com.google.android.gms) - ACQ GCM_WORK (partial)
+  12-23 17:34:35.704 - 10052 (com.google.android.gms) - REL *alarm*
+  12-23 17:34:35.704 - 10052 (com.google.android.gms) - ACQ GCM_CONN_ALARM (partial)
+  12-23 17:34:35.708 - 10052 (com.google.android.gms) - REL GCM_CONN_ALARM
+  12-23 17:34:35.708 - 10052 (com.google.android.gms) - REL GCM_WORK
+  12-23 17:35:00.002 - 1000 (System) - ACQ *alarm* (partial)
+  12-23 17:35:00.003 - 1000 (System) - REL *alarm*
+  12-23 17:35:30.890 - 1000 (System) - ACQ installer:packages (partial)
+  12-23 17:35:31.210 - 1000 (System) - REL installer:packages
+  12-23 17:35:31.336 - 10088 (co.tbrkr.herald) - ACQ *launch* (partial)
+  12-23 17:35:31.698 - 10088 (co.tbrkr.herald) - ACQ NotificationManagerService:post:co.tbrkr.herald (partial)
+  12-23 17:35:31.698 - 10088 (co.tbrkr.herald) - REL NotificationManagerService:post:co.tbrkr.herald
+  12-23 17:35:31.745 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:35:31.750 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:35:31.752 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$GmsReceiverIntentOperation (partial)
+  12-23 17:35:31.752 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:35:31.760 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation (partial)
+  12-23 17:35:31.766 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:35:31.777 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$PersistentReceiverIntentOperation
+  12-23 17:35:31.783 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$GmsReceiverIntentOperation
+  12-23 17:35:31.788 - 10052 (com.google.android.gms) - ACQ IntentOp:.c.b.BackgroundBroadcastReceiverSupport$GmsReceiverIntentOperation (partial)
+  12-23 17:35:31.817 - 10052 (com.google.android.gms) - ACQ Icing (partial)
+  12-23 17:35:31.829 - 10052 (com.google.android.gms) - REL IntentOp:.c.b.BackgroundBroadcastReceiverSupport$GmsReceiverIntentOperation
+  12-23 17:35:31.862 - 10052 (com.google.android.gms) - REL Icing
+  12-23 17:35:31.885 - 10052 (com.google.android.gms) - ACQ Icing (partial)
+  12-23 17:35:31.887 - 10052 (com.google.android.gms) - REL Icing
+  12-23 17:35:31.895 - 10052 (com.google.android.gms) - ACQ Icing (partial)
+  12-23 17:35:32.285 - 10088 (co.tbrkr.herald) - REL *launch*
+  12-23 17:35:32.499 - 10044 (com.google.android.tvlauncher) - ACQ *launch* (partial)
+  12-23 17:35:32.599 - 10044 (com.google.android.tvlauncher) - REL *launch*
+  12-23 17:35:33.004 - 10052 (com.google.android.gms) - REL Icing
+  -
+  Events: 562, Time-Resets: 80
+  Buffer, Bytes used: 2125
+  Tag Database: size(64), entries: 64, Bytes used: 8090
+
+Full Wakelock Log:
+Wake Lock Log
+  -
+  Events: 0, Time-Resets: 0
+  Buffer, Bytes used: 0
+  Tag Database: size(16), entries: 0, Bytes used: 128
+
+
+Wakefulness Session Observer:
+default timeout: 2147483647
+override timeout: -1
+  Wakefulness Session Power Group powerGroupId: 0
+    current wakefulness: 0
+    current user activity event: 0
+    current user activity duration: 3534
+    previous user activity event: 1
+    previous user activity duration: 3546
+    is in override timeout: false
+    mIsInteractive: false
+    current screen policy: 3
+    current screen policy duration: 336498
+    previous screen policy: 3
+    past screen policy duration: 0
+
+FaceDownDetector:
+  mFaceDown=false
+  mActive=true
+  mLastFlipTime=0
+  mSensorMaxLatencyMicros=2000000
+  mUserInteractionBackoffMillis=60000
+  mPreviousResultTime=0
+  mPreviousResultType=1
+  mMillisSaved=0
+  mZAccelerationThreshold=-9.5
+  mAccelerationThreshold=0.2
+  mTimeThreshold=PT1S
+  mEnabledOverride=true
+AmbientDisplaySuppressionController:
+ ambientDisplaySuppressed=false
+ mSuppressionTokens={}
+
+Low Power Standby Controller:
+  mIsActive=false
+  mIsEnabled=false
+  mSupportedConfig=false
+  mEnabledByDefaultConfig=false
+  mStandbyTimeoutConfig=0
+  mEnableCustomPolicy=false
+  Allowed UIDs=[]
+  
+  UID allowed reasons:
+
+ScreenTimeoutOverridePolicy:
+  mScreenTimeoutOverrideConfig=-1
+  mLastAutoReleaseReason=-1
+PowerManagerFlags:
+ enable_early_screen_timeout_detector:                 true (def:true)
+ improve_wakelock_latency:                             true (def:true)
+ per_display_wake_by_touch:                            true (def:true)
+ framework_wakelock_info:                              false (def:false)
+ move_wsc_logging_to_notifier:                         true (def:true)
+ wakelock_attribution_via_workchain:                   true (def:true)
+ disable_frozen_process_wakelocks:                     false (def:false)

@@ -55,9 +55,9 @@ mkdir -p "$w/test" "$w/classes" "$w/dex"
 
 javac -d "$w/test" "$p/TlsIdentity.java" "$p/Http.java" "$p/Json.java" "$p/Api.java" "$p/Auth.java" "$p/Companion.java" "$p/PhoneLooks.java" "$p/LookGallery.java" "$p/PhoneImages.java" "$p/PairingUri.java" "$p/CameraProfiles.java" "$p/LanNet.java" "$p/CameraDiscovery.java" "$p/AncsProtocol.java" "$p/EventLog.java" "$p/Backend.java" \
   "$p/LicenseToken.java" "$p/FreePolicy.java" "$p/ShowcasePolicy.java" "$p/UsageReporter.java" "$p/ViewingPolicy.java" "$p/ViewingEditor.java" "$p/PanelState.java" "$p/CameraTours.java" "$p/TourEditor.java" "$p/WarmPool.java" "$p/SafePlacement.java" "$p/Entitlements.java" "$p/QrCode.java" "$p/PlayVerify.java" "$p/ProClient.java" \
-  "$p/Compat.java" "$p/MqttTopics.java" "$p/Ntfy.java" "$p/SoundDecision.java" "$p/Settings.java" "$p/MdiIndex.java" "$p/Mdi.java" "$p/Style.java" "$p/Typography.java" "$p/SurfaceDetails.java" "$p/SurfaceStyle.java" "$p/LookMotif.java" "$p/SecondSetMotifs.java" "$p/FontNames.java" "$p/MotionPresets.java" "$p/CardMotion.java" "$p/Setup.java" "$p/WebRtcSessions.java" "$p/SettingsModel.java" "$p/PairingText.java" "$p/SpokenCards.java" "$p/ChipLayout.java" "$p/HudNav.java" "$p/WebRules.java" "$p/ChipPulse.java" "$p/KeyPolicy.java" "$p/RemoteKeys.java" "$p/ShortcutSwap.java" "$p/ShortcutIntents.java" "$p/RemoteBridgeContract.java" "$p/CardFrame.java" "$p/PassiveOverlay.java" "$p/Look.java" "$p/Category.java" "$p/Cidr.java" \
+  "$p/Compat.java" "$p/MqttTopics.java" "$p/Ntfy.java" "$p/SoundDecision.java" "$p/Settings.java" "$p/MdiIndex.java" "$p/Mdi.java" "$p/Style.java" "$p/LookFields.java" "$p/LiveText.java" "$p/Typography.java" "$p/SurfaceDetails.java" "$p/SurfaceStyle.java" "$p/LookMotif.java" "$p/SecondSetMotifs.java" "$p/FontNames.java" "$p/MotionPresets.java" "$p/CardMotion.java" "$p/Setup.java" "$p/WebRtcSessions.java" "$p/SettingsModel.java" "$p/PairingText.java" "$p/SpokenCards.java" "$p/ChipLayout.java" "$p/HudNav.java" "$p/WebRules.java" "$p/ChipPulse.java" "$p/KeyPolicy.java" "$p/RemoteKeys.java" "$p/ShortcutSwap.java" "$p/ShortcutIntents.java" "$p/RemoteBridgeContract.java" "$p/CardFrame.java" "$p/PassiveOverlay.java" "$p/Look.java" "$p/Category.java" "$p/Cidr.java" \
   "$p/AnnounceSpec.java" "$p/RequestIds.java" "$p/ButtonGrid.java" "$p/CameraCrop.java" "$p/CardSpec.java" "$p/MonitorSpec.java" "$p/SharedReply.java" "$p/CardBoard.java" "$p/MediaState.java" "$p/PlaybackFailure.java" "$p/CameraTls.java" "$p/RtspSetup.java" "$p/CameraPerf.java" "$p/MediaDiagnostics.java" "$p/StallWatch.java" "$p/ChipSpec.java" "$p/ChipBoard.java" "$p/ImageStore.java" \
-  "$p/ClipStore.java" "$p/Chime.java" "$p/AudioTiming.java" "$p/MjpegParser.java" "$p/TvControl.java" "$p/RequestHeaders.java" "$p/GifInspector.java" /src/app/test/co/tbrkr/herald/PureTest.java /src/app/test/co/tbrkr/herald/CompanionTest.java \
+  "$p/ClipStore.java" "$p/Chime.java" "$p/AudioTiming.java" "$p/MjpegParser.java" "$p/TvControl.java" "$p/WatchNext.java" "$p/RequestHeaders.java" "$p/GifInspector.java" /src/app/test/co/tbrkr/herald/PureTest.java /src/app/test/co/tbrkr/herald/CompanionTest.java \
   /src/app/test/co/tbrkr/herald/CameraDiscoveryTest.java /src/app/test/co/tbrkr/herald/AncsProtocolTest.java \
   /src/app/test/co/tbrkr/herald/TourTest.java \
   /src/app/test/co/tbrkr/herald/remote/BridgeContractImportTest.java >&2
@@ -193,6 +193,7 @@ awk '
   /^[[:space:]]*<application([[:space:]]|>|$)/ {
     perm_insertions++
     print "  <uses-permission android:name=\"android.permission.PACKAGE_USAGE_STATS\"/>"
+    print "  <uses-permission android:name=\"android.permission.READ_TV_LISTINGS\"/>"
   }
   /^[[:space:]]*<\/application>[[:space:]]*$/ {
     tv_service_insertions++
@@ -363,7 +364,7 @@ check_shortcut_declaration() {
 check_tv_state_declaration() {
   manifest_dump=$1
   expected=$2
-  for value in 'android.permission.PACKAGE_USAGE_STATS' '.TvStateNotificationListener' \
+  for value in 'android.permission.PACKAGE_USAGE_STATS' 'android.permission.READ_TV_LISTINGS' '.TvStateNotificationListener' \
       'android.permission.BIND_NOTIFICATION_LISTENER_SERVICE' \
       'android.service.notification.NotificationListenerService'; do
     count=$(awk -v token="$value" 'index($0, "\"" token "\"") { n++ } END { print n+0 }' "$manifest_dump")
@@ -573,7 +574,7 @@ check_service_config() {
       if (name == "summary" && rid == "0x010101e9") next
       if (name == "settingsActivity" && rid == "0x01010225") { settings_val = val; next }
       if (name == "accessibilityFeedbackType" && rid == "0x01010382") {
-        if (val != "0x00000010") fail("Unexpected accessibilityFeedbackType: " val)
+        if (val != "0x00000002") fail("Unexpected accessibilityFeedbackType: " val)
         next
       }
       if (name == "canRetrieveWindowContent" && rid == "0x01010385") {
@@ -829,6 +830,9 @@ bridge_declared() {
 aab_view "$w/herald.aab" "$w/herald-aab-view.apk"
 for artifact in "$w/herald.apk" "$w/herald-remote-shortcut.apk" "$universal" "$w/herald-aab-view.apk"; do
   bridge_declared "$artifact"
+  # Android 9 turns the screen on only when the manifest or a window flag asks for it.
+  expect_elements 1 "$w/bridge-elements" /manifest/application/activity name=.WakeActivity exported=false \
+    turnScreenOn=true showWhenLocked=true
 done
 echo "CHECK standard, remote-shortcut and universal APKs and play AAB declare the signature bridge and ShortcutActivity"
 check_service_config "$w/herald-remote-shortcut.apk" xml/monitor_shortcut
@@ -932,7 +936,7 @@ for artifact in "$w/herald-remote-keys.apk" "$rk_universal" "$w/rk-aab-view.apk"
     name=android.intent.category.LEANBACK_LAUNCHER
   expect_elements 1 "$w/rk-elements" /manifest/application/activity/intent-filter/category \
     name=android.intent.category.LAUNCHER
-  for value in android.permission.INTERNET android.permission.PACKAGE_USAGE_STATS \
+  for value in android.permission.INTERNET android.permission.PACKAGE_USAGE_STATS android.permission.READ_TV_LISTINGS \
       android.permission.BIND_NOTIFICATION_LISTENER_SERVICE android.permission.QUERY_ALL_PACKAGES \
       android.permission.SYSTEM_ALERT_WINDOW android.permission.REQUEST_INSTALL_PACKAGES com.android.vending.BILLING \
       android.service.notification.NotificationListenerService; do

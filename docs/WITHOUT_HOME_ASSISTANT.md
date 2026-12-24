@@ -178,6 +178,16 @@ Change `javascript.0.doorbell` and `javascript.0.porch_light` to your own states
 
 ## Node-RED
 
+[Download the two-way delivery flow](../examples/standalone/doorbell-reply.json). Open the JSON file on GitHub, choose **Download raw file**, then use **Import** in Node-RED. The flow uses built-in nodes and starts disabled.
+
+1. Set your local broker in both MQTT nodes. Replace the TV ID placeholder in both topics with the ID shown on that TV. Keep retain off. Enable the flow and deploy.
+2. Open Debug and click **Ring**. The TV shows **Leave it** and **Dismiss**. Press **Leave it** within 30 seconds. Look for “Please leave the package at the door. Thank you.” in Debug. This test only prints the phrase.
+3. To show a camera, set the camera constant in **Build delivery card** to a stream the TV can open. Keep passwords out of shared flows. After testing you can connect the reply output to a speaker action and replace **Ring** with a doorbell trigger.
+
+Only the latest ring is active. Dismiss, retained messages, repeat presses and expired replies produce no phrase. A button event identifies a choice on that TV. Keep sensitive actions behind a separate confirmation.
+
+### Build a simple flow by hand
+
 Node-RED includes the MQTT nodes. [Connect to your broker](https://cookbook.nodered.org/mqtt/connect-to-broker) first.
 
 1. **Send the card.** Connect an **inject** node to an **mqtt out** node. Set the inject payload type to JSON and paste the doorbell card. In **mqtt out**, set the topic to `herald/<TV ID>/cmd/card` and **Retain** to false. Press the inject button to test, then replace it with your doorbell. [Publish to a topic](https://cookbook.nodered.org/mqtt/publish-to-topic)

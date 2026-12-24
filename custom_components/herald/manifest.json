@@ -10,7 +10,8 @@
   ],
   "dependencies": [
     "http",
-    "ffmpeg"
+    "ffmpeg",
+    "network"
   ],
   "documentation": "https://github.com/iwinties/herald/blob/main/docs/HOME_ASSISTANT.md",
   "integration_type": "device",
@@ -19,7 +20,7 @@
   "requirements": [
     "adb-shell[async]>=0.4.4"
   ],
-  "version": "0.11.9",
+  "version": "0.12.0",
   "zeroconf": [
     "_herald._tcp.local."
   ]

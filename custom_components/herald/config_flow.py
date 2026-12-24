@@ -13,7 +13,7 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers import selector, translation
 from homeassistant.loader import async_get_integration
 
-from . import adb_remote, adb_updater, allowances, camera_test, const, layout_import, lg_wake, monitor_setup, pro, studio, usage, webos_playback
+from . import adb_remote, adb_updater, allowances, camera_test, const, layout_import, lg_wake, monitor_setup, pages, pro, studio, tv_power, usage, webos_playback
 from .client import ApiError, HeraldClient, valid_pin
 from .const import DOMAIN, PORT, SPEAKERS
 from .coordinator import offline_warnings_enabled
@@ -470,6 +470,9 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
         if data.get("edition") == "webos":
             menu.append("webos_playback")
             menu.append("lg_wake")
+        menu.append("tv_power")
+        # Always there: on a TV that can't use pages the step says what is missing.
+        menu.append("pages")
         menu.append("offline_warnings")
         return menu
 
@@ -1277,6 +1280,83 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
             description_placeholders={"name": self._menu_name()},
         )
 
+    async def async_step_pages(self, user_input=None):
+        saved = pages.configured(self.config_entry.options)
+        menu = ["pages_add"] if len(saved) < len(pages.SLOTS) else []
+        if saved:
+            menu.extend(["pages_edit", "pages_remove"])
+        return self.async_show_menu(
+            step_id="pages", menu_options=[*menu, "tv_settings"],
+            description_placeholders={"name": self._menu_name()},
+        )
+
+    def _page_form(self, step_id, user_input, slot=None):
+        """Name and address of a page. The TV and its license are checked when the form opens and on submit."""
+        saved = pages.configured(self.config_entry.options)
+        errors = {}
+        problem = pages.problem(getattr(self.config_entry, "runtime_data", None))
+        if problem:
+            errors["base"] = problem
+        elif slot is None and len(saved) == len(pages.SLOTS):
+            errors["base"] = "pages_full"
+        if user_input is not None:
+            name, url = user_input["name"].strip(), user_input["url"].strip()
+            if not pages.valid_name(name):
+                errors["name"] = "page_name"
+            elif any(page["name"].casefold() == name.casefold() for n, page in saved.items() if n != slot):
+                errors["name"] = "page_name_taken"
+            if not pages.valid_url(url):
+                errors["url"] = "page_url"
+            if not errors:
+                return self.async_create_entry(title="", data=self._merge_options(
+                    {pages.OPTION: pages.with_page(self.config_entry.options, name, url, slot)}
+                ))
+        schema = vol.Schema({
+            vol.Required("name"): selector.TextSelector(),
+            vol.Required("url"): selector.TextSelector({"type": "url"}),
+        })
+        return self.async_show_form(
+            step_id=step_id,
+            data_schema=self.add_suggested_values_to_schema(schema, user_input or saved.get(slot)),
+            errors=errors,
+        )
+
+    def _page_choice(self, step_id):
+        options = [
+            selector.SelectOptionDict(value=str(slot), label=page["name"])
+            for slot, page in pages.configured(self.config_entry.options).items()
+        ]
+        return self.async_show_form(
+            step_id=step_id,
+            data_schema=vol.Schema({
+                vol.Required("page"): selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=options, mode=selector.SelectSelectorMode.DROPDOWN)
+                )
+            }),
+        )
+
+    async def async_step_pages_add(self, user_input=None):
+        return self._page_form("pages_add", user_input)
+
+    async def async_step_pages_edit(self, user_input=None):
+        if user_input is None:
+            return self._page_choice("pages_edit")
+        self._page_slot = int(user_input["page"])
+        return await self.async_step_pages_change()
+
+    async def async_step_pages_change(self, user_input=None):
+        slot = self._page_slot
+        if slot not in pages.configured(self.config_entry.options):
+            return await self.async_step_pages()
+        return self._page_form("pages_change", user_input, slot)
+
+    async def async_step_pages_remove(self, user_input=None):
+        if user_input is None:
+            return self._page_choice("pages_remove")
+        return self.async_create_entry(title="", data=self._merge_options(
+            {pages.OPTION: pages.without_page(self.config_entry.options, int(user_input["page"]))}
+        ))
+
     async def async_step_lg_wake(self, user_input=None):
         matched = lg_wake.matched_entity(self.hass, self.config_entry)
         if user_input is not None:
@@ -1304,6 +1384,45 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
         return self.async_show_form(
             step_id="lg_wake",
             data_schema=schema,
+            description_placeholders={"name": self._menu_name()},
+        )
+
+    async def async_step_tv_power(self, user_input=None):
+        errors: dict[str, str] = {}
+        linked = tv_power.linked_entity(self.hass, self.config_entry)
+        mac = (self.config_entry.options or {}).get(tv_power.MAC_OPTION)
+        if user_input is not None:
+            linked = user_input.get(tv_power.ENTITY_OPTION)
+            mac = (user_input.get(tv_power.MAC_OPTION) or "").strip()
+            clean = tv_power.clean_mac(mac)
+            if mac and not clean:
+                errors[tv_power.MAC_OPTION] = "invalid_mac"
+            else:
+                updates = {tv_power.MAC_OPTION: clean} if clean else {}
+                # Keep only a choice that differs from the TV found at the same address.
+                if linked and linked != tv_power.matched_entity(self.hass, self.config_entry):
+                    updates[tv_power.ENTITY_OPTION] = linked
+                return self.async_create_entry(
+                    title="",
+                    data=self._merge_options(updates, remove=(tv_power.ENTITY_OPTION, tv_power.MAC_OPTION)),
+                )
+        own = [e.entity_id for e in er.async_get(self.hass).entities.values() if e.platform == DOMAIN]
+        schema = vol.Schema(
+            {
+                vol.Optional(
+                    tv_power.ENTITY_OPTION, description={"suggested_value": linked}
+                ): selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain=list(tv_power.DOMAINS), exclude_entities=own)
+                ),
+                vol.Optional(
+                    tv_power.MAC_OPTION, description={"suggested_value": mac}
+                ): selector.TextSelector(),
+            }
+        )
+        return self.async_show_form(
+            step_id="tv_power",
+            data_schema=schema,
+            errors=errors,
             description_placeholders={"name": self._menu_name()},
         )
 
@@ -2232,6 +2351,9 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
                 t.get("gradient_stops", "inherit") != "inherit" for t in design.get("tiles", [])
             ):
                 raise layout_import.UnsupportedStops
+        if (status.get("card_width_v1") is not True and "width" in design["style"]
+                or status.get("button_border_v1") is not True and layout_import.BUTTON_BORDERS & design["style"].keys()):
+            raise layout_import.UnsupportedLookFields
         return design
 
     def _report_import(self, error=None):

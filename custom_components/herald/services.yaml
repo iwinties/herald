@@ -242,7 +242,7 @@ show_card:
             boolean: {}
         buttons:
           name: Buttons
-          description: Use up to 2 buttons on new Free TVs, 4 on existing Free TVs, 6 on Pro or 3 on older TVs. Give each an id, an action (event, expand or dismiss) and a label, icon (mdi:… or emoji:…) or both. Set keep to true on an event button to report the press and leave the card open.
+          description: Use up to 2 buttons on new Free TVs, 4 on existing Free TVs, 6 on Pro or 3 on older TVs. Give each an id, an action (event, expand or dismiss) and a label, icon (mdi:… or emoji:…) or both. Set keep to true on an event button to report the press and leave the card open. For a border of its own, add a style with border_color, such as "#2ECC71".
           selector:
             object: {}
     appearance:
@@ -332,6 +332,16 @@ show_card:
               custom_value: true
         icon:
           name: Icon
+          selector:
+            text: {}
+        live_text:
+          name: Live text
+          description: Shows the current time or the time left in the title and message, and keeps it up to date. Write clock or remaining in curly braces where you want it.
+          selector:
+            boolean: {}
+        countdown_until:
+          name: Countdown until
+          description: Needs live text. Enter a date and time, such as 2026-12-24 18:00, or a running timer, such as timer.dishwasher. Leave empty to count down to when the card closes.
           selector:
             text: {}
         style: &herald_card_style
@@ -434,6 +444,7 @@ show_card:
                 edge_margin: &herald_edge_margin {"label": "Screen edge margin (%)", "selector": {"number": {"min": 0, "max": 10, "step": 1, "mode": "box"}}}
                 placement: &herald_placement {"label": "Placement", "selector": {"select": {"options": ["top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right", "fullscreen"]}}}
                 size: &herald_size {"label": "Size", "selector": {"select": {"options": ["small", "medium", "large", "full"]}}}
+                width: &herald_width {"label": "Card width, such as 40 (% of the screen) or 720px", "selector": {"text": {}}}
                 text_size: &herald_text_size {"label": "Text size", "selector": {"select": {"options": ["small", "medium", "large", "xlarge"]}}}
                 layout: &herald_layout {"label": "Layout", "selector": {"select": {"options": ["card", "text", "strip", "pill", "edge_glow"]}}}
                 corner: &herald_corner {"label": "Corner", "selector": {"select": {"options": ["none", "small", "medium", "large", "pill"]}}}
@@ -573,6 +584,9 @@ show_card:
                 button_text_color: &herald_button_text_color {"label": "Button text color", "selector": {"text": {}}}
                 button_focus_background: &herald_button_focus_background {"label": "Button focus background", "selector": {"text": {}}}
                 button_focus_text_color: &herald_button_focus_text_color {"label": "Button focus text color", "selector": {"text": {}}}
+                button_border: &herald_button_border {"label": "Button border", "selector": {"select": {"options": ["none", "thin", "medium", "thick"]}}}
+                button_border_color: &herald_button_border_color {"label": "Button border color, such as #FFB74D", "selector": {"text": {}}}
+                button_focus_border_color: &herald_button_focus_border_color {"label": "Button focus border color, such as #FFFFFF", "selector": {"text": {}}}
                 focus_ring: &herald_focus_ring {"label": "Remote focus ring", "selector": {"select": {"options": ["normal", "strong", "large"]}}}
                 animation: &herald_animation {"label": "Legacy entrance", "selector": {"select": {"options": ["slide", "fade", "none"]}}}
                 accent: {"label": "Accent", "selector": {"text": {}}}
@@ -677,6 +691,14 @@ show_card:
           name: Maximum wait
           description: Only for deferred delivery. Defaults to 300 seconds.
           selector: {number: {min: 5, max: 900, unit_of_measurement: s, mode: box}}
+        wake:
+          name: Turn the TV on
+          description: Turns the TV on first if it’s off. It stays on afterwards unless you also choose Turn the TV off afterwards.
+          selector: {boolean: {}}
+        turn_off_after:
+          name: Turn the TV off afterwards
+          description: Needs Turn the TV on and a card that closes by itself. The TV turns off only if this action turned it on and nobody used it since. If Herald can’t be sure, the TV stays on. Android TVs need the Remote shortcut edition and ADB, set up under TV app updates. On Samsung and LG, Herald can’t see every press of the TV’s remote. LG turns off only from its Home screen, and Samsung stays on.
+          selector: {boolean: {}}
         category:
           name: Category
           selector:
@@ -1368,6 +1390,7 @@ save_look:
             edge_margin: *herald_edge_margin
             placement: *herald_placement
             size: *herald_size
+            width: *herald_width
             text_size: *herald_text_size
             layout: *herald_layout
             corner: *herald_corner
@@ -1452,6 +1475,9 @@ save_look:
             button_text_color: *herald_button_text_color
             button_focus_background: *herald_button_focus_background
             button_focus_text_color: *herald_button_focus_text_color
+            button_border: *herald_button_border
+            button_border_color: *herald_button_border_color
+            button_focus_border_color: *herald_button_focus_border_color
             focus_ring: *herald_focus_ring
             animation: *herald_animation
     name:
@@ -1861,6 +1887,10 @@ show_monitor:
       name: Playback and rotation
       collapsed: true
       fields:
+        wake:
+          name: Turn the TV on
+          description: Turns the TV on first if it’s off. It stays on afterwards.
+          selector: {boolean: {}}
         start:
           name: Start
           description: Open in the corner or fill the screen.

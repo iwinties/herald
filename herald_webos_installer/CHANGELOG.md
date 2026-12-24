@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.9
+
+- Wait with an automatic update while Herald shows a card, camera, HUD or pairing code or plays a sound. Look again every 10 minutes and install after 24 hours at the latest. Needs Herald 0.3.0 or later on the TV. Older versions update right away, as before.
+
 ## 0.1.8
 
 - If the background start fails on a Developer Mode TV, open Herald quietly to start the receiver. Needs Herald 0.2.5 or later on the TV.
