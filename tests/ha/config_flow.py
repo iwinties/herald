@@ -65,7 +65,7 @@ async def exercise(hass, a, b, root):
         for language, title in (
             ("de", "Herald einrichten"), ("es", "Configurar Herald"), ("fr", "Configurer Herald"),
             ("ru", "Настроить Herald"), ("it", "Configura Herald"),
-            ("nl", "Herald instellen"), ("sv", "Set up Herald"), ("en", "Set up Herald"), ("de", "Herald einrichten"),
+            ("nl", "Herald instellen"), ("sl", "Nastavitev Heralda"), ("sv", "Set up Herald"), ("en", "Set up Herald"), ("de", "Herald einrichten"),
         ):
             strings = await translation.async_get_translations(hass, language, "config", ["herald"])
             assert strings["component.herald.config.step.user.title"] == title, language
@@ -1050,6 +1050,7 @@ async def exercise(hass, a, b, root):
                 ("ru", "бесплатная версия", "Купить"),
                 ("it", "versione gratuita", "Acquista"),
                 ("nl", "gebruiken Free", "Koop"),
+                ("sl", "brezplačno različico", "Kupite"),
                 ("sv", "use Free", "Buy"),
                 ("de-DE", "kostenlose Version", "kaufen"),
             ):
@@ -1433,6 +1434,7 @@ async def exercise(hass, a, b, root):
             ("ru", "Снова проверить ТВ", "Не удалось"),
             ("it", "Ricontrolla la TV", "non raggiungibile"),
             ("nl", "Deze tv opnieuw controleren", "bereikbaar"),
+            ("sl", "Znova preveri ta televizor", "ni dosegljiv"),
             ("sv", "Check this TV again", "reach"),
         ):
             for edition in ("standard", "play"):
