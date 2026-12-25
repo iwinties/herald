@@ -2,7 +2,7 @@
 
 [Prefer plain YAML to blueprints?](automations.md) Copy complete automations and scripts for doorbell buttons, motion, timers, now playing and the other blueprint workflows.
 
-[Build a card, monitor or chip in Studio](https://herald.tbrkr.co/editor.html?mode=yaml&ref=ha_docs) · [All 0.7.8 examples](../docs/EXAMPLES.md#try-herald-078).
+[Build a card, monitor or chip in Studio](https://herald.tbrkr.co/editor?mode=yaml&ref=ha_docs) · [All examples](../docs/EXAMPLES.md).
 
 Enter the TV’s notify entity and replace the example actions. Choose **View YAML** to copy the show action, optional button automation and clear action. For a dashboard, try [the saved profile](../docs/CAMERAS.md#add-dashboard-buttons) and [Manual card](camera-dashboard.yaml).
 
@@ -139,7 +139,7 @@ data:
     - {id: drive_light, label: Driveway light, feed: 1}
 ```
 
-Save this as a separate automation first. Use the same TV entity as above. A different camera order changes the feed numbers. For your own actions, try [Studio’s per-camera editor](https://herald.tbrkr.co/editor.html?mode=yaml&ref=ha_docs) under **Camera monitor → Buttons & replies → Different buttons per camera**. A wall uses shared buttons.
+Save this as a separate automation first. Use the same TV entity as above. A different camera order changes the feed numbers. For your own actions, try [Studio’s per-camera editor](https://herald.tbrkr.co/editor?mode=yaml&ref=ha_docs) under **Camera monitor → Buttons & replies → Different buttons per camera**. A wall uses shared buttons.
 
 ```yaml
 alias: Check the outdoor camera buttons
@@ -333,7 +333,7 @@ data:
     transition_stream: slide
 ```
 
-Press **Right** for Doorbell and **Down** for buttons. **Back** shrinks a full-screen monitor, then leaves it in the corner while you watch. Use the dashboard button below to return on either edition. With Remote shortcut, you can also enable **Hold Back** on supported TVs.
+Press **Right** for Doorbell and **Down** for buttons. **Back** shrinks a full-screen monitor, then leaves it in the corner while you watch. Use the dashboard button below to return on any TV. With Remote shortcut, you can also enable **Hold Back** on supported TVs.
 
 ```yaml
 type: button
@@ -419,7 +419,7 @@ data:
     media_fit: crop           # fit | crop
 ```
 
-If every button has an icon and no label, `on_focus` puts the icons in a corner. On 0.8.0, use `floating` to keep them visible. Choose `camera_header: none` to remove the title. The next example keeps an overlay title. [Preview both](https://herald.tbrkr.co/editor.html?mode=yaml&buttons=floating&ref=ha_docs).
+If every button has an icon and no label, `on_focus` puts the icons in a corner. Use `floating` to keep them visible. Choose `camera_header: none` to remove the title. The next example keeps an overlay title. [Preview both](https://herald.tbrkr.co/editor?mode=yaml&buttons=floating&ref=ha_docs).
 
 ```yaml
 action: herald.show_card

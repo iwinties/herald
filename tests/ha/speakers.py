@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from aiohttp import ClientSession
-from fake_herald import action, pair, run, step
+from fake_herald import action, away, pair, run, step, until
 
 
 async def exercise(hass, a, b, root, restart):
@@ -123,7 +123,6 @@ async def exercise(hass, a, b, root, restart):
         res[k]["ok"] for k in [q.entity_id, *(b.device_id for b in boxes)]
     )
     from custom_components.herald.diagnostics import async_get_config_entry_diagnostics
-    from fake_herald import until
     async def delivery():
         current = hass.config_entries.async_get_entry(entry.entry_id)
         return (await async_get_config_entry_diagnostics(hass, current))["last_announcement"]
@@ -197,6 +196,15 @@ async def exercise(hass, a, b, root, restart):
         assert result[player.entity_id]["ok"] and ("volume_set", level) in player.calls
         assert any(call[0] == "play_media" for call in player.calls)
     print("PASS a spoken show_card plays on the configured speakers at their volumes")
+    a.flags["viewing_v1"] = True
+    await hass.data["herald"]["boxes"][boxes[0].device_id].async_refresh()
+    await card(urgent=True)
+    assert a.seen("POST", "cards")[-1]["urgent"] is True and a.seen("POST", "cards")[-1]["announce"]["urgent"] is True
+    a.flags["viewing_v1"] = False
+    await hass.data["herald"]["boxes"][boxes[0].device_id].async_refresh()
+    await card(urgent=True)
+    assert "urgent" not in a.seen("POST", "cards")[-1]
+    print("PASS an urgent spoken card also shows at once on a TV with viewing modes")
     result = await card(chime=False)
     assert result[p.entity_id]["ok"]
     url = [c[1] for c in p.calls if c[0] == "play_media"][-1]
@@ -457,6 +465,55 @@ async def exercise(hass, a, b, root, restart):
     print(
         "PASS fail-closed inferred Cast privacy (skipped/down/mixed quiet-TV Guest and status failure) with zero GET /v1/viewing and explicit announce concurrent"
     )
+
+    # 7. A TV that Home Assistant lists as unavailable and that doesn't answer is not part of the card.
+    b.viewing.update(mode="normal", selection="normal")
+    targets = dict(device_id=[box_a.device_id, box_b.device_id], speakers=[p.entity_id])
+
+    def played():
+        return [c for c in p.calls if c[0] == "play_media"]
+
+    p.state_as("idle")
+    p.calls.clear()
+    with away(box_b) as gate:  # the quiet TV has no say
+        gate.open.set()
+        res = await action(hass, "show_card", title="General alert", message="Quiet TV is off", **targets)
+    assert list(res) == [box_a.device_id, box_b.device_id, p.entity_id], res
+    assert res[box_a.device_id]["ok"] and not res[box_b.device_id]["ok"] and played(), res
+    p.state_as("idle")
+    p.calls.clear()
+    with away(box_a) as gate:  # no TV speaks, so the speaker was never asked to
+        gate.open.set()
+        res = await action(hass, "show_card", title="General alert", message="Speaking TV is off", **targets)
+    assert list(res) == [box_a.device_id, box_b.device_id] and res[box_b.device_id]["ok"], res
+    assert not res[box_a.device_id]["ok"] and not played(), res
+    # In Guest mode it answers after all: the speaker waits for that and stays quiet.
+    p.calls.clear()
+    b.viewing.update(mode="guest", selection="guest")
+    with away(box_b) as gate:
+        a.calls.clear()
+        job = hass.async_create_task(
+            action(hass, "show_card", title="General alert", message="Guest TV is back", **targets)
+        )
+        await until(lambda: a.seen("POST", "cards"))
+        assert gate.pending and not job.done() and not played()
+        gate.back = True
+        gate.open.set()
+        res = await job
+    assert res[box_b.device_id]["ok"] and res[p.entity_id]["skipped"] == "privacy" and not played(), res
+    b.viewing.update(mode="normal", selection="normal")
+    # An announcement asks every target by name. Neither the speaker nor the other TV waits.
+    p.state_as("idle")
+    p.calls.clear()
+    with away(box_b) as gate:
+        a.calls.clear()
+        job = hass.async_create_task(announce(**targets))
+        await until(lambda: a.seen("POST", "announce") and played())
+        assert gate.pending == 1 and not job.done()
+        gate.open.set()
+        res = await job
+    assert res[box_a.device_id]["ok"] and res[p.entity_id]["ok"] and not res[box_b.device_id]["ok"], res
+    print("PASS speakers don't wait for an unavailable TV, and it decides about an inferred Cast only if it answers")
 
 
 if __name__ == "__main__":

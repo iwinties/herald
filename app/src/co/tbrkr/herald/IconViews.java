@@ -9,6 +9,7 @@ import android.view.View;
 import android.widget.ImageView;
 import android.widget.TextView;
 import java.io.IOException;
+import java.util.Map;
 
 final class IconViews {
     static View styled(Context context, String icon, int sizePx, int fallback, Object color, ImageStore images) {
@@ -41,11 +42,7 @@ final class IconViews {
             return emoji;
         }
         if (icon.startsWith("image:")) {
-            if (images == null) return null;
-            Bitmap bitmap;
-            try {
-                bitmap = Overlay.decode(images.read(icon.substring(6)));
-            } catch (Api.Failure | IOException unavailable) { return null; }
+            Bitmap bitmap = stored(images, icon.substring(6), 1280);
             if (bitmap == null) return null;
             ImageView picture = new ImageView(context);
             picture.setImageBitmap(bitmap);
@@ -57,5 +54,18 @@ final class IconViews {
             return picture;
         }
         return new Icons(context, icon, tint);
+    }
+
+    /** A tile's own picture, or null when the TV doesn't have it or can't read it. */
+    static TilePicture picture(ImageStore images, Map<?, ?> picture) {
+        Bitmap bitmap = picture == null ? null : stored(images, (String) picture.get("key"), Overlay.WALL_STILL_EDGE);
+        return bitmap == null ? null : new TilePicture(bitmap, (String) picture.get("shape"));
+    }
+
+    private static Bitmap stored(ImageStore images, String key, int edge) {
+        if (images == null) return null;
+        try {
+            return Overlay.decode(images.read(key), edge);
+        } catch (Api.Failure | IOException unavailable) { return null; }
     }
 }

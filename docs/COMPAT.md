@@ -2,7 +2,7 @@
 
 Use the optional TvOverlay HTTP listener to keep existing senders working. For Home Assistant actions that replace TvOverlay, PiPup or Notifications for Android TV, follow the [migration guide](MIGRATION.md). On Homey, openHAB, Jeedom, Hubitat, ioBroker or Node-RED, start with [Herald without Home Assistant](WITHOUT_HOME_ASSISTANT.md).
 
-1. Open **Integrations → TvOverlay** on the TV.
+1. Open **Integrations → TvOverlay** on the TV. Samsung and LG have no **Integrations** menu. There, use a [Manager phone](COMPANION.md) or [`PUT /v1/settings`](API.md#put-v1settings).
 2. Add the sender’s numeric IPv4 or IPv6 address or CIDR. Allow only trusted senders.
 3. Enable the separate listener (default port 5001). Use **More options** to change the category or port. If the port is busy, choose another and update the sender.
 
@@ -84,8 +84,8 @@ Fixed notifications count toward this TV’s [status chip allowance](MIGRATION.m
 | isScreenOn | Whether the screen is on now |
 | permissionState | `GRANTED` when Herald may draw over other apps, otherwise `DENIED` |
 | deviceName, remotePort, pixelShift | The TV’s name, this listener’s port and the pixel shift setting |
-| displayNotifications | False when Do not disturb is on or the listener’s category is hidden on this TV |
-| displayFixedNotifications | False when Do not disturb is on or status chips show on demand |
+| displayNotifications | False when Do Not Disturb is on or the listener’s category is hidden on this TV |
+| displayFixedNotifications | False when Do Not Disturb is on or status chips show on demand |
 | notificationDuration | The category’s duration in seconds |
 | overlayVisibility | Program tint in percent |
 | clockOverlayVisibility | 0 when the clock is off, otherwise its opacity in percent, at most 95 |
@@ -117,7 +117,7 @@ These POSTs acknowledge bounded payloads with `ignored by Herald`. Configure act
 | /set/mqtt | mqttConfig.port | Ignored | mqtt.port |
 | /set/mqtt | mqttConfig.user | Ignored | mqtt.username |
 | /set/mqtt | mqttConfig.password | Ignored | mqtt.password |
-| /set/screen_on | Any | Ignored | Herald can’t turn the screen on. Cards that arrive while it’s off follow their category. |
+| /set/screen_on | Any | Ignored | Cards that arrive while the screen is off follow their category. To wake an Android TV or Fire TV, send a [native card](API.md#post-v1cards) with `wake: true`. |
 | /add_notification_layout, /delete_notification_layout | Any | Unsupported | No TvOverlay presets. Use [Looks](STYLES.md). |
 
 ### Notifications for Android TV

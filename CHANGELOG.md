@@ -1,5 +1,70 @@
 # Changelog
 
+## 0.13.0
+
+<!-- release:v0.13.0 -->
+### Quick Controls with pictures and graphs, and remote keys that act
+
+**Quick Controls**
+
+- **Pictures on tiles (Pro).** Show album art, a person’s photo, a camera snapshot or your own image, in place of the icon or as the tile’s background.
+- **Graphs on sensor tiles (Pro).** See how a temperature or a power reading changed over the last hour, 6 hours, 24 hours or 7 days. [Pictures and graphs](https://github.com/iwinties/herald/blob/v0.13.0/docs/QUICK_CONTROLS.md#pictures-and-graphs-pro)
+- **Edit a tile.** **Configure → Edit a tile** changes a tile’s name, icons, colors, size, arrow step and what **OK** does, without YAML. [Edit a tile](https://github.com/iwinties/herald/blob/v0.13.0/docs/QUICK_CONTROLS.md#edit-a-tile)
+- **Seven more kinds of tile (Pro).** Vacuums, valves, timers, automations, humidifiers, water heaters and people. On Free they show their state with a **Pro** badge. [Supported entity domains](https://github.com/iwinties/herald/blob/v0.13.0/docs/QUICK_CONTROLS.md#supported-entity-domains)
+- **Herald actions.** **OK** on a tile can open a TV app (Pro), start a camera tour (Pro), set the viewing mode (Pro, except Normal) or focus the camera monitor. [Herald actions](https://github.com/iwinties/herald/blob/v0.13.0/docs/QUICK_CONTROLS.md#safety-confirmations--custom-tap-actions)
+- **The same panel on every TV.** Tiles, chips and titles now have the same sizes on Android TV, Fire TV, Samsung and LG and in Design Studio, so your panel can look a little different after the update. The staggered grid now also works on Samsung and LG. For cards of equal height next to each other, choose **Panel and dock → Grid rows → Even rows**.
+- **Android TV and Fire TV.** Compact cards show their state, such as the time left on a timer. `meter_style` now also changes the slider on the tile.
+
+**Remote keys and buttons**
+
+- **Run a tile or an action from the remote (Pro).** In Home Assistant, **Press**, **Hold** and **Double press** on a learned key can press a Quick Controls tile or run a script, a scene, a light or a Herald action, without an automation. Suggested by [@vednolacni](https://github.com/vednolacni) in [#18](https://github.com/iwinties/herald/issues/18). [Remote keys](https://github.com/iwinties/herald/blob/v0.13.0/docs/HOME_ASSISTANT.md#events)
+- **The same for buttons over ADB (Pro).** Set Press and Hold under **Remote buttons (ADB) → Button actions**. Android still performs the button’s normal action. [Remote buttons over ADB](https://github.com/iwinties/herald/blob/v0.13.0/docs/HOME_ASSISTANT.md#remote-buttons-over-adb)
+- **See what a key does.** The Remote keys screen on Android TV and Fire TV now names what Home Assistant runs, such as **Porch light**.
+
+**Web pages on cards (Pro)**
+
+- **Up to three at once.** This includes pinned pages. TVs with little memory still show one. [Web cards](https://github.com/iwinties/herald/blob/v0.13.0/docs/API.md#web-cards)
+- **Floating pages.** A page with a transparent background floats over the picture with its buttons below. To keep the card, name a Look or a style field such as `border`.
+- **Steadier layout.** The empty strips above and below some pages are gone, and the automatic height no longer jumps.
+
+**Languages**
+
+- **Slovenian** in Home Assistant, on Android TV and Fire TV and in the [setup guide](https://herald.tbrkr.co/sl?ref=release), translated by [@vednolacni](https://github.com/vednolacni) in [#17](https://github.com/iwinties/herald/pull/17).
+- **[Design Studio](https://herald.tbrkr.co/editor?ref=release)** in German, Spanish, French, Italian, Dutch and Slovenian.
+- More than 150 corrections in the other languages.
+
+**Faster and steadier**
+
+- **A TV that is off holds up nothing.** Cards reach the other TVs at once, also with **One reply across TVs**. Home Assistant notices within seconds when a TV loses power for a moment, and reply buttons work right after it restarts.
+- **Quick Controls.** The first press after the TV was away works. One tile’s running action no longer blocks the others, and a panel change no longer interrupts a cover, a valve or a Herald action.
+- **MQTT.** Events go out at once instead of up to half a second later. A button press on a connection that died unnoticed arrives a few seconds later instead of being lost.
+- **Cameras.** MJPEG stays live on Android TV and Fire TV when the camera sends faster than the TV can decode. On LG, snapshot cameras refresh, RTSP no longer stops at a split packet, a picture that stands still for two minutes keeps its stream, and a wall plays more than six MJPEG cameras from one address.
+
+**Samsung and LG**
+
+- **Back closes a pairing code** that an app asked for, and **transparent web pages** show the card behind them, as on Android TV.
+- **Samsung, Tizen 4 (2018 TVs).** Google Fonts, theme codes, ntfy, and pictures and cameras with an HTTPS address work. Before, the TV refused every HTTPS address. A public address needs a certificate from Let’s Encrypt or Google.
+- **Samsung, Tizen 4 to 8.** The remote reaches the buttons of cards with a web page or a WebRTC camera. Chips, tiles and hints fit the text in every font, and a panel with narrow chips no longer cuts off its title.
+- **Samsung.** Text no longer becomes far too large or too bold the first time a Look downloads its font, and Herald no longer closes. Passwords and headers for a camera or picture address no longer follow a redirect to another site.
+- **LG.** Pressing Back while Herald opens no longer turns later cards into plain LG messages. The clock and chips follow **Clock and chip edge inset**. Tiles and chips switch to a Google Font as soon as it has downloaded.
+
+**Installers**
+
+- **Samsung.** The installer asks before it replaces an expired author certificate, because the new one can require a reinstall. Automatic updates keep working when a TV gets a new address.
+- **LG.** Developer Mode is renewed soon after each start of the installer, not only once a day.
+- **Obtainium.** There is now a preset for the Herald Remote Keys add-on.
+
+**Other fixes**
+
+- Home Assistant: forms keep what you typed after an error, urgent spoken cards skip the queue, and three blueprints handle a missing TV, a restart or an empty key.
+- Android TV and Fire TV: text and tiles switch to a Google Font as soon as it has downloaded, also on Free, and the shadow of a short card keeps its shape while the card changes size.
+- Design Studio: changing a gradient back to a plain or tinted background updates the preview, and every tile that can draw a graph offers one.
+
+**Updating** · Update the Home Assistant integration to `0.13.0` and restart Home Assistant, then update the TV app. Samsung moves to receiver `0.6.0` and LG to `0.4.0`. Pictures, graphs and the new panel sizes need both. The new kinds of tile, **Edit a tile** and actions on remote keys work with the TV app you have. Update the Samsung installer to `0.1.5` and the LG installer to `0.1.10`. Before you go back to an older integration, remove new kinds of tile, pictures, graphs and **Even rows** from your panels.
+
+**Testing scope.** Automated tests passed. We also compared the new tiles and panels on Android TV and Samsung emulators and, for LG, in a desktop browser. We have not tested this release on a physical TV.
+<!-- /release -->
+
 ## 0.12.0
 
 <!-- release:v0.12.0 -->

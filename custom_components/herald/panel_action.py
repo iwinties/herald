@@ -11,6 +11,7 @@ from .quick_controls import (
     ON_COLOR_PRESETS,
     VALID_APPEARANCES,
     VALID_DOCKS,
+    VALID_GRID_ROWS,
     VALID_LAYOUTS,
     VALID_TRANSITIONS,
     _valid_color,
@@ -30,8 +31,9 @@ FIELDS = {
     "dock_color": vol.All(str, vol.Length(max=16)),
     "dock_opacity": vol.Any(vol.In(["auto"]), vol.All(vol.Coerce(float), vol.Range(min=0, max=100))),
     "transition": vol.In(VALID_TRANSITIONS),
+    "grid_rows": vol.In(VALID_GRID_ROWS),
 }
-_PLAIN = ("appearance", "position", "layout", "dock", "transition")
+_PLAIN = ("appearance", "position", "layout", "dock", "transition", "grid_rows")
 _LINE_BREAKS = (0x7F, 0x2028, 0x2029)
 
 

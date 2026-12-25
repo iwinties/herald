@@ -45,7 +45,7 @@ final class Settings {
                         "chip_layouts", Collections.emptyMap(), "chip_docks", Collections.emptyMap(),
                         "chip_dock_titles", Collections.emptyMap(), "chip_dock_clocks", Collections.emptyMap(),
                         "chip_dock_colors", Collections.emptyMap(), "chip_dock_opacities", Collections.emptyMap(),
-                        "chip_dock_transitions", Collections.emptyMap(), "hud_idle_timeout", 0,
+                        "chip_dock_transitions", Collections.emptyMap(), "chip_grid_rows", Collections.emptyMap(), "hud_idle_timeout", 0,
                         "dnd", false, "pixel_shift", true, "sticky_cap", 3600, "focus_while_playing", true,
                         "video_decoder", "auto"),
                 "audio", Json.fields("volume_tv", 70, "volume_speaker", 50, "speaker_at_night", "urgent", "chime", true),
@@ -266,6 +266,12 @@ final class Settings {
             if (perPos instanceof Number) return ((Number) perPos).intValue();
         }
         return null;
+    }
+
+    /** Whether the cards next to each other in a Quick Controls grid have one height, instead of columns that run on by themselves. */
+    synchronized boolean chipGridEven(String position) {
+        Object rows = hudDisplay().get("chip_grid_rows");
+        return rows instanceof Map && "even".equals(((Map<?, ?>) rows).get(position));
     }
 
     synchronized String chipDockTransition(String position) {
@@ -697,6 +703,9 @@ final class Settings {
             } else if (field.equals("display.chip_dock_transitions")) {
                 Map<String, Object> base = replaceFull ? Collections.emptyMap() : object(old, field);
                 v = patch.containsKey(key) ? validatePositionMap(base, patch.get(key), field, "slide fade none") : base;
+            } else if (field.equals("display.chip_grid_rows")) {
+                Map<String, Object> base = replaceFull ? Collections.emptyMap() : object(old, field);
+                v = patch.containsKey(key) ? validatePositionMap(base, patch.get(key), field, "staggered even") : base;
             } else if (field.equals("ancs.app_categories")) {
                 // Like a list, a supplied map replaces the saved one, so leaving an app out removes it.
                 v = validateAppCategories(object(old, field), object(v, field), field, rootPatch);

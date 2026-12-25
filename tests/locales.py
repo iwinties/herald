@@ -99,6 +99,9 @@ def check(expected, actual, lang):
         value = actual[key]
         assert value and value.strip() and "\ufffd" not in value, (lang, key)
         assert unicodedata.normalize("NFC", value) == value, (lang, key)
+        # good-test: a shortened quote replaced two whole descriptions.
+        assert not value.startswith(("…", "...")) or source.startswith(("…", "...")), (lang, key)
+        assert len(source) < 40 or len(value) >= 0.4 * len(source), (lang, key, value)
         for pattern in (
             r"\{[^{}]+\}", r"%\d+\$[sd]", r"https?://[^\s)\\]+", r"\]\([^)]+\)",
             r"\x60{3}yaml.*?\x60{3}", r"front_fixed: ffmpeg:front#video=copy",

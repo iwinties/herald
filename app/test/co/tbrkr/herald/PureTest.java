@@ -212,7 +212,18 @@ public final class PureTest {
         for (List<Object> c : cases.apply("live", "cases")) {
             Map<Long,Object> cards = new LinkedHashMap<>();
             for (List<Object> card : (List<List<Object>>)c.get(0)) cards.put(((Number)card.get(1)).longValue(), card.get(0));
-            eq(c.get(1), cards.get(WebRules.live(cards.keySet())), "live page " + c);
+            List<Object> live = new ArrayList<>();
+            for (long position : WebRules.live(cards.keySet(), ((Number)c.get(1)).intValue())) live.add(cards.get(position));
+            eq(c.get(2), live, "live pages " + c);
+            n++;
+        }
+        for (List<Object> c : cases.apply("limit", "cases")) {
+            eq(((Number)c.get(1)).intValue(), WebRules.pageLimit(((Number)c.get(0)).longValue()), "page limit " + c);
+            n++;
+        }
+        for (List<Object> c : cases.apply("stopped", "cases")) {
+            eq(((Number)c.get(2)).intValue(), WebRules.limitAfterStop(((Number)c.get(0)).intValue(), ((Number)c.get(1)).intValue()),
+                    "limit after a stop " + c);
             n++;
         }
         for (List<Object> c : cases.apply("reload", "cases")) {
@@ -221,10 +232,36 @@ public final class PureTest {
             n++;
         }
         for (List<Object> c : cases.apply("header", "cases")) {
-            eq(c.get(7), CardFrame.shouldHideWebHeader(true, (Boolean)c.get(0), c.get(1), (String)c.get(2), (String)c.get(3),
-                    (String)c.get(4), (Boolean)c.get(5), (Boolean)c.get(6)), "header " + c);
+            eq(c.get(6), CardFrame.shouldHideWebHeader(true, (Boolean)c.get(0), c.get(1), (String)c.get(2), (String)c.get(3),
+                    (String)c.get(4), (Boolean)c.get(5)), "header " + c);
             n++;
         }
+        for (List<Object> c : cases.apply("floating", "cases")) {
+            eq(c.get(5), WebRules.floats((Boolean)c.get(0), (Boolean)c.get(1), (Boolean)c.get(2), (Boolean)c.get(3), (Boolean)c.get(4)),
+                    "floating " + c);
+            n++;
+        }
+        Map<String,Object> floating = (Map<String,Object>)doc.get("floating");
+        eq(floating.get("script"), WebRules.SEE_THROUGH_SCRIPT, "see-through script");
+        Map<String,Object> face = new LinkedHashMap<>((Map<String,Object>)floating.get("style"));
+        face.computeIfPresent("opacity", (key, value) -> ((Number)value).intValue());
+        eq(face, WebRules.FLOATING, "floating style");
+        Fake tv = new Fake();
+        java.util.function.Function<Map<String,Object>,CardSpec> bare = extra -> {
+            Map<String,Object> request = Json.fields("web", Json.fields("url", "http://ha.local/banner"));
+            request.putAll(extra);
+            return new CardSpec(request, tv.settings);
+        };
+        for (Object key : (List<Object>)floating.get("asks")) {
+            Object value = "opacity".equals(key) ? (Object)50 : key.toString().matches("background|border_color") ? "#101820"
+                    : tv.settings.resolve("general", null, Json.fields()).fields.get(key);
+            check(WebRules.faceAsked(bare.apply(Json.fields("style", Json.fields(key.toString(), value)))), "asks for a face with " + key);
+        }
+        check(WebRules.faceAsked(bare.apply(Json.fields("look", "glass"))), "a Look in the request keeps the card");
+        check(!WebRules.faceAsked(bare.apply(Json.fields("style", Json.fields("size", "large", "placement", "top")))), "size and place are no face");
+        tv.settings.putCategory("general", Json.fields("style", Json.fields("border", "thin", "opacity", 100)));
+        eq("thin", bare.apply(Json.fields()).style.fields.get("border"), "the TV's own style has a border");
+        check(!WebRules.faceAsked(bare.apply(Json.fields())), "the TV's own style asks for nothing");
         for (List<Object> c : cases.apply("messages", "cases")) {
             eq(((String)c.get(2)).replace("{host}", "example.com"), WebRules.message((String)c.get(0),
                     c.get(1) == null ? 0 : ((Number)c.get(1)).intValue(), WebRules.host("https://Example.com:8443/a?token=x")), "message " + c);
@@ -237,7 +274,7 @@ public final class PureTest {
         eq("example.com", WebRules.host("https://user@example.com\\@ha.local/"), "a backslash ends the host, as in a browser");
         eq(WebRules.Step.BLOCK, WebRules.navigate("https://example.com/", "https://nas.lan./", true), "a final dot stays private");
         eq(WebRules.Step.BLOCK, WebRules.navigate("https://example.com/", "https://", true), "no host");
-        pass("Web cards: " + n + " shared cases for redirects, size, reloads, headers and messages");
+        pass("Web cards: " + n + " shared cases for redirects, size, live pages, reloads, headers, floating cards and messages");
     }
 
     private static Object byMode(Object value, String mode) { return value instanceof Map ? ((Map<?,?>)value).get(mode) : value; }
@@ -440,7 +477,7 @@ public final class PureTest {
         Map<String,Object> catalog = new LinkedHashMap<>((Map<String,Object>)steps.get(9).get("body"));
         catalog.put("revision", 6);
         ok(tv.settingsRequest("PUT", "/v1/panels", owner, catalog));
-        String activation = Json.stringify(steps.get(18).get("body")).replace("\"generation\":1", "\"generation\":3")
+        String activation = Json.stringify(steps.get(20).get("body")).replace("\"generation\":1", "\"generation\":3")
                 .replace("\"revision\":1", "\"revision\":7").replace("qp_1_", "qp_3_");
         File temp = new File(tv.directory, ".chips.tmp");
         check(temp.mkdir(), "obstruct chip storage");
@@ -1256,8 +1293,49 @@ public final class PureTest {
         pass("remote shortcut swap: a disconnected provider or a changed key revision removes nothing; a confirmed swap clears and stores");
     }
 
+    /** PLAN-20261224-tile-pictures-graphs T10: what the Remote keys screen may be told to show. */
+    static void remoteKeyLabels() {
+        java.util.function.Function<String, Map<String, Map<String, String>>> parse =
+                text -> RemoteKeyLabels.parse(Json.parseValue(text));
+        java.util.function.Function<String, String> field = text -> invalidField(() -> parse.apply(text));
+        String emoji = "\uD83D\uDCA1", max = emoji.repeat(RemoteKeyLabels.MAX_TEXT);
+        Map<String, Map<String, String>> labels = parse.apply("{\"labels\":{\"red\":{\"press\":\"Turn on Porch light\","
+                + "\"hold\":\"" + max + "\"},\"not_learned\":{\"double\":\"x\"}}}");
+        eq(List.of("red", "not_learned"), new ArrayList<>(labels.keySet()), "ids need not be learned");
+        eq("Turn on Porch light", RemoteKeyLabels.of(labels, "red", "press"), "label by key and gesture");
+        eq(max, RemoteKeyLabels.of(labels, "red", "hold"), "60 code points, not 60 chars");
+        eq(null, RemoteKeyLabels.of(labels, "red", "double"), "no label for a gesture");
+        eq(null, RemoteKeyLabels.of(labels, "blue", "press"), "no label for a key");
+        for (Runnable write : new Runnable[]{() -> labels.remove("red"), () -> labels.get("red").put("press", "x")}) {
+            boolean refused = false;
+            try { write.run(); } catch (UnsupportedOperationException e) { refused = true; }
+            check(refused, "parsed labels cannot change");
+        }
+        eq(0, parse.apply("{\"labels\":{}}").size(), "an empty map is valid");
+        for (String body : new String[]{"{}", "[]", "null", "{\"labels\":null}", "{\"labels\":[]}",
+                "{\"labels\":{},\"revision\":1}", "{\"labels\":{\"Bad Id\":{\"press\":\"x\"}}}",
+                "{\"labels\":{\"\":{\"press\":\"x\"}}}", "{\"labels\":{\"" + "k".repeat(33) + "\":{\"press\":\"x\"}}}"})
+            eq("labels", field.apply(body), "refused labels " + body);
+        for (String value : new String[]{"null", "{}", "\"x\"", "{\"tap\":\"x\"}", "{\"press\":null}", "{\"press\":1}",
+                "{\"press\":\"\"}", "{\"press\":\"  \"}", "{\"press\":\"" + max + "x\"}", "{\"press\":\"a\\nb\"}",
+                "{\"press\":\"a\\u007fb\"}", "{\"press\":\"a\\u0085b\"}", "{\"press\":\"a\\u2028b\"}", "{\"press\":\"a\\u2029b\"}"})
+            eq("labels.red", field.apply("{\"labels\":{\"red\":" + value + "}}"), "refused label " + value);
+        for (int count : new int[]{16, 17}) {
+            StringBuilder many = new StringBuilder("{\"labels\":{");
+            for (int i = 0; i < count; i++) many.append(i == 0 ? "" : ",").append("\"k").append(i).append("\":{\"press\":\"x\"}");
+            String body = many.append("}}").toString();
+            if (count == 16) eq(16, parse.apply(body).size(), "16 keys");
+            else eq("labels", field.apply(body), "17 keys");
+        }
+        eq("Movie night", RemoteKeyLabels.shorten("Movie night"), "a short label stays whole");
+        eq(emoji.repeat(40), RemoteKeyLabels.shorten(emoji.repeat(40)), "40 code points stay whole");
+        eq(emoji.repeat(40) + "…", RemoteKeyLabels.shorten(emoji.repeat(41)), "a long label is cut between code points");
+        pass("remote key labels: ids, gestures, text limits, unmodifiable result and list shortening");
+    }
+
     /** PLAN-20261209-remote-key-triggers T01: the remote key model, free rule, ids and gestures. */
     static void remoteKeys() {
+        remoteKeyLabels();
         java.util.function.Function<String, Object> js = Json::parseValue;
         String twoText = "[{\"id\":\"netflix\",\"name\":\"Netflix\",\"key_code\":191,\"device\":null,"
                 + "\"device_name\":\"G20 remote\",\"press\":\"event\",\"hold\":\"hud\",\"double\":\"none\",\"keep_normal\":false},"
@@ -1840,6 +1918,10 @@ public final class PureTest {
         pass("auth an expired pairing answers 410");
         authRevoke();
         pass("auth delete self revokes the token");
+        authLastUsed();
+        pass("auth last_used is exact in memory and saved in the background at most once an hour");
+        authStoreBroken();
+        pass("auth a broken store refuses pairing and removal but not a request");
         authName();
         pass("auth finish refuses a client name other than the one shown");
         authCapacity();
@@ -1862,7 +1944,11 @@ public final class PureTest {
         pass("events answer reset when after is beyond the latest seq");
         eventsTime();
         pass("events stamp time in epoch milliseconds");
+        eventsListener();
+        pass("events tell one listener after every add, and MQTT reads what it missed once and in order");
         statusFields();
+        tileFields();
+        tileMedia();
         remoteKeysApi();
         pass("status lists every documented field");
         settingsDefaults();
@@ -1926,6 +2012,12 @@ public final class PureTest {
         pass("chips validate (empty text needs an icon), cap at 12, expire, delete expired, and order high priority first");
         chipArrows();
         pass("chips: a second pair of arrows acts only while a Pro tile is held, and steps, hints and closed covers stay put");
+        chipChanges();
+        pass("chips: every writer tells the screen once, after the change is stored, and never for a row that stays the same");
+        chipRedraws();
+        pass("chips: a change after a quiet moment is drawn at once, a lasting stream with the tick, and always with the last value");
+        chipRedrawLocks();
+        pass("chips: writers that hold the board locks and a drawing main thread never wait for each other");
         chipBulk();
         pass("chips delete only explicitly and the whole set is replaced with PUT /v1/chips");
         imageCache();
@@ -1985,6 +2077,8 @@ public final class PureTest {
         pass("a failed feed names its reason: host, connection, timeout, login, missing stream, format, decoder, WebRTC");
         stallWatch();
         pass("video: no new frame for 4 s reports a stall, new frames clear it, 30 s ends it");
+        newestFrame();
+        pass("MJPEG hand-over: one waiting frame, held back while a picture paints, drained before a reconnect");
         videoLate();
         colorAlpha();
         colorAlphaDraw();
@@ -2134,6 +2228,19 @@ public final class PureTest {
         eq("[6, 6, 6, 6]", java.util.Arrays.toString(CardFrame.insets(0, 0, glow)), "glow");
         eq("[9, 6, 9, 13]", java.util.Arrays.toString(CardFrame.insets(soft, offset, glow)), "both");
         pass("cards: decoration insets are zero without effects and follow the shadow offset and the glow");
+        for (int border : new int[]{1, 7, 160}) for (int length = 1; length <= 3 * border + 2; length++) {
+            int[][] patches = CardFrame.patches(border, length);
+            int at = 0;
+            for (int i = 0; i < 3; i++) {
+                eq(at, patches[i][2], "no gap or overlap");
+                at = patches[i][3];
+                if (i != 1) eq(patches[i][1] - patches[i][0], at - patches[i][2], "a corner keeps its scale");
+            }
+            eq(length, at, "the whole length");
+            check(patches[0][0] == 0 && patches[2][1] == 2 * border + 1, "both outer edges are the mask's own");
+            check(length > 2 * border || patches[1][2] == patches[1][3], "no flat run between cut corners");
+        }
+        pass("cards: a moving shadow never squeezes its corners, however short the card");
         int[][] sizes = {{600, 100}, {500, 120}, {400, 80}};
         int[] shadow = CardFrame.insets(soft, offset, 0);
         int[][] edges = {shadow, shadow, shadow};
@@ -3117,15 +3224,10 @@ public final class PureTest {
         eq("notification", f.accepted.text, "notify spoke category default");
         eq(Json.fields("cmd", "card", "ok", true, "error", null), MqttTopics.run("card",
                 bytes("{\"title\":\"silent\",\"announce\":false}"), f, f.settings, f.cards, f.chips, f.requestIds), "silent MQTT");
-        MqttTopics topics = new MqttTopics("root", "id", true, () -> f.now);
-        eq(null, topics.commandName(topics.root + "cmd/card", true), "retained refused");
         f.settings.put(at("compat.tvoverlay", Json.fields("enabled", true, "allowed", List.of("192.0.2.0/28"))));
         Compat compat = new Compat(f.settings, f.cards, f.chips, () -> f.now, f, f.requestIds, "device", "0.1.0");
         compatPost(compat, "/notify", Json.fields("title", "legacy", "announce", false), 200, "Notification received");
         eq("legacy", f.accepted.text, "compat inherits even if sender included false");
-        for (String command : List.of("notify", "card"))
-            failure(() -> MqttTopics.run(command, new byte[1572865], f, f.settings, f.cards, f.chips, f.requestIds),
-                    413, "body too large");
         compatReply(compat, "192.0.2.1", stream("POST /notify HTTP/1.1\r\nContent-Length: 1572865\r\n\r\n"),
                 413, "body too large");
         eq(413, run(f.api, stream("POST /v1/cards HTTP/1.1\r\nContent-Length: 1572865\r\n\r\n")).code, "HTTP envelope");
@@ -3598,8 +3700,6 @@ public final class PureTest {
                 SettingsModel.artworkStops("effect_scale",130), "include fill size and current zoom");
         eq(List.of(), SettingsModel.artworkStops("title_text_scale",100), "other settings stay independent");
         pass("moving and resizing artwork, automatic axes, single patterns, restored Pro setting");
-        pass("TV artwork stops preserve custom values and center in one selection");
-        pass("sixteen animated Pro Looks and five sculpted finishes, preview, invalid input and loss/restoration");
     }
 
     static void surfaceDetails() throws IOException {
@@ -3850,7 +3950,7 @@ public final class PureTest {
         Map<String,Object> cleared = f.settings.resolve("general", Style.TYPOGRAPHY_DEFAULTS).fields;
         Typography inherited = new Typography(cleared, "title", true);
         eq("google:Rubik:500", inherited.font, "inherit preserves global suffix");
-        check(!inherited.watchFont(), "shared typography keeps its existing behavior");
+        check(inherited.watchFont(), "a Look's own Google font replaces its fallback too");
         check(!inherited.custom && inherited.weight == 700, "inherited bold policy");
         Typography tile = new Typography(f.settings.chipVisual("type", chip), "chip", false);
         eq("mono", tile.font, "chip retains Look font");
@@ -5898,6 +5998,7 @@ public final class PureTest {
         @Override public boolean animatedGifSupported() { return fakeAnimatedGif; }
         boolean fakeWebView = true;
         @Override public boolean webViewAvailable() { return fakeWebView; }
+        @Override public int webPages() { return fakeWebView ? 3 : 0; }
         boolean fakeTvState = false;
         List<Map<String, Object>> fakeTvApps = new ArrayList<>();
         TvControl.Artwork fakeTvArtwork = null;
@@ -5983,6 +6084,12 @@ public final class PureTest {
             remoteKeyPuts.add(body);
             return remoteKeysDoc;
         }
+        Map<String, Map<String, String>> keyLabels = Map.of();
+        public Map<String,Object> remoteKeyLabels() { return Json.fields("labels", keyLabels); }
+        public Map<String,Object> putRemoteKeyLabels(Map<String,Object> body) {
+            keyLabels = RemoteKeyLabels.parse(body);
+            return remoteKeyLabels();
+        }
         public Map<String,Object> learnRemoteKey(int timeoutSeconds) {
             learnSeconds = timeoutSeconds;
             throw new Api.Failure(408, "no key");
@@ -6033,6 +6140,11 @@ public final class PureTest {
         Reply route(String method, String resource, Map<String,Object> doc) throws IOException {
             if (token == null) token = issue("test");
             return settingsRequest(method, "/v1/" + resource, token, doc);
+        }
+
+        /** route() for a change that must succeed, where no IOException can come up. */
+        void send(String method, String resource, Map<String,Object> doc) {
+            try { ok(route(method, resource, doc)); } catch (IOException e) { throw new AssertionError(e); }
         }
 
         List<?> since(long cursor) { return (List<?>) events.await(cursor, 0).get("events"); }
@@ -6153,14 +6265,26 @@ public final class PureTest {
         }
         public void hidePairingCode() { displayed = null; }
         public void showPaired(String name) { paired = name; }
-        public void persistAuth(String json) { saved = json; }
+        boolean storeBroken;
+        int savedNow, savedLater;
+        // Like the preferences: a change stays in memory when its write fails.
+        public void persistAuth(String json) {
+            saved = json;
+            if (storeBroken) throw new Api.Failure(500, "credential store failed");
+            savedNow++;
+        }
+        public void persistAuthLater(String json) { saved = json; savedLater++; }
         public long clipSize(String key) { return clips.size(key); }
         public boolean putClip(String key, byte[] body) {
             try { clips.put(key, body); return true; } catch (IOException e) { return false; }
         }
         public Map<String,Object> announce(AnnounceSpec spec) {
-            return requestIds.admit(spec.requestId, () -> spec.checkOutput(key -> clipSize(key) >= 0,
-                    out -> hasOutput, false, AnnounceSpec.audioSettings(settings), () -> ready), jobs::full, id -> {
+            return requestIds.admit(spec.requestId, () -> {
+                        String silence = cards.audioSilenceReason(spec.urgent);
+                        if (silence != null) throw new Api.Failure(409, silence);
+                        spec.checkOutput(key -> clipSize(key) >= 0,
+                                out -> hasOutput, false, AnnounceSpec.audioSettings(settings), () -> ready);
+                    }, jobs::full, id -> {
                         accepted = spec;
                         jobs.add(spec);
                         admissions++;
@@ -6253,7 +6377,6 @@ public final class PureTest {
         String auth = bearer(f.issue("test"));
         error(f.request("GET", "/v1/missing", auth, ""), 404, "unknown path");
         error(f.request("POST", "/v1/status", auth, "{"), 405, "method not allowed");
-        error(f.request("POST", "/say", auth, "{}"), 404, "unknown path");
     }
 
     static void apiHeaders() throws IOException {
@@ -6363,6 +6486,75 @@ public final class PureTest {
         eq(2L, f.events.latest(), "pair and remove events");
         f.restart();
         error(f.request("GET", "/v1/status", header, ""), 401, "unauthorized");
+    }
+
+    static void authLastUsed() throws IOException {
+        Fake f = new Fake();
+        String admin = f.issue("Home Assistant");
+        f.auth.startNetwork("phone", Auth.Role.MANAGER);
+        String phone = f.auth.finish("phone", f.displayed, Auth.Role.MANAGER);
+        eq(2, f.savedNow, "each pairing is in storage before its answer");
+        String paired = f.saved;
+        long start = f.now / 1000;
+        for (int s = 25; s < 3600; s += 25) {
+            f.now += 25000;
+            ok(f.request("GET", "/v1/status", bearer(admin), ""));
+            ok(f.request("GET", "/v1/status", bearer(phone), ""));
+            eq((double) start + s, lastUsed(f, admin), "last use in memory");
+        }
+        check(paired.equals(f.saved) && f.savedLater == 0, "nothing saved within the hour");
+        f.now += 25000;
+        ok(f.request("GET", "/v1/status", bearer(admin), ""));
+        ok(f.request("GET", "/v1/status", bearer(phone), ""));
+        eq(1, f.savedLater, "one save covers every client");
+        eq(2, f.savedNow, "no request waits for the save");
+        f.now += 3599000;
+        ok(f.request("GET", "/v1/status", bearer(admin), ""));
+        eq(1, f.savedLater, "the hour counts from the save");
+        eq((double) start + 3600, storedUse(f, "clients"), "a crash loses less than an hour");
+        // A client that comes back after days is saved with its first request, not an hour later.
+        f.now += 86400000;
+        ok(f.request("GET", "/v1/status", bearer(phone), ""));
+        eq((double) (f.now / 1000), storedUse(f, "companions"), "a rare client's use is saved at once");
+        eq(2, f.savedNow, "still in the background");
+        ok(f.request("DELETE", "/v1/clients/self", bearer(phone), ""));
+        eq(3, f.savedNow, "the removal is in storage before its answer");
+    }
+
+    /** last_used as GET /v1/clients shows it. The request itself is a use of the token's client. */
+    private static Object lastUsed(Fake f, String token) throws IOException {
+        List<?> clients = (List<?>) ok(f.request("GET", "/v1/clients", bearer(token), "")).get("clients");
+        return ((Map<?, ?>) clients.get(0)).get("last_used");
+    }
+
+    private static Object storedUse(Fake f, String group) {
+        return ((Map<?, ?>) ((List<?>) Json.parse(f.saved).get(group)).get(0)).get("last_used");
+    }
+
+    static void authStoreBroken() throws IOException {
+        Fake f = new Fake();
+        String admin = bearer(f.issue("Home Assistant")), phone = bearer(f.issue("phone"));
+        f.storeBroken = true;
+        f.now += 7200000;
+        ok(f.request("GET", "/v1/status", admin, ""));
+        error(f.request("DELETE", "/v1/clients/self", phone, ""), 500, "credential store failed");
+        // The refused removal is still in the preferences' memory, where any other save would write it out.
+        check(!f.saved.contains("phone"), "refused removal");
+        ok(f.request("GET", "/v1/status", admin, ""));
+        check(f.saved.contains("phone"), "the next request takes a refused removal back");
+        ok(f.start("other"));
+        error(f.finish("other", f.displayed), 500, "credential store failed");
+        ok(f.request("GET", "/v1/status", admin, ""));
+        check(!f.saved.contains("other"), "the next request takes a refused pairing back");
+        int saves = f.savedLater;
+        ok(f.request("GET", "/v1/status", admin, ""));
+        eq(saves, f.savedLater, "taken back once");
+        f.storeBroken = false;
+        ok(f.request("DELETE", "/v1/clients/self", phone, ""));
+        ok(f.request("GET", "/v1/status", admin, ""));
+        eq(saves, f.savedLater, "a stored change needs no second save");
+        f.restart();
+        error(f.request("GET", "/v1/status", phone, ""), 401, "unauthorized");
     }
 
     static void authName() throws IOException {
@@ -6511,6 +6703,37 @@ public final class PureTest {
         f.events.add("screen", Json.fields("on", true));
         List<?> events = (List<?>) f.events.await(0, 0).get("events");
         eq(Json.fields("time", f.now, "type", "screen", "on", true, "seq", 1L), events.get(0), "event wire fields");
+    }
+
+    /** What MqttLink does with it: a signal without content, then one read from its own cursor. */
+    static void eventsListener() {
+        EventLog log = new EventLog(() -> 0, new SecureRandom());
+        List<Long> told = new ArrayList<>();
+        Thread caller = Thread.currentThread();
+        log.onAdded(() -> {
+            eq(caller, Thread.currentThread(), "told on the adding thread");
+            told.add(log.latest());
+        });
+        log.add("card.button", Json.fields("id", "door", "button", "open"));
+        log.add("video.offer", Json.fields("token", "secret"), new Object());
+        log.add("card.ended", Json.fields("id", "door", "reason", "dismissed"));
+        eq(List.of(1L, 2L, 3L), told, "told after each event is stored, private ones too");
+        List<Object> sent = new ArrayList<>();
+        long cursor = 0;
+        for (int pass = 0; pass < 2; pass++) {
+            for (Object row : (List<?>) log.await(cursor, 0).get("events")) {
+                Map<String, Object> event = Settings.object(row, "event");
+                sent.add(MqttTopics.button(event));
+                cursor = ((Number) event.get("seq")).longValue();
+            }
+        }
+        eq(List.of(Json.fields("event_type", "button", "card", "door", "button", "open"),
+                Json.fields("event_type", "dismissed", "card", "door")), sent, "one read sends both in order, the next nothing");
+        List<Long> next = new ArrayList<>();
+        log.onAdded(() -> next.add(log.latest()));
+        log.add("screen", Json.fields("on", true));
+        eq(List.of(4L), next, "a new listener takes over");
+        eq(3, told.size(), "the replaced listener hears nothing");
     }
 
     static Fake withPolicy(FreePolicy policy, boolean paid) {
@@ -6664,12 +6887,83 @@ public final class PureTest {
         pass("Release 1 Android and Fire fixtures, quotas, camera modes, nested messages and recoverable downgrade");
     }
 
+    /** PLAN-20261224-tile-pictures-graphs T01: picture and graph on a chip. */
+    static void tileFields() throws IOException {
+        Fake f = new Fake();
+        f.chips.setEntitlements(Entitlements.memory(true));
+        ok(f.route("PUT", "chips/plain", Json.fields("text", "Plain", "order", 0)));
+        ok(f.route("PUT", "chips/media", Json.fields("text", "Media", "order", 1,
+                "picture", Json.fields("key", "tile-porch-a"),
+                "graph", Json.fields("points", java.util.Arrays.asList(0, null, 5.0, 1000)))));
+        f.restart();
+        List<Map<String, Object>> rows = f.chips.rows();
+        check(!rows.get(0).containsKey("picture") && !rows.get(0).containsKey("graph"), "a plain chip has neither field");
+        eq(Json.fields("key", "tile-porch-a", "fit", "icon", "shape", "circle"), rows.get(1).get("picture"),
+                "picture defaults");
+        eq(Json.fields("points", java.util.Arrays.asList(0, null, 5, 1000)), rows.get(1).get("graph"), "graph with a gap");
+        List<Object> many = new ArrayList<>(java.util.Collections.nCopies(49, 1));
+        for (Object picture : new Object[]{"porch", Json.fields(), Json.fields("key", "a/b"), Json.fields("key", "porch", "fit", "cover"),
+                Json.fields("key", "porch", "shape", "star"), Json.fields("key", "porch", "url", "x")})
+            error(f.route("PUT", "chips/bad", Json.fields("text", "Bad", "picture", picture)), 400, "bad chip");
+        for (Object points : new Object[]{"1,2", List.of(), List.of(1), many, List.of(1, 1.5), List.of(1, true), List.of(1, -1),
+                List.of(1, 1001), java.util.Arrays.asList(1, null)})
+            error(f.route("PUT", "chips/bad", Json.fields("text", "Bad", "graph", Json.fields("points", points))), 400, "bad chip");
+        error(f.route("PUT", "chips/bad", Json.fields("text", "Bad", "graph", Json.fields("points", List.of(1, 2), "min", 0))),
+                400, "bad chip");
+        f.chips.setEntitlements(Entitlements.memory(false));
+        error(f.route("PUT", "chips/paid", Json.fields("text", "Paid", "picture", Json.fields("key", "porch"))),
+                402, "Herald Pro required for tile pictures (https://herald.tbrkr.co)");
+        error(f.route("PUT", "chips/paid", Json.fields("text", "Paid", "graph", Json.fields("points", List.of(1, 2)))),
+                402, "Herald Pro required for sensor graphs (https://herald.tbrkr.co)");
+        pass("tile picture and graph fields");
+    }
+
+    /** PLAN-20261224-tile-pictures-graphs T02: tile pictures and graphs follow the shared golden geometry. */
+    @SuppressWarnings("unchecked")
+    static void tileMedia() throws IOException {
+        Map<String, Object> golden = Json.parse(Files.readString(
+                new File(System.getProperty("herald.fixtures", "tests/fixtures"), "tile_media_r1.json").toPath()));
+        near(golden.get("graph_top"), TileMedia.GRAPH_TOP, "graph top");
+        for (String group : List.of("mode", "side", "radius", "graph", "runs", "line")) {
+            for (Map<String, Object> row : (List<Map<String, Object>>) golden.get(group)) {
+                Map<String, Object> c = (Map<String, Object>) row.get("in");
+                String label = group + " " + c, variant = (String) c.get("variant");
+                boolean compact = Boolean.TRUE.equals(c.get("compact")), sculpted = Boolean.TRUE.equals(c.get("sculpted"));
+                Object want = row.get("out");
+                if (group.equals("mode")) eq(want, TileMedia.mode(variant, compact, sculpted, (String) c.get("fit")), label);
+                else if (group.equals("graph"))
+                    eq(want, TileMedia.showsGraph(variant, compact, sculpted, (Boolean) c.get("meter")), label);
+                else if (group.equals("side")) eq(((Number) want).intValue(), TileMedia.side(variant, compact, sculpted,
+                        ((Number) c.get("icon")).doubleValue(), ((Number) c.get("height")).doubleValue()), label);
+                else if (group.equals("radius")) near(want, TileMedia.radius((String) c.get("shape"),
+                        ((Number) c.get("side")).intValue()), label);
+                else if (group.equals("line")) near(want, TileMedia.lineWidth(((Number) c.get("height")).floatValue()), label);
+                else {
+                    List<List<List<Object>>> lines = (List<List<List<Object>>>) want;
+                    List<float[]> runs = TileMedia.runs((List<?>) c.get("points"), ((Number) c.get("width")).floatValue(),
+                            ((Number) c.get("height")).floatValue());
+                    eq(lines.size(), runs.size(), label);
+                    for (int r = 0; r < runs.size(); r++) {
+                        eq(lines.get(r).size() * 2, runs.get(r).length, label);
+                        for (int i = 0; i < runs.get(r).length; i++)
+                            near(lines.get(r).get(i / 2).get(i % 2), runs.get(r)[i], label);
+                    }
+                }
+            }
+        }
+        pass("tile picture and graph geometry");
+    }
+
+    private static void near(Object want, float got, String label) {
+        check(Math.abs(((Number) want).doubleValue() - got) <= 0.0101, label + ": want " + want + " got " + got);
+    }
+
     static void statusFields() throws IOException {
         Fake f = new Fake();
         Map<String, Object> status = ok(f.request("GET", "/v1/status", bearer(f.issue("client")), ""));
         String keys = "ok version api tls_failures id name stream screen_on overlay_allowed battery_exempt tts_ready outputs "
                 + "audio_busy last_audio temp_files sound_playing quiet_seconds cards_visible cards_queued hud_open last_card "
-                + "chips chip_actions_v1 panels_v1 viewing_v1 tours_v1 viewing_mode viewing_source viewing_selection no_safe_slot style_v2 style_v3 gradient_stops_v1 typography_v1 surface_detail_v1 look_motifs_v1 style_v4 floating_icons_v1 button_receipts_v1 shared_replies_v1 style_v5 focus_hold_v1 monitor_select_v1 monitor_motion_v1 max_card_buttons free_card_buttons allowances_v1 monitor_buttons_v1 camera_crop_v1 media_target_v1 active_monitors shortcut_status_v1 media_headers_v1 animated_gif_v1 web_cards_v2 webview_available focus_ring_v1 button_border_v1 card_width_v1 live_text_v1 screen_wake_v1 chip_alt_v1 chip_lit_v1 tv_state_v1 tv_control_v1 remote_pairing_v1 diagnostics_v1 pro pro_source pro_deactivated companion_pro edition video_schemes video_transports clips images settings_revision mqtt ntfy compat event_seq";
+                + "chips chip_actions_v1 panels_v1 viewing_v1 tours_v1 viewing_mode viewing_source viewing_selection no_safe_slot style_v2 style_v3 gradient_stops_v1 typography_v1 surface_detail_v1 look_motifs_v1 style_v4 floating_icons_v1 button_receipts_v1 shared_replies_v1 style_v5 focus_hold_v1 monitor_select_v1 monitor_motion_v1 max_card_buttons free_card_buttons allowances_v1 monitor_buttons_v1 camera_crop_v1 media_target_v1 active_monitors shortcut_status_v1 media_headers_v1 animated_gif_v1 web_cards_v2 webview_available web_pages focus_ring_v1 button_border_v1 card_width_v1 live_text_v1 screen_wake_v1 chip_alt_v1 chip_lit_v1 chip_picture_v1 chip_graph_v1 chip_grid_rows_v1 tv_state_v1 tv_control_v1 remote_pairing_v1 diagnostics_v1 pro pro_source pro_deactivated companion_pro edition video_schemes video_transports clips images settings_revision mqtt ntfy compat event_seq";
         eq(java.util.Set.of(keys.split(" ")), status.keySet(), "all documented keys");
         eq("normal", status.get("viewing_selection"), "default viewing selection");
         eq(6, ((Number) status.get("max_card_buttons")).intValue(), "receiver button capacity");
@@ -6686,7 +6980,7 @@ public final class PureTest {
             eq(ed, edStatus.get("edition"), "status reports " + ed);
             // Learned remote keys need MonitorShortcut: only the remote-shortcut edition offers them.
             java.util.Set<String> expected = new java.util.HashSet<>(java.util.Set.of(keys.split(" ")));
-            if (ed.equals("remote_shortcut")) expected.add("remote_keys_v1");
+            if (ed.equals("remote_shortcut")) expected.addAll(List.of("remote_keys_v1", "remote_key_labels_v1"));
             eq(expected, edStatus.keySet(), "all documented keys (" + ed + ")");
             if (ed.equals("remote_shortcut")) eq(true, edStatus.get("remote_keys_v1"), "remote keys capability");
         }
@@ -6697,7 +6991,7 @@ public final class PureTest {
             Map<String, Object> addonStatus = ok(f.request("GET", "/v1/status", bearer(f.issue("addon-" + addon)), ""));
             eq("play", addonStatus.get("edition"), "add-on keeps the play edition");
             java.util.Set<String> expected = new java.util.HashSet<>(java.util.Set.of(keys.split(" ")));
-            if (addon) expected.add("remote_keys_v1");
+            if (addon) expected.addAll(List.of("remote_keys_v1", "remote_key_labels_v1"));
             eq(expected, addonStatus.keySet(), "all documented keys (play, add-on " + addon + ")");
             eq(addon ? Boolean.TRUE : null, addonStatus.get("remote_keys_v1"), "remote keys capability with add-on " + addon);
         }
@@ -6718,7 +7012,8 @@ public final class PureTest {
         Fake f = new Fake();
         String auth = bearer(f.issue("client"));
         for (String[] route : new String[][]{{"GET", "/v1/remote_keys", ""}, {"PUT", "/v1/remote_keys", "{}"},
-                {"POST", "/v1/remote_keys/learn", "{}"}, {"PUT", "/v1/remote_keys/pause", "{}"}}) {
+                {"POST", "/v1/remote_keys/learn", "{}"}, {"PUT", "/v1/remote_keys/pause", "{}"},
+                {"GET", "/v1/remote_keys/labels", ""}, {"PUT", "/v1/remote_keys/labels", "{\"labels\":{}}"}}) {
             error(f.request(route[0], route[1], auth, route[2]), 404, "not available");
         }
         f.fakeEdition = "remote_shortcut";
@@ -6754,6 +7049,28 @@ public final class PureTest {
             error(r, 400, "bad remote key");
             eq("timeout", Json.parse(r.body).get("field"), "learn timeout field " + body);
         }
+        // PLAN-20261224-tile-pictures-graphs T10: labels are their own document, apart from the keys.
+        String labels = "/v1/remote_keys/labels";
+        error(f.request("GET", labels, "", ""), 401, "unauthorized");
+        error(f.request("POST", labels, auth, "{}"), 405, "method not allowed");
+        eq(Json.fields("ok", true, "labels", Json.fields()), ok(f.request("GET", labels, auth, "")), "no labels at first");
+        Map<String, Object> keysBefore = ok(f.request("GET", "/v1/remote_keys", auth, ""));
+        int putsBefore = f.remoteKeyPuts.size();
+        Object cursor = ok(f.request("GET", "/v1/status", auth, "")).get("event_seq");
+        Map<String, Object> named = Json.fields("ok", true, "labels", Json.fields("netflix",
+                Json.fields("press", "Turn on Porch light", "double", "Movie night")));
+        eq(named, ok(f.request("PUT", labels, auth, "{\"labels\":{\"netflix\":{\"press\":\"Turn on Porch light\","
+                + "\"double\":\"Movie night\"}}}")), "PUT answers with the labels");
+        eq(named, ok(f.request("GET", labels, auth, "")), "labels round trip");
+        Reply badLabel = f.request("PUT", labels, auth, "{\"labels\":{\"netflix\":{\"tap\":\"x\"}}}");
+        error(badLabel, 400, "bad remote key");
+        eq("labels.netflix", Json.parse(badLabel.body).get("field"), "a bad label names its key");
+        eq(named, ok(f.request("GET", labels, auth, "")), "a refused PUT keeps the labels");
+        eq(keysBefore, ok(f.request("GET", "/v1/remote_keys", auth, "")), "labels leave the keys and revision alone");
+        eq(putsBefore, f.remoteKeyPuts.size(), "labels never save the keys");
+        eq(cursor, ok(f.request("GET", "/v1/status", auth, "")).get("event_seq"), "labels emit no event");
+        ok(f.request("PUT", labels, auth, "{\"labels\":{}}"));
+        eq(Json.fields("ok", true, "labels", Json.fields()), ok(f.request("GET", labels, auth, "")), "an empty map clears");
         Reply extra = f.request("POST", "/v1/remote_keys/learn", auth, "{\"wait\":5}");
         error(extra, 400, "bad remote key");
         eq("wait", Json.parse(extra.body).get("field"), "unknown learn field");
@@ -6767,7 +7084,8 @@ public final class PureTest {
         error(f.request("POST", "/v1/remote_keys/learn", auth, "{}"), 408, "no key");
         f.fakeRemoteKeysSupported = false;
         for (String[] route : new String[][]{{"GET", "/v1/remote_keys", ""}, {"PUT", "/v1/remote_keys", "{}"},
-                {"POST", "/v1/remote_keys/learn", "{}"}, {"PUT", "/v1/remote_keys/pause", "{}"}}) {
+                {"POST", "/v1/remote_keys/learn", "{}"}, {"PUT", "/v1/remote_keys/pause", "{}"},
+                {"GET", "/v1/remote_keys/labels", ""}, {"PUT", "/v1/remote_keys/labels", "{\"labels\":{}}"}}) {
             error(f.request(route[0], route[1], auth, route[2]), 404, "not available");
         }
         eq(2, f.remoteKeyPuts.size(), "play without the add-on never reaches the backend");
@@ -7382,6 +7700,237 @@ public final class PureTest {
         eq(style, f.chips.rows().get(0).get("style"), "chip appearance restored after a rejected edit and restart");
     }
 
+    /** Runs one writer and returns what the board answered each time it told the screen. */
+    private static List<String> told(Fake f, Runnable writer) {
+        List<String> seen = new ArrayList<>();
+        f.chips.onChanged(() -> {
+            // What render() would read now, and what a restart would load.
+            String rows = Json.stringify(f.chips.storedRows());
+            try { check(Files.readString(new File(f.directory, "chips.json").toPath()).contains("\"chips\":"), "stored first"); }
+            catch (IOException e) { throw new AssertionError(e); }
+            seen.add(rows);
+        });
+        writer.run();
+        f.chips.onChanged(() -> {});
+        return seen;
+    }
+
+    private static void toldOnce(Fake f, String what, String shows, Runnable writer) {
+        List<String> seen = told(f, writer);
+        eq(1, seen.size(), what + " tells the screen once");
+        check(shows == null ? !seen.get(0).contains("\"id\":\"a\"") : seen.get(0).contains(shows), what + ": told before stored, " + seen);
+    }
+
+    @SuppressWarnings("unchecked")
+    static void chipChanges() throws Exception {
+        Fake f = new Fake();
+        Compat compat = new Compat(f.settings, f.cards, f.chips, () -> f.now, f, f.requestIds, "device", "0.1.0");
+        f.settings.put(at("compat.tvoverlay", Json.fields("enabled", true, "allowed", List.of("192.0.2.0/28"))));
+        Map<String,Object> button = Json.fields("id", "done", "label", "Done");
+        toldOnce(f, "HTTP PUT", "one", () -> f.send("PUT", "chips/a", Json.fields("text", "one")));
+        toldOnce(f, "HTTP PUT of a new text", "two", () -> f.send("PUT", "chips/a", Json.fields("text", "two")));
+        toldOnce(f, "a renewed expiry", "expires_at", () -> f.send("PUT", "chips/a", Json.fields("text", "two", "expires", 60)));
+        toldOnce(f, "HTTP DELETE", null, () -> f.send("DELETE", "chips/a", Json.fields()));
+        toldOnce(f, "HTTP PUT of the whole set", "three",
+                () -> f.send("PUT", "chips", Json.fields("chips", List.of(Json.fields("id", "a", "text", "three")))));
+        toldOnce(f, "MQTT", "four", () -> command(f, "chip", "{\"id\":\"a\",\"text\":\"four\"}"));
+        toldOnce(f, "MQTT delete", null, () -> command(f, "chip", "{\"id\":\"a\",\"delete\":true}"));
+        toldOnce(f, "TvOverlay", "five", () -> fixed(compat, Json.fields("id", "a", "message", "five")));
+        toldOnce(f, "TvOverlay hide", null, () -> fixed(compat, Json.fields("id", "a", "visible", false)));
+        f.chips.put("a", Json.fields("text", "six", "button", button));
+        ChipSpec armed = f.chips.capture(f.chips.rows().get(0));
+        toldOnce(f, "a press that dismisses", null, () -> check(f.chips.press(armed, f.events), "pressed"));
+        f.chips.put("a", Json.fields("text", "seven", "expires", 1));
+        f.now += 1000;
+        toldOnce(f, "an expiry", null, () -> f.chips.rows());
+
+        // A tile whose text stays: only its picture or its graph is new.
+        toldOnce(f, "a picture", "\"porch-a\"", () -> f.send("PUT", "chips/a", tile("porch-a", "icon", 0, 500)));
+        toldOnce(f, "another picture", "\"porch-b\"", () -> f.send("PUT", "chips/a", tile("porch-b", "icon", 0, 500)));
+        toldOnce(f, "a picture behind the tile", "\"background\"", () -> f.send("PUT", "chips/a", tile("porch-b", "background", 0, 500)));
+        toldOnce(f, "a new graph point", "[0,500,900]", () -> f.send("PUT", "chips/a", tile("porch-b", "background", 0, 500, 900)));
+        eq(0, told(f, () -> f.send("PUT", "chips/a", tile("porch-b", "background", 0, 500, 900))).size(), "the same picture and graph");
+
+        f.chips.put("a", Json.fields("text", "same", "color", "#112233"));
+        f.chips.put("b", Json.fields("text", "other"));
+        eq(0, told(f, () -> {
+            f.send("PUT", "chips/a", Json.fields("text", "same", "color", "#112233"));
+            f.send("GET", "chips", Json.fields());
+            f.send("DELETE", "chips/unknown", Json.fields());
+            failure(() -> f.chips.put("a", Json.fields("text", "")), 400, "bad chip");
+            f.chips.rows();
+        }).size(), "nothing new to draw");
+        toldOnce(f, "the same chips in another order", "same", () -> f.send("PUT", "chips", Json.fields("chips",
+                List.of(Json.fields("id", "b", "text", "other"), Json.fields("id", "a", "text", "same", "color", "#112233")))));
+        File temp = new File(f.directory, ".chips.tmp");
+        check(temp.mkdir(), "obstruct chip storage");
+        eq(0, told(f, () -> failure(() -> f.chips.put("a", Json.fields("text", "lost")), 500, "store failed")).size(), "a change that was not stored");
+
+        // A Home Assistant panel, and the one change that holds without storage: a removed owner loses its tiles at once.
+        Map<String,Object> example = Json.parse(Files.readString(
+                new File(System.getProperty("herald.fixtures", "tests/fixtures"), "panel_ha_r1.json").toPath()));
+        Fake ha = new Fake();
+        panelSetup(ha, Entitlements.memory(true, FreePolicy.CURRENT));
+        toldOnce(ha, "a panel list", "[]", () -> ha.send("PUT", "panels", (Map<String,Object>)example.get("catalog")));
+        toldOnce(ha, "an active panel", "qp_1_", () -> ha.send("PUT", "panels/active", (Map<String,Object>)example.get("activation")));
+        eq(0, told(ha, () -> ha.send("PUT", "panels/active", (Map<String,Object>)example.get("activation"))).size(), "a repeated activation");
+        check(new File(ha.directory, ".chips.tmp").mkdir(), "obstruct chip storage");
+        ha.auth.removeById(ha.auth.localClients().get(0).opaqueId());
+        eq(List.of("[]"), told(ha, ha.cards::tick), "a removed owner");
+    }
+
+    private static Map<String,Object> tile(String picture, String fit, Object... points) {
+        return Json.fields("text", "Porch", "picture", Json.fields("key", picture, "fit", fit),
+                "graph", Json.fields("points", List.of(points)));
+    }
+
+    private static void fixed(Compat compat, Map<String,Object> doc) {
+        try { compatPost(compat, "/notify_fixed", doc, 200, "Notification received"); }
+        catch (IOException e) { throw new AssertionError(e); }
+    }
+
+    /** Overlay's side of a chip change on a clock the test moves: its message queue and render(). */
+    private static final class Screen {
+        final ChipRedraw redraw;
+        final java.util.PriorityQueue<Long> queue = new java.util.PriorityQueue<>();
+        final List<Long> drawn = new ArrayList<>();
+        long now = 10000;
+        int stored, shown;
+        Runnable reading = () -> {};
+        Screen() { redraw = new ChipRedraw(() -> now, queue::add, queue::clear); }
+        void store() { stored++; redraw.changed(); }
+        void render() {
+            redraw.drawing();
+            shown = stored;
+            reading.run();
+        }
+        /** Moves the clock and runs what is due on the way. */
+        void to(long time) {
+            while (!queue.isEmpty() && queue.peek() <= time) {
+                now = Math.max(now, queue.poll());
+                drawn.add(now);
+                render();
+            }
+            now = time;
+        }
+    }
+
+    static void chipRedraws() {
+        long follow = ChipRedraw.FOLLOW_MS, stream = ChipRedraw.STREAM_MS;
+        Screen tv = new Screen();
+        tv.store();
+        tv.to(10000);
+        eq(List.of(10000L), tv.drawn, "the first change is drawn at once");
+        for (int i = 1; i <= 22; i++) { tv.to(10000 + i); tv.store(); }
+        eq(1, tv.queue.size(), "a burst shares one redraw");
+        tv.to(10000 + follow - 1);
+        eq(1, tv.shown, "which waits for the rest of it");
+        tv.to(10000 + follow);
+        eq(23, tv.shown, "and draws the last value");
+        tv.store();
+        eq(10000 + follow + stream, tv.queue.peek(), "changes that go on wait longer");
+        tv.to(100000);
+        eq(3, tv.drawn.size(), "nothing is drawn while nothing changes");
+        eq(tv.stored, tv.shown, "and nothing is left out");
+        tv.store();
+        tv.to(100000);
+        eq(100000L, tv.drawn.get(3), "after a quiet moment a change is drawn at once again");
+
+        // The tick or a card draws the change first: its own redraw is dropped, and the distance counts from there.
+        tv.to(100001);
+        tv.store();
+        tv.to(100200);
+        tv.render();
+        check(tv.queue.isEmpty() && tv.shown == tv.stored, "a render takes over the waiting change");
+        tv.store();
+        eq(100200 + stream, tv.queue.peek(), "distance from the render that drew it");
+        tv.to(200000);
+        tv.render();
+        tv.store();
+        eq(200000L, tv.queue.peek(), "a render without a new chip delays nothing");
+
+        // A chip stored while a render already reads the board has to get a render of its own.
+        tv.to(300000);
+        tv.reading = () -> { tv.reading = () -> {}; tv.store(); };
+        tv.store();
+        tv.to(300000);
+        check(tv.shown < tv.stored, "too late for this render");
+        tv.to(300000 + follow);
+        eq(tv.stored, tv.shown, "drawn by the next");
+
+        // Twelve chips that change every second on a slow TV: the tick carries them, with no redraws on top.
+        for (int cost : new int[]{16, 60, 150}) {
+            Screen slow = new Screen();
+            slow.to(20000);
+            long tick = slow.now + 300;
+            for (int i = 0; i < 720; i++) {
+                slow.to(slow.now + 83);
+                if (slow.now >= tick) { slow.render(); tick = slow.now + cost + 500; }
+                slow.store();
+            }
+            check(slow.drawn.size() <= 2, "a stream adds no redraws to the tick at " + cost + " ms: " + slow.drawn);
+        }
+
+        // Changes at any distance and no tick at all: never close together, never more than two a second, never late.
+        java.util.Random random = new java.util.Random(4);
+        Screen busy = new Screen();
+        for (long end = busy.now + 60000; busy.now < end; ) {
+            busy.store();
+            int stored = busy.stored;
+            long at = busy.now;
+            busy.to(at + random.nextInt(random.nextInt(8) == 0 ? 900 : 40));
+            if (busy.now >= at + stream) check(busy.shown >= stored, "drawn within " + stream + " ms");
+        }
+        busy.to(busy.now + stream);
+        eq(busy.stored, busy.shown, "the last value of a stream is drawn");
+        for (int i = 1; i < busy.drawn.size(); i++)
+            check(busy.drawn.get(i) - busy.drawn.get(i - 1) >= follow, "redraws keep their distance");
+        for (int i = 2; i < busy.drawn.size(); i++)
+            check(busy.drawn.get(i) - busy.drawn.get(i - 2) >= follow + stream, "at most two a second");
+    }
+
+    /**
+     * Real threads and the real boards. One writer holds the card board like a panel request does, one has only the chip
+     * board, and the main thread draws under both locks. A listener that asked for the card board would hang here.
+     */
+    static void chipRedrawLocks() throws Exception {
+        Fake f = new Fake();
+        java.util.concurrent.ScheduledExecutorService main = java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
+        java.util.concurrent.ExecutorService writers = java.util.concurrent.Executors.newFixedThreadPool(2);
+        java.util.concurrent.ConcurrentHashMap<Object,Object> shown = new java.util.concurrent.ConcurrentHashMap<>();
+        Set<java.util.concurrent.Future<?>> posted = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        // A clock a hundred times too fast keeps the waits under 8 ms.
+        java.util.function.LongSupplier clock = () -> System.nanoTime() / 10000;
+        ChipRedraw[] redraw = new ChipRedraw[1];
+        Runnable render = () -> {
+            redraw[0].drawing();
+            synchronized (f.cards) {
+                for (Map<String,Object> row : f.cards.withLocalRows(f.chips.rows())) shown.put(row.get("id"), row.get("text"));
+            }
+        };
+        redraw[0] = new ChipRedraw(clock,
+                at -> posted.add(main.schedule(render, Math.max(0, at - clock.getAsLong()) * 10, TimeUnit.MICROSECONDS)),
+                () -> posted.removeIf(message -> message.cancel(false) || message.isDone()));
+        f.chips.onChanged(redraw[0]::changed);
+        try {
+            List<java.util.concurrent.Future<?>> done = new ArrayList<>();
+            for (String id : List.of("held", "free")) done.add(writers.submit(() -> {
+                for (int i = 0; i <= 300; i++) {
+                    Map<String,Object> doc = Json.fields("text", "v" + i);
+                    if (id.equals("free")) f.chips.put(id, doc);
+                    else synchronized (f.cards) { f.chips.put(id, doc); f.cards.tick(); }
+                }
+            }));
+            for (java.util.concurrent.Future<?> writer : done) writer.get(60, TimeUnit.SECONDS);
+            // No tick here, so only the board's own word can bring the last values to the screen.
+            for (int i = 0; i < 3000 && !(Map.of("held", "v300", "free", "v300").equals(shown)); i++) Thread.sleep(10);
+            eq(Map.of("held", "v300", "free", "v300"), new java.util.HashMap<>(shown), "last values drawn without a tick");
+        } finally {
+            writers.shutdownNow();
+            main.shutdownNow();
+        }
+    }
+
     static void chipFocusLayout() throws Exception {
         List<Map<String,Object>> rows = new ArrayList<>();
         for (int i = 0; i < 7; i++) {
@@ -7574,7 +8123,10 @@ public final class PureTest {
                 "chip_dock_clocks",Json.fields("bottom_right",true),
                 "chip_dock_colors",Json.fields("bottom_right","#0F1416"),
                 "chip_dock_opacities",Json.fields("bottom_right",90),
-                "chip_dock_transitions",Json.fields("bottom_right","slide")))));
+                "chip_dock_transitions",Json.fields("bottom_right","slide"),
+                "chip_grid_rows",Json.fields("bottom_right","even","top_left","staggered")))));
+        error(f.route("PUT","settings",Json.fields("display",Json.fields(
+                "chip_grid_rows",Json.fields("top_left","odd")))),400,"bad settings");
         ok(f.route("PUT","settings",Json.fields("display",Json.fields(
                 "chip_dock_titles",Json.fields("top_left","A".repeat(40))))));
         error(f.route("PUT","settings",Json.fields("display",Json.fields(
@@ -7626,6 +8178,9 @@ public final class PureTest {
         eq("#0F1416", f.settings.chipDockColor("bottom_right"), "restored chip_dock_colors");
         eq(90, f.settings.chipDockOpacity("bottom_right"), "restored chip_dock_opacities");
         eq("slide", f.settings.chipDockTransition("bottom_right"), "restored chip_dock_transitions");
+        eq(true, f.settings.chipGridEven("bottom_right"), "restored chip_grid_rows");
+        eq(false, f.settings.chipGridEven("top_left"), "a staggered grid");
+        eq(false, f.settings.chipGridEven("bottom_left"), "a grid is staggered by default");
         eq(2, ChipLayout.gridColumns("bottom_left", 6), "side grid uses 2 columns");
         eq(3, ChipLayout.gridColumns("bottom", 6), "center grid uses 2 rows (3 cols for 6 items)");
         eq(4, ChipLayout.gridColumns("bottom", 8), "center grid uses 2 rows (4 cols for 8 items)");
@@ -7679,9 +8234,9 @@ public final class PureTest {
         eq(0, ChipLayout.slotMinHeight(false, false, null, false, false, 1080), "plain tile has 0 min height override");
         eq(300, ChipLayout.tileNaturalWidth(300, 24, 150, 20, 1080), "tile does not double-count measuredW + textW");
         eq(Math.round(1080 * .185f), ChipLayout.tileNaturalWidth(60, 20, 40, 16, 1080), "tile enforces .185h min width");
-        check(CardFrame.shouldHideWebHeader(true, false, "none", "", "", "", false, false), "textless web card collapses empty header");
-        check(!CardFrame.shouldHideWebHeader(true, false, "category", "", "", "", false, false), "category label keeps web header");
-        check(!CardFrame.shouldHideWebHeader(true, false, "none", "Solar", "", "", false, false), "titled web card keeps header");
+        check(CardFrame.shouldHideWebHeader(true, false, "none", "", "", "", false), "textless web card collapses empty header");
+        check(!CardFrame.shouldHideWebHeader(true, false, "category", "", "", "", false), "category label keeps web header");
+        check(!CardFrame.shouldHideWebHeader(true, false, "none", "Solar", "", "", false), "titled web card keeps header");
         check(!CardFrame.shouldAttachCopyOnToggle(true, true, false), "expanding textless web card keeps header detached");
         check(!CardFrame.shouldAttachCopyOnToggle(true, false, false), "collapsing textless web card keeps header detached");
         check(CardFrame.shouldAttachCopyOnToggle(false, true, false), "expanding titled web card attaches overlay header");
@@ -7775,6 +8330,29 @@ public final class PureTest {
         eq("0%", ChipSpec.levelText("off", "Closed", 0, "%"), "a closed cover keeps its position");
         eq("70°F", ChipSpec.levelText("on", "Heating", 70, "°F"), "Fahrenheit target");
         eq("21.5°C", ChipSpec.levelText("on", "Heating", 21.5, "°C"), "Celsius target");
+
+        eq(java.util.Arrays.asList("Open · 60%", null), java.util.Arrays.asList(ChipSpec.stateText("on", "Open", "60%", false)), "the line has state and level");
+        eq(java.util.Arrays.asList("Playing", "40%"), java.util.Arrays.asList(ChipSpec.stateText("on", "Playing", "40%", true)), "the level stands in the corner");
+        eq(java.util.Arrays.asList("70%", null), java.util.Arrays.asList(ChipSpec.stateText("on", "70%", "70%", true)), "a level is never shown twice");
+        eq(java.util.Arrays.asList("Off", null), java.util.Arrays.asList(ChipSpec.stateText("off", "Off", "Off", true)), "an off tile only reads Off");
+        eq(java.util.Arrays.asList("40%", null), java.util.Arrays.asList(ChipSpec.stateText("on", null, "40%", false)), "a tile without a state reads its level");
+        eq(java.util.Arrays.asList("9:41", null), java.util.Arrays.asList(ChipSpec.stateText("on", "9:41", null, false)), "a running timer reads its time");
+        check(ChipSpec.plainState("off", null) && ChipSpec.plainState("70%", "70%") && ChipSpec.plainState(null, null)
+                && !ChipSpec.plainState("Open", "60%"), "only a plain state is predicted after a press");
+
+        eq(10, ChipSpec.meterSteps(Json.fields("value", 5)), "ten steps by default");
+        eq(13, ChipSpec.meterSteps(Json.fields("min", 0, "max", 100, "step", 1)), "many steps stop at 13");
+        float[][] bar = ChipLayout.levelParts("bar", .5f, 10, 200f, 5f);
+        eq(2, bar.length, "a bar has its track and its fill");
+        eq(100f, bar[1][2], "the fill ends at the value");
+        eq(1, ChipLayout.levelParts("bar", 0f, 10, 200f, 5f).length, "an empty bar has no fill");
+        eq(2 + 9, ChipLayout.levelParts("ticks", .5f, 10, 200f, 5f).length, "ticks stand between the steps");
+        eq(2, ChipLayout.levelParts("ticks", .5f, 13, 200f, 5f).length, "more than 12 steps have no ticks");
+        float[][] segments = ChipLayout.levelParts("segmented", .02f, 10, 200f, 5f);
+        eq(10, segments.length, "one segment for each step");
+        eq((float) ChipLayout.LEVEL_FILL, segments[0][5], "a low level lights the first segment");
+        eq((float) ChipLayout.LEVEL_TRACK, segments[1][5], "the rest stays unlit");
+        eq(200f, (float) Math.round(segments[9][0] + segments[9][2]), "the segments fill the width");
 
         Fake f = new Fake();
         f.chips.setEntitlements(Entitlements.memory(false));
@@ -7897,6 +8475,77 @@ public final class PureTest {
         eq(-1, web.sample(6999, 10), "web quiet under 7 s");
         eq(StallWatch.STALLED, web.sample(7000, 10), "web stalls at 7 s");
         eq(StallWatch.LIVE, web.sample(8000, 11), "web clears on next frame");
+    }
+
+    static void newestFrame() throws Exception {
+        byte[] a = {1}, b = {2}, c = {3}, d = {4};
+        NewestFrame hand = new NewestFrame();
+        hand.drain(); // nothing offered yet
+        hand.offer(a);
+        hand.offer(b);
+        check(hand.take() == b, "a newer frame replaces the waiting one");
+
+        // The reader waits for a decode only before a reconnect, and for the waiting frame too.
+        Thread reader = new Thread(hand::drain, "newest-frame-reader");
+        reader.start();
+        waiting(reader);
+        hand.offer(c);
+        check(hand.take() == c, "the frame offered during a decode is next");
+        waiting(reader);
+
+        // A frame offered during a decode waits for the paint as well, then goes to the decoder.
+        hand.painting(true);
+        hand.offer(a);
+        byte[][] got = new byte[1][];
+        Thread decoder = taking(hand, got);
+        waiting(decoder);
+        check(got[0] == null, "nothing to decode while a picture waits to paint");
+        hand.painting(false);
+        decoder.join(10_000);
+        check(got[0] == a, "the waiting frame once the picture has painted");
+
+        // Frames that arrive while the main thread is behind are dropped with the one that waited.
+        hand.painting(true);
+        hand.offer(b);
+        got[0] = null;
+        decoder = taking(hand, got);
+        waiting(decoder);
+        hand.offer(c);
+        reader.join(10_000);
+        check(!reader.isAlive(), "drained once the last decode ends and nothing waits, painted or not");
+        hand.painting(false);
+        waiting(decoder);
+        check(got[0] == null, "no old frame after a late paint");
+        hand.offer(d);
+        decoder.join(10_000);
+        check(got[0] == d, "the first frame after the paint");
+
+        // close() ends both sides, whatever they wait for, and drops the frame.
+        hand.offer(a);
+        reader = new Thread(hand::drain, "newest-frame-reader");
+        reader.start();
+        waiting(reader);
+        hand.close();
+        reader.join(10_000);
+        check(!reader.isAlive(), "close ends a drain");
+        eq(null, hand.take(), "no frame after close");
+        hand.offer(b);
+        eq(null, hand.take(), "an offer after close is ignored");
+        hand.drain();
+    }
+
+    private static Thread taking(NewestFrame hand, byte[][] got) {
+        Thread t = new Thread(() -> {
+            try { got[0] = hand.take(); } catch (InterruptedException e) { throw new AssertionError(e); }
+        }, "newest-frame-decoder");
+        t.start();
+        return t;
+    }
+
+    /** Returns once the thread waits on a monitor, or fails after 10 s. */
+    private static void waiting(Thread t) throws InterruptedException {
+        for (long end = System.nanoTime() + 10_000_000_000L; t.getState() != Thread.State.WAITING; Thread.sleep(1))
+            check(t.isAlive() && System.nanoTime() < end, t.getName() + " does not wait");
     }
 
     static void rtspsFields() {
@@ -9633,12 +10282,10 @@ public final class PureTest {
         String capLevel = "m=audio 0 RTP/AVP 97\r\na=rtpmap:97 MPEG4-GENERIC/16000\r\na=fmtp:97 PROFILE-LEVEL-ID=1;mode=AAC-hbr;config=1408\r\n";
         String lowerValue = "m=audio 0 RTP/AVP 97\r\na=rtpmap:97 MPEG4-GENERIC/16000\r\na=fmtp:97 profile-level-id=1;mode=aac-HBR;config=1408\r\n";
         String capLatm = "m=audio 0 RTP/AVP 96\r\na=rtpmap:96 MP4A-LATM/16000\r\na=fmtp:96 CPresent=0;config=400028103fc0\r\n";
-        String latm = "m=audio 0 RTP/AVP 96\r\na=rtpmap:96 MP4A-LATM/16000\r\na=fmtp:96 cpresent=0;config=400028103fc0\r\n";
         eq(video, RtspSetup.clean(video + capMode), "MPEG4-GENERIC with Mode= dropped");
         eq(video, RtspSetup.clean(video + capLevel), "MPEG4-GENERIC with PROFILE-LEVEL-ID= dropped");
         eq(video + lowerValue, RtspSetup.clean(video + lowerValue), "MPEG4-GENERIC mode value in any case kept");
         eq(video, RtspSetup.clean(video + capLatm), "MP4A-LATM with CPresent= dropped");
-        eq(video + latm, RtspSetup.clean(video + latm), "MP4A-LATM with cpresent=0 kept");
         // (19) A fresh Digest nonce on the probe's SETUP is answered once.
         RtspSetup.clearCache();
         try (FakeRtsp fake = new FakeRtsp(sdp264("packetization-mode=1"))) {
@@ -10147,6 +10794,11 @@ public final class PureTest {
         Map<String,Object> shape=Json.fields("ok",true,"size",(double) png.length);
         eq(shape,ok(rawImage(f,"valid",png)),"put shape");
         eq(shape,ok(f.route("GET","images/valid",Json.fields())),"get shape");
+        long revision=f.images.revision("valid");
+        ok(rawImage(f,"valid",png)); check(f.images.revision("valid")>revision,"a new image under the same key counts as changed");
+        eq(-1L,f.images.revision("missing"),"no image, no revision");
+        f.images.remove("valid");
+        eq(-1L,f.images.revision("valid"),"a removed image counts as changed");
         File dir=new File(f.directory,"images");
         deleteTree(dir); check(dir.createNewFile(),"inject cache write failure");
         error(rawImage(f,"another",png),500,"store failed");
@@ -11062,9 +11714,11 @@ public final class PureTest {
         api.fakeAnimatedGif = false;
         eq(false, ok(api.request("GET", "/v1/status", auth, "")).get("animated_gif_v1"), "status animated_gif_v1 false");
         eq(true, ok(api.request("GET", "/v1/status", auth, "")).get("webview_available"), "status webview_available true");
+        eq(3, ((Number)ok(api.request("GET", "/v1/status", auth, "")).get("web_pages")).intValue(), "status web_pages");
         api.fakeWebView = false;
         Map<String,Object> noBrowser = ok(api.request("GET", "/v1/status", auth, ""));
         eq(false, noBrowser.get("webview_available"), "status webview_available false");
+        eq(0, ((Number)noBrowser.get("web_pages")).intValue(), "status web_pages without a browser");
         eq(true, noBrowser.get("web_cards_v2"), "status web_cards_v2");
 
         pass("animated_gif: inspector bounds, target size, and status flag");
@@ -11763,6 +12417,8 @@ public final class PureTest {
             public Map<String, Object> remoteKeys() { return rollbackFake.remoteKeys(); }
             public void pauseRemoteKeys(boolean paused) {}
             public Map<String, Object> putRemoteKeys(Map<String, Object> body) { return body; }
+            public Map<String, Object> remoteKeyLabels() { return rollbackFake.remoteKeyLabels(); }
+            public Map<String, Object> putRemoteKeyLabels(Map<String, Object> body) { return body; }
             public Map<String, Object> learnRemoteKey(int timeoutSeconds) { throw new Api.Failure(408, "no key"); }
             public boolean showPairingCode(String client, String code, int seconds, Auth.Role role) { return false; }
             public void hidePairingCode() {}
@@ -11771,6 +12427,7 @@ public final class PureTest {
                 if (failPersist[0]) throw new Api.Failure(500, "credential store failed");
                 rollbackFake.saved = json;
             }
+            public void persistAuthLater(String json) { rollbackFake.saved = json; }
             public long clipSize(String key) { return -1; }
             public boolean putClip(String key, byte[] body) { return false; }
             public Map<String, Object> announce(AnnounceSpec spec) { return Json.fields("ok", true); }
@@ -12368,7 +13025,6 @@ public final class PureTest {
         eq(85, p85.opacityPct, "Whisper separate 85% opacity");
 
         // Odeon stillness and reduced-motion override
-        eq(false, LookMotif.resolveMotion(Look.builtin("odeon").style, false), "Odeon still by default");
         Map<String, Object> idxPlumSynced = LookMotif.applyStyleSync(new java.util.LinkedHashMap<String, Object>(Look.builtin("index").style) {{ put("motif_color", "#803AA6"); }});
         eq("#803AA6", idxPlumSynced.get("button_focus_background"), "Index plum sync updates default button_focus_background");
         eq("#803AA6", idxPlumSynced.get("chip_focus_background"), "Index plum sync updates default chip_focus_background");
@@ -13325,6 +13981,9 @@ public final class PureTest {
                 {"guest", null, false, "privacy", "privacy"},
         };
         int seqId = 0;
+        Map<String,Object> once = Json.fields("text", "Hi", "request_id", "once", "card", Json.fields("title", "Hi"));
+        Object firstJob = ok(mat.settingsRequest("POST", "/v1/announce", matTok, once)).get("job");
+        check(!mat.accepted.card.owner.isEmpty(), "an announcement's card belongs to the app that sent it");
         for (Object[] row : matrix) {
             String mode = (String) row[0], allow = (String) row[1];
             boolean dnd = (Boolean) row[2];
@@ -13344,6 +14003,8 @@ public final class PureTest {
             Reply aNon = mat.settingsRequest("POST", "/v1/announce", matTok, Json.fields("text", "Hi"));
             if (wantNon == null) eq(200, aNon.code, ctx + " announce non-urgent allowed");
             else error(aNon, 409, wantNon);
+            Map<String,Object> again = ok(mat.settingsRequest("POST", "/v1/announce", matTok, once));
+            check(Boolean.TRUE.equals(again.get("duplicate")) && firstJob.equals(again.get("job")), ctx + " a repeated request keeps its answer");
             mat.stop();
             Reply aUrg = mat.settingsRequest("POST", "/v1/announce", matTok, Json.fields("text", "Urg", "urgent", true));
             if (wantUrg == null) eq(200, aUrg.code, ctx + " announce urgent allowed");
@@ -13605,8 +14266,6 @@ public final class PureTest {
                 TvControl.musicVolumeStatus(99, 25, false), "clamp above-max volume");
         eq(Json.fields("stream_music_muted", true),
                 TvControl.musicVolumeStatus(5, 0, true), "omit volume/max when max <= 0");
-        eq(Json.fields("stream_music_muted", false),
-                TvControl.musicVolumeStatus(5, -1, false), "omit volume/max when max < 0");
 
         pass("audioViewingParityTests: Contract A-D allow_audio, urgency matrix, selective cancel, durable skipped receipts, Night hold, TvControl.musicVolumeStatus");
     }

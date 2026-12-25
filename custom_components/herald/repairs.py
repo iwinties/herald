@@ -5,7 +5,7 @@ import voluptuous as vol
 from homeassistant.components.repairs import RepairsFlow
 from homeassistant.helpers import selector
 
-from . import adb_updater, lg_wake
+from . import adb_remote, adb_updater, lg_wake
 from .client import ApiError, HeraldClient
 from .const import PORT
 from .coordinator import SHORTCUT_PROVIDERS, is_non_android_edition, shortcut_provider
@@ -144,13 +144,14 @@ class ShortcutRepair(RepairsFlow):
                 if refusal is not None:
                     return self.async_abort(reason=refusal)
                 options = entry.options or {}
-                await adb_updater.enable_shortcut_over_adb(
-                    self.hass,
-                    entry.data["host"],
-                    int(options.get("adb_port") or 5555),
-                    key_path,
-                    provider=provider,
-                )
+                async with adb_remote.paused(box):
+                    await adb_updater.enable_shortcut_over_adb(
+                        self.hass,
+                        entry.data["host"],
+                        int(options.get("adb_port") or 5555),
+                        key_path,
+                        provider=provider,
+                    )
             except adb_updater.AdbUpdateError as exc:
                 errors["base"] = "cannot_connect"
                 await _note_adb(entry, exc)
@@ -200,9 +201,10 @@ class OverlayRepair(RepairsFlow):
                 key_path, _ = await adb_updater.ensure_adb_key(
                     self.hass, options.get("adb_key_path") or None
                 )
-                await adb_updater.grant_overlay_over_adb(
-                    self.hass, entry.data["host"], int(options.get("adb_port") or 5555), key_path
-                )
+                async with adb_remote.paused(box):
+                    await adb_updater.grant_overlay_over_adb(
+                        self.hass, entry.data["host"], int(options.get("adb_port") or 5555), key_path
+                    )
             except adb_updater.AdbUpdateError as exc:
                 errors["base"] = "grant_failed" if exc.code == "adb_grant_failed" else "cannot_connect"
                 await _note_adb(entry, exc)
@@ -237,9 +239,10 @@ class UsageStatsRepair(RepairsFlow):
                 key_path, _ = await adb_updater.ensure_adb_key(
                     self.hass, options.get("adb_key_path") or None
                 )
-                await adb_updater.grant_usage_stats_over_adb(
-                    self.hass, entry.data["host"], int(options.get("adb_port") or 5555), key_path
-                )
+                async with adb_remote.paused(box):
+                    await adb_updater.grant_usage_stats_over_adb(
+                        self.hass, entry.data["host"], int(options.get("adb_port") or 5555), key_path
+                    )
             except adb_updater.AdbUpdateError as exc:
                 errors["base"] = "grant_failed" if exc.code == "adb_grant_failed" else "cannot_connect"
                 await _note_adb(entry, exc)
@@ -274,9 +277,10 @@ class MediaListenerRepair(RepairsFlow):
                 key_path, _ = await adb_updater.ensure_adb_key(
                     self.hass, options.get("adb_key_path") or None
                 )
-                await adb_updater.grant_media_listener_over_adb(
-                    self.hass, entry.data["host"], int(options.get("adb_port") or 5555), key_path
-                )
+                async with adb_remote.paused(box):
+                    await adb_updater.grant_media_listener_over_adb(
+                        self.hass, entry.data["host"], int(options.get("adb_port") or 5555), key_path
+                    )
             except adb_updater.AdbUpdateError as exc:
                 errors["base"] = "grant_failed" if exc.code == "adb_grant_failed" else "cannot_connect"
                 await _note_adb(entry, exc)
@@ -311,9 +315,10 @@ class AdbRepair(RepairsFlow):
                 key_path, _ = await adb_updater.ensure_adb_key(
                     self.hass, options.get("adb_key_path") or None
                 )
-                await adb_updater.test_adb_connection(
-                    self.hass, entry.data["host"], int(options.get("adb_port") or 5555), key_path
-                )
+                async with adb_remote.paused(box):
+                    await adb_updater.test_adb_connection(
+                        self.hass, entry.data["host"], int(options.get("adb_port") or 5555), key_path
+                    )
             except adb_updater.AdbUpdateError as exc:
                 errors["base"] = "auth_required" if exc.code == "adb_auth_required" else "cannot_connect"
                 await _note_adb(entry, exc)
@@ -372,12 +377,13 @@ class NotReceivingRepair(RepairsFlow):
                     key_path, _ = await adb_updater.ensure_adb_key(
                         self.hass, options.get("adb_key_path") or None
                     )
-                    await adb_updater.restart_receiver_over_adb(
-                        self.hass,
-                        entry.data["host"],
-                        int(options.get("adb_port") or 5555),
-                        key_path,
-                    )
+                    async with adb_remote.paused(box):
+                        await adb_updater.restart_receiver_over_adb(
+                            self.hass,
+                            entry.data["host"],
+                            int(options.get("adb_port") or 5555),
+                            key_path,
+                        )
                 except adb_updater.AdbUpdateError as exc:
                     await _note_adb(entry, exc)
                 else:

@@ -125,7 +125,7 @@
     },
     "set_viewing_context": {
       "name": "Actualizar contexto de visualización",
-      "description": "Selecciona televisores y envía una instantánea temporal completa. Los campos omitidos caducan al instante. Vincula una vez antes de usar la plantilla de visualización.",
+      "description": "Selecciona televisores y envía una instantánea temporal completa. Los campos omitidos caducan al instante. Vincula una vez antes de usar el plano de visualización.",
       "fields": {
         "device_id": {
           "name": "Televisores"
@@ -208,7 +208,7 @@
     },
     "run_camera_tour": {
       "name": "Controlar un recorrido de cámaras",
-      "description": "Selecciona los televisores. Inicia un recorrido guardado con nuevas conexiones a las cámaras o avanza manualmente en el recorrido activo. Puedes detenerlo y cambiar de cámara cuando caduque Pro.",
+      "description": "Selecciona los televisores de forma explícita. Inicia un recorrido guardado con nuevas conexiones a las cámaras o avanza manualmente en el recorrido activo. Detenerlo y cambiar de cámara manualmente siguen disponibles cuando caduque Pro.",
       "fields": {
         "device_id": {
           "name": "Televisores"
@@ -230,7 +230,7 @@
     },
     "select_quick_controls_panel": {
       "name": "Seleccionar panel de controles rápidos",
-      "description": "Cambia el panel activo de controles rápidos en los televisores seleccionados. Se requieren destinos de televisor explícitos y un ID de panel guardado.",
+      "description": "Cambia el panel activo de controles rápidos en los televisores seleccionados con Herald Pro. Se requieren destinos de televisor explícitos y un ID de panel guardado. La selección se mantiene hasta que cambie el modo de visualización.",
       "fields": {
         "device_id": {
           "name": "Televisores"
@@ -383,7 +383,7 @@
     "tour_free_existing": "Conservas tus límites gratuitos originales en este televisor. Los recorridos de cámaras con nombre requieren Herald Pro en todos los televisores.",
     "tour_free_preview": "Vista previa · Vigilancia de tres cámaras (watch_three): rota las cámaras seleccionadas cada 15 segundos, precarga la siguiente, empieza minimizado y se controla con herald.run_camera_tour (start, pause, resume, previous, next, stop).",
     "tour_free_expired": "{count} recorridos de cámaras guardados permanecen en modo de solo lectura en este televisor. Restaura Herald Pro para editarlos o iniciarlos, o elimina los que ya no necesites.",
-    "tour_yaml_target_missing": "El destino de dispositivo de este televisor no está disponible ahora mismo. En Herramientas de desarrollador → Acciones, elige herald.run_camera_tour, selecciona este televisor como dispositivo de destino y usa tour_id: {tour_id}.",
+    "tour_yaml_target_missing": "El destino de dispositivo de este televisor no está disponible ahora mismo. En Herramientas para desarrolladores → Acciones, elige herald.run_camera_tour, selecciona este televisor como dispositivo de destino y usa tour_id: {tour_id}.",
     "tour_notice_created": "Se guardó el nuevo recorrido de cámaras.",
     "tour_notice_updated": "Se actualizó el recorrido de cámaras.",
     "tour_notice_duplicated": "Se guardó una copia del recorrido de cámaras.",
@@ -470,13 +470,13 @@
       "pairing_locked": "Demasiados códigos incorrectos. Espera un minuto y selecciona Siguiente para mostrar un código nuevo en el televisor.",
       "wrong_secret": "El televisor no aceptó este secreto de vinculación. Funciona una vez y caduca a los pocos minutos. Para usar un código de seis dígitos, vacía el campo y selecciona Siguiente.",
       "already_paired": "Este secreto solo funciona en un televisor que aún no está vinculado. Vacía el campo y selecciona Siguiente para usar un código de seis dígitos.",
-      "remote_pairing_unsupported": "Actualiza Herald en este televisor para usar secretos de emparejamiento remoto.",
+      "remote_pairing_unsupported": "Actualiza Herald en este televisor para usar secretos de vinculación remota.",
       "code_here": "Los seis dígitos van aquí, no en el campo del secreto de vinculación. Comprueba la huella digital e introduce el código que muestra ahora el televisor.",
       "tv_storage": "El televisor no pudo guardar la vinculación. Reinícialo y vuelve a intentarlo."
     },
     "abort": {
       "wrong_device": "Este televisor no coincide con el que vinculaste.",
-      "already_configured": "Ya está configurado. Lo encontrarás en Configuración → Dispositivos y servicios → Herald. Para vincular un televisor desde cero, elimínalo allí primero.",
+      "already_configured": "Ya está configurado. Lo encontrarás en Ajustes → Dispositivos y servicios → Herald. Para vincular un televisor desde cero, elimínalo allí primero.",
       "unsupported_box": "Este televisor necesita la API 2 de Herald y una huella digital de certificado válida.",
       "invalid_discovery": "No se ha podido verificar el televisor detectado. Prueba a añadirlo por su dirección.",
       "reauth_successful": "Vinculación renovada"
@@ -499,6 +499,7 @@
           "camera_test": "Probar una cámara",
           "quick_controls": "Controles rápidos",
           "quick_controls_labels": "Etiquetas de los controles rápidos",
+          "quick_controls_tiles": "Editar un mosaico",
           "quick_controls_panels": "Paneles guardados",
           "camera_tours": "Recorridos de cámaras",
           "studio": "Design Studio",
@@ -513,6 +514,7 @@
           "camera_test": "Prueba una vista previa de 12 segundos sin sonido.",
           "quick_controls": "Elige los controles y su distribución.",
           "quick_controls_labels": "Cambia el nombre de los controles solo en este televisor.",
+          "quick_controls_tiles": "Cambia un mosaico: nombre, iconos, imagen, gráfico, colores, confirmación y lo que hace OK.",
           "quick_controls_panels": "Guarda, cambia y vincula paneles de controles rápidos.",
           "camera_tours": "Crea y gestiona recorridos de cámaras guardados.",
           "studio": "Copia el YAML o importa un diseño.",
@@ -542,11 +544,11 @@
           "tv_control": "Permite el control desde Home Assistant.",
           "adb_updates": "Configura las actualizaciones y la recuperación.",
           "adb_recovery": "Vuelve a activar los botones del mando mediante ADB.",
-          "adb_remote": "Ejecuta automatizaciones junto con la acción normal del televisor.",
+          "adb_remote": "Ejecuta mosaicos, acciones o automatizaciones junto con la acción normal del televisor.",
           "webos_playback": "Elige Automático, Proteger la reproducción actual o Preferir calidad de vídeo.",
           "pages": "Mantén una página web en pantalla (Pro).",
           "tv_power": "Enciende el televisor para una tarjeta y apágalo después.",
-          "offline_warnings": "Avisar cuando este televisor deje de responder."
+          "offline_warnings": "Avisa cuando este televisor deje de responder."
         }
       },
       "studio": {
@@ -602,12 +604,12 @@
       },
       "monitor_yaml": {
         "title": "YAML del monitor",
-        "description": "TV · `{target}`\n\nCopia la acción de mostrar (Show) u ocultar (Clear) en **Herramientas de desarrollador → Acciones → Modo YAML**. Comprueba el ID antes de ejecutarla. [Guía de configuración]({guide})\n\n{examples}",
+        "description": "TV · `{target}`\n\nCopia la acción de mostrar (Show) u ocultar (Clear) en **Herramientas para desarrolladores → Acciones → Modo YAML**. Comprueba el ID antes de ejecutarla. [Guía de configuración]({guide})\n\n{examples}",
         "submit": "Volver al monitor de cámaras"
       },
       "starter_yaml": {
         "title": "YAML para empezar",
-        "description": "Copia esta acción en **Herramientas de desarrollador → Acciones → Modo YAML**. Ejecútala allí para mostrar una tarjeta sin sonido en este televisor.\n\n```yaml\naction: herald.show_card\ndata:\n  entity_id: {target}\n  title: Laundry is ready\n  message: The washer has finished.\n  announce: false\n  style:\n    duration: 8\n    sound: none\n    audio_focus: none\n```\n\nSi quieres probar cómo mostrar y ocultar una cámara, elige una y continúa. Deja el campo en blanco para volver. Aquí no se ejecuta nada.",
+        "description": "Copia esta acción en **Herramientas para desarrolladores → Acciones → Modo YAML**. Ejecútala allí para mostrar una tarjeta sin sonido en este televisor.\n\n```yaml\naction: herald.show_card\ndata:\n  entity_id: {target}\n  title: Laundry is ready\n  message: The washer has finished.\n  announce: false\n  style:\n    duration: 8\n    sound: none\n    audio_focus: none\n```\n\nSi quieres probar cómo mostrar y ocultar una cámara, elige una y continúa. Deja el campo en blanco para volver. Aquí no se ejecuta nada.",
         "data": {
           "camera": "Cámara para el siguiente ejemplo"
         },
@@ -615,7 +617,7 @@
       },
       "camera_yaml": {
         "title": "Mostrar u ocultar una cámara",
-        "description": "Ejecuta esta acción en **Herramientas de desarrollador → Acciones → Modo YAML**. Vuelve a ejecutarla para cerrar la cámara. Usa un ID distinto para cada control.\n\n```yaml\naction: herald.show_card\ndata:\n  entity_id: {target}\n  id: herald_camera_toggle\n  category: camera\n  camera_toggle: true\n  camera_controls: []\n  announce: false\n  video:\n    camera: {camera}\n    muted: true\n  style:\n    duration: 30\n    sound: none\n    audio_focus: none\n```\n\n[Diseñar botones en Studio]({yaml_url}) · [Más ejemplos]({examples_url})",
+        "description": "Ejecuta esta acción en **Herramientas para desarrolladores → Acciones → Modo YAML**. Vuelve a ejecutarla para cerrar la cámara. Usa un ID distinto para cada control.\n\n```yaml\naction: herald.show_card\ndata:\n  entity_id: {target}\n  id: herald_camera_toggle\n  category: camera\n  camera_toggle: true\n  camera_controls: []\n  announce: false\n  video:\n    camera: {camera}\n    muted: true\n  style:\n    duration: 30\n    sound: none\n    audio_focus: none\n```\n\n[Diseñar botones en Studio]({yaml_url}) · [Más ejemplos]({examples_url})",
         "submit": "Volver a Design Studio"
       },
       "starter_unavailable": {
@@ -656,7 +658,7 @@
       "camera_test": {
         "title": "Probar una cámara",
         "submit": "Iniciar la prueba de cámara",
-        "description": "Muestra una tarjeta sin sonido en **{tv}** durante 12 segundos. Empieza con la opción automática. Repite la prueba durante la reproducción para comparar las vías de conexión sin cambiar los ajustes guardados. Para una transmisión directa, el televisor debe poder acceder a la URL de la cámara. Si cierras la prueba, la tarjeta seguirá en pantalla hasta que se agote el tiempo.",
+        "description": "Prueba Automático para ver una vista previa sin sonido de 12 segundos en **{tv}**. Si ves «Compare supported routes», prueba cada opción durante seis segundos, incluido el vídeo. Mira el televisor mientras se reproduce un programa. Tus ajustes no cambiarán.",
         "data": {
           "camera": "Cámara",
           "route": "Reproducción para esta prueba",
@@ -731,6 +733,15 @@
           "key": "Botón"
         }
       },
+      "remote_keys_actions": {
+        "title": "Elige qué ejecuta el botón",
+        "description": "Un mosaico de controles rápidos hace lo mismo que OK sobre él. Un mosaico que pide un segundo OK, como desbloquear, o cuyo OK ajusta una temperatura no se ejecuta desde un botón del mando. Una acción de Home Assistant ejecuta un script, una escena o una automatización, enciende o apaga una luz, un interruptor, un ventilador o un ayudante de interruptor, o pulsa un botón. Una acción de Herald abre una app del televisor, inicia un recorrido de cámaras, cambia el modo de visualización o enfoca el monitor de cámaras en este televisor.",
+        "data": {
+          "press": "Pulsación corta",
+          "hold": "Pulsación larga",
+          "double": "Doble pulsación"
+        }
+      },
       "tv_control": {
         "title": "Volumen y silencio",
         "description": "{edition_note}",
@@ -755,7 +766,7 @@
       },
       "pages": {
         "title": "Páginas web fijadas",
-        "description": "Mantén una página web en **{name}**, como un reloj, un mapa del tiempo o un panel. Con Pro puedes guardar hasta cuatro páginas.\n\nCada página tiene un interruptor, una posición y un ancho en la página del dispositivo del televisor. La mayoría de los televisores muestran una sola página a la vez. El televisor nunca se enciende para mostrarla.",
+        "description": "Mantén una página web en **{name}**, como un reloj, un mapa del tiempo o un panel. Con Pro puedes guardar hasta cuatro páginas.\n\nCada página tiene un interruptor, una posición y un ancho en la página del dispositivo del televisor. Algunos televisores muestran una sola página a la vez. El televisor nunca se enciende para mostrarla.",
         "menu_options": {
           "pages_add": "Añadir una página",
           "pages_edit": "Cambiar una página",
@@ -826,7 +837,7 @@
       },
       "webos_playback": {
         "title": "Reproducción de cámara (webOS)",
-        "description": "Elige cómo gestiona **{name}** las alertas de cámara en LG webOS.\n\n**Automático** mantiene el orden estándar y usa la vista de respaldo del televisor si el vídeo se detiene. **Proteger la reproducción actual** evita el decodificador de vídeo del televisor y usa push, MJPEG o imágenes fijas. **Preferir calidad de vídeo** solicita una transmisión de vídeo con respaldo.\n\nRespaldos adaptativos activos en este televisor · {adaptive_count}",
+        "description": "Alertas de cámara en **{name}**\n\n**Automático** puede cambiar a imágenes si el vídeo se detiene. **Proteger la reproducción actual** usa imágenes desde el principio. **Preferir calidad de vídeo** intenta usar vídeo incluso tras varios fallos.\n\nCámaras que ahora empiezan con imágenes en Automático · {adaptive_count}",
         "data": {
           "webos_playback": "Reproducción de cámara predeterminada",
           "webos_adaptive_recovery": "Recuperación adaptativa por imagen tras fallos repetidos de vídeo",
@@ -834,7 +845,7 @@
         },
         "data_description": {
           "webos_playback": "Se aplica a alertas de LG webOS salvo que una acción indique otro webos_playback.",
-          "webos_adaptive_recovery": "Opcional y solo en memoria. Tras fallos de vídeo repetidos y correlacionados con un respaldo de imagen confirmado en este televisor, Automático prefiere temporalmente la ruta de imagen para esa cámara, vuelve a probar vídeo tras la espera y caduca automáticamente. Las pruebas de cámara quedan excluidas.",
+          "webos_adaptive_recovery": "Tras dos fallos de vídeo con una alternativa que funciona, Automático puede iniciar esa cámara con imágenes. Puede volver a probar el vídeo pasados 30 minutos. El historial se borra a las seis horas o al reiniciar. Las pruebas no cuentan.",
           "reset_webos_history": "Borra el historial adaptativo en memoria de este televisor al guardar."
         },
         "submit": "Guardar ajustes"
@@ -956,12 +967,14 @@
               "quick_controls_dock": "Fondo de la barra de accesos",
               "quick_controls_title": "Título del panel",
               "quick_controls_show_clock": "Mostrar el reloj en la cabecera del panel",
-              "quick_controls_on_color": "Color al activar",
+              "quick_controls_on_color": "Color cuando está encendido",
               "quick_controls_dock_color": "Color de fondo del panel",
               "quick_controls_dock_opacity": "Opacidad del fondo del panel",
-              "quick_controls_transition": "Animación de apertura y cierre"
+              "quick_controls_transition": "Animación de apertura y cierre",
+              "quick_controls_grid_rows": "Filas de la cuadrícula"
             },
             "data_description": {
+              "quick_controls_grid_rows": "Para una cuadrícula de dos columnas solo con tarjetas de Controles rápidos. Las apps de TV anteriores lo ignoran.",
               "quick_controls_title": "Escribe hasta 40 caracteres, por ejemplo, Salón, o deja el campo en blanco.",
               "quick_controls_on_color": "La opción automática usa los colores del estilo y de la entidad. También puedes elegir un color predefinido o escribir uno en formato hexadecimal.",
               "quick_controls_dock_color": "Déjalo en blanco para usar el estilo elegido. Para personalizar el color, introduce #RRGGBB o #AARRGGBB con el canal alfa al principio."
@@ -976,7 +989,7 @@
               "edit_labels": "Personalizar las etiquetas de las entidades en el siguiente paso"
             },
             "data_description": {
-              "quick_controls_auto_close_domains": "Cierra el panel en cuanto pulses una entidad de uno de estos dominios."
+              "quick_controls_auto_close_domains": "Cierra el HUD en cuanto pulses una entidad de uno de estos dominios."
             }
           },
           "advanced_overrides": {
@@ -988,7 +1001,7 @@
             },
             "data_description": {
               "quick_controls_style": "Usa un mapa YAML para cambiar el estilo de la barra, la barra de accesos o los textos de ayuda.",
-              "quick_controls_overrides": "Mapa YAML opcional con entity_id como clave (admite name, icon, icon_on, icon_off, icon_animation, tile_size, on_color, show_room_temp, color, look, variant, step, meter_style, meter_color, confirm, confirm_label, tap_service, tap_data, tap_target, tap_label, muted, expanded, camera_look, camera_close_after, preview_camera, crop, style)."
+              "quick_controls_overrides": "Mapa YAML opcional con entity_id como clave (admite name, icon, icon_on, icon_off, icon_animation, tile_size, on_color, show_room_temp, color, look, variant, step, meter_style, meter_color, confirm, confirm_label, tap_service, tap_data, tap_target, tap_label, muted, expanded, camera_look, camera_close_after, preview_camera, crop, style, picture, graph)."
             }
           }
         },
@@ -998,6 +1011,66 @@
         "title": "Etiquetas de los controles rápidos",
         "description": "Pon un nombre corto a cada control en este televisor. Deja el campo en blanco para usar el nombre de Home Assistant.\n\nNombres actuales · {entities}",
         "submit": "Guardar etiquetas"
+      },
+      "quick_controls_tiles": {
+        "title": "Editar un mosaico",
+        "description": "Elige el mosaico de controles rápidos que quieres cambiar. El cambio se aplica a este televisor.",
+        "data": {
+          "tile": "Mosaico"
+        }
+      },
+      "quick_controls_tile": {
+        "title": "Editar {tile}",
+        "description": "Deja un campo vacío para usar el valor predeterminado. Las opciones marcadas con (Pro) necesitan Herald Pro. En Free el mosaico sigue visible, con una insignia Pro, y una acción Pro no hace nada.",
+        "data": {
+          "name": "Nombre",
+          "icon": "Icono",
+          "icon_on": "Icono cuando está encendido",
+          "icon_off": "Icono cuando está apagado",
+          "color": "Color",
+          "reset_color": "Usar el color predeterminado",
+          "on_color": "Color cuando está encendido",
+          "tile_size": "Tamaño del mosaico",
+          "icon_animation": "Animación del icono",
+          "picture": "Imagen",
+          "picture_fit": "Dónde va la imagen",
+          "picture_shape": "Forma de la imagen",
+          "graph": "Gráfico",
+          "confirm": "Pedir un segundo OK",
+          "step": "Paso de las flechas",
+          "ok_action": "Lo que hace OK",
+          "tap_label": "Etiqueta de OK"
+        },
+        "data_description": {
+          "on_color": "auto, sky, amber, lavender, coral, mint o un color como #FFB74D.",
+          "picture": "La imagen se actualiza mientras el panel está abierto.",
+          "picture_shape": "Se usa en lugar del icono. Un fondo sigue la forma del mosaico.",
+          "graph": "Una línea pequeña detrás del valor. Necesita Recorder en Home Assistant.",
+          "step": "Cuánto cambia cada pulsación de flecha. 0 desactiva las flechas.",
+          "ok_action": "Una acción de Home Assistant ejecuta un script, una escena o una automatización, enciende o apaga una luz, un interruptor, un ventilador o un ayudante de interruptor, o pulsa un botón. Una acción de Herald abre una app del televisor, inicia un recorrido de cámaras, cambia el modo de visualización o enfoca el monitor de cámaras en este televisor.",
+          "tap_label": "Se muestra en el televisor para OK. Si está vacío, se usa el nombre de la acción."
+        }
+      },
+      "quick_controls_tile_camera": {
+        "title": "Cámara para la imagen",
+        "description": "Elige la cámara cuya captura muestra este mosaico.",
+        "data": {
+          "camera": "Cámara"
+        }
+      },
+      "quick_controls_tile_url": {
+        "title": "Imagen desde una URL",
+        "description": "Introduce la dirección de una imagen que Home Assistant pueda abrir. Mientras el panel está abierto, se vuelve a cargar cada 15 minutos.",
+        "data": {
+          "url": "URL de la imagen"
+        }
+      },
+      "quick_controls_tile_action": {
+        "title": "Lo que hace OK",
+        "description": "Elige lo que ejecuta OK en este mosaico.",
+        "data": {
+          "target": "Acción"
+        }
       },
       "quick_controls_panels": {
         "title": "Paneles guardados",
@@ -1042,7 +1115,7 @@
       },
       "panels_save_as": {
         "title": "Guardar panel actual como",
-        "description": "Guarda una copia del panel actual ({active}) con un nombre nuevo y cámbialo al instante.",
+        "description": "Guarda una copia del panel actual ({active}) con un nombre nuevo y actívalo al instante.",
         "data": {
           "name": "Nombre del panel nuevo",
           "panel_id": "ID del panel (opcional)"
@@ -1184,7 +1257,7 @@
       },
       "tours_starter": {
         "title": "Plantilla Vigilancia de tres cámaras",
-        "description": "Ajustes iniciales para **{tv}**: rotación cada 15 segundos, precargar siguiente, inicio minimizado e ID sugerido `watch_three`. Elige abajo tus propias cámaras — Herald nunca vincula cámaras automáticamente ni reproduce vídeo aquí.",
+        "description": "Ajustes iniciales para **{tv}**: rotación cada 15 segundos, precargar siguiente, inicio minimizado e ID sugerido `watch_three`. Elige abajo tus propias cámaras; Herald nunca vincula cámaras automáticamente ni reproduce vídeo aquí.",
         "data": {
           "name": "Nombre del recorrido",
           "tour_id": "ID de automatización (opcional)",
@@ -1306,7 +1379,7 @@
       },
       "tours_yaml_show": {
         "title": "YAML de automatización del recorrido",
-        "description": "Recorrido · {tour}\n\nCopia esto en **Herramientas de desarrollador → Acciones → Modo YAML** o en una automatización. Valores válidos de `action`: `start`, `pause`, `resume`, `previous`, `next`, `stop`. Aquí no se ejecuta nada.\n\n{yaml}",
+        "description": "Recorrido · {tour}\n\nCopia esto en **Herramientas para desarrolladores → Acciones → Modo YAML** o en una automatización. Valores válidos de `action`: `start`, `pause`, `resume`, `previous`, `next`, `stop`. Aquí no se ejecuta nada.\n\n{yaml}",
         "submit": "Volver a Recorridos de cámaras"
       },
       "import_limit": {
@@ -1325,7 +1398,7 @@
       },
       "adb_remote": {
         "title": "Botones del mando (ADB)",
-        "description": "Úsalo solo en una red de confianza. ADB da acceso a la consola y puede enviar datos sin cifrar. Los botones detectados crean entidades de evento de botón en Home Assistant para este televisor para usarlas en automatizaciones — no abren el HUD sin una automatización, y Android sigue realizando la acción habitual de cada botón. Desactiva la opción para detenerlo.\n\nADB · MD5 · {fingerprint}",
+        "description": "Úsalo solo en una red de confianza. ADB da acceso a la consola y puede enviar datos sin cifrar. Cada botón detectado recibe una entidad de evento para automatizaciones. Con Herald Pro, en **Acciones de botones** también puede pulsar un mosaico de controles rápidos o ejecutar una acción. Android sigue realizando la acción habitual de cada botón. Desactiva la opción para detenerlo.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Permitir la detección de botones por ADB",
           "port": "Puerto TCP de ADB"
@@ -1333,7 +1406,7 @@
       },
       "adb_remote_setup": {
         "title": "Botones del mando (ADB)",
-        "description": "Úsalo solo en una red de confianza. ADB da acceso a la consola y puede enviar datos sin cifrar. Los botones detectados crean entidades de evento de botón en Home Assistant para este televisor para usarlas en automatizaciones — no abren el HUD sin una automatización, y Android sigue realizando la acción habitual de cada botón. Desactiva la opción para detenerlo.\n\nADB · MD5 · {fingerprint}",
+        "description": "Úsalo solo en una red de confianza. ADB da acceso a la consola y puede enviar datos sin cifrar. Cada botón detectado recibe una entidad de evento para automatizaciones. Con Herald Pro, en **Acciones de botones** también puede pulsar un mosaico de controles rápidos o ejecutar una acción. Android sigue realizando la acción habitual de cada botón. Desactiva la opción para detenerlo.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Permitir la detección de botones por ADB",
           "port": "Puerto TCP de ADB"
@@ -1345,15 +1418,17 @@
         "menu_options": {
           "adb_remote_detect": "Detectar un botón",
           "adb_remote_remove": "Eliminar botones",
+          "adb_remote_actions": "Acciones de botones",
           "adb_remote_manual": "Elegir botones manualmente",
           "adb_remote_setup": "Puerto y supervisión",
           "tv_settings": "Volver a los ajustes del televisor"
         },
         "menu_option_descriptions": {
           "adb_remote_detect": "Pulsa un botón del mando en los próximos 20 segundos.",
-          "adb_remote_remove": "Dejar de supervisar uno o más botones guardados.",
-          "adb_remote_manual": "Elegir entre las capacidades de entrada declaradas si no estás frente al televisor.",
-          "adb_remote_setup": "Cambiar el puerto ADB o desactivar la supervisión."
+          "adb_remote_remove": "Deja de supervisar uno o más botones guardados.",
+          "adb_remote_actions": "Ejecuta un mosaico o una acción al pulsar o mantener un botón (Pro).",
+          "adb_remote_manual": "Elige entre las capacidades de entrada declaradas si no estás frente al televisor.",
+          "adb_remote_setup": "Cambia el puerto ADB o desactiva la supervisión."
         }
       },
       "adb_remote_detect": {
@@ -1387,9 +1462,32 @@
       },
       "adb_remote_keys": {
         "title": "Elegir botones manualmente (ADB)",
-        "description": "Elige al menos un botón. Los mandos Bluetooth suelen anunciar botones de color o multimedia que el mando físico no tiene — usa Detectar un botón si tienes dudas. Android seguirá realizando la acción habitual, incluso con Atrás.",
+        "description": "Elige al menos un botón. Los mandos Bluetooth suelen anunciar botones de color o multimedia que el mando físico no tiene; usa Detectar un botón si tienes dudas. Android seguirá realizando la acción habitual, incluso con Atrás.",
         "data": {
           "keys": "Botones"
+        }
+      },
+      "adb_remote_actions": {
+        "title": "Acciones de botones",
+        "description": "Elige un botón supervisado. Un ✓ marca los botones que ya ejecutan algo.",
+        "data": {
+          "button": "Botón"
+        }
+      },
+      "adb_remote_actions_kinds": {
+        "title": "Qué ejecuta {button}",
+        "description": "La pulsación corta y la larga pueden ejecutar cada una un mosaico de controles rápidos, una acción de Home Assistant o una acción de Herald (Pro). Android sigue realizando la acción normal del botón y su entidad de evento se sigue activando.",
+        "data": {
+          "press": "Pulsación corta",
+          "hold": "Pulsación larga"
+        }
+      },
+      "adb_remote_actions_targets": {
+        "title": "Elige qué ejecuta {button}",
+        "description": "Un mosaico de controles rápidos hace lo mismo que OK sobre él. Un mosaico que pide un segundo OK, como desbloquear, o cuyo OK ajusta una temperatura no se ejecuta desde un botón.",
+        "data": {
+          "press": "Pulsación corta",
+          "hold": "Pulsación larga"
         }
       },
       "usage_stats": {
@@ -1420,12 +1518,12 @@
       "design_lookup": "No se puede abrir el tema. Comprueba el código y la conexión o pega el código completo de Design Studio.",
       "design_recheck": "Ha cambiado el plazo para hacer ajustes o el estado de Pro. Revisa la importación antes de volver a confirmarla.",
       "design_update_detail": "Actualiza Herald en el televisor a la versión 0.8.0 o posterior para usar patrones, franjas, efectos de fondo o botones prémium. También puedes usar los ajustes gratuitos de Studio.",
-      "design_update_motifs": "Actualiza Herald en tu televisor para usar motivos de Look o navegación de Look, o elige ajustes gratuitos en Studio.",
+      "design_update_motifs": "Actualiza Herald en tu televisor para usar motivos de Look o navegación de Look, o elige «Usar ajustes de Free» en Studio.",
       "design_update_typography": "Actualiza Herald en el televisor para personalizar cada texto o usa la versión gratuita de este diseño en Studio.",
-      "design_update_icons": "Actualiza Herald en el televisor a la versión 0.8.0 o posterior para mantener visibles los iconos de las esquinas o elige When focused en Studio.",
-      "design_update_stops": "Actualiza Herald en el televisor para personalizar los puntos del degradado o elige Reset stops en Studio.",
+      "design_update_icons": "Actualiza Herald en el televisor a la versión 0.8.0 o posterior para mantener visibles los iconos de las esquinas o elige «Al tener el foco» en Studio.",
+      "design_update_stops": "Actualiza Herald en el televisor para personalizar los puntos del degradado o elige «Restablecer puntos» en Studio.",
       "design_update_look": "Actualiza Herald en el televisor para usar un ancho exacto de tarjeta o bordes en los botones, o restablece esos valores en Studio.",
-      "design_pro": "Activa Pro en este televisor o elige Use Free settings en Design Studio.",
+      "design_pro": "Activa Pro en este televisor o elige «Usar ajustes de Free» en Design Studio.",
       "confirm_design": "Comprueba el televisor y el diseño y marca la casilla de confirmación.",
       "design_entities": "Elige una entidad compatible distinta para cada control.",
       "design_unavailable": "No se ha podido aplicar el diseño. Comprueba el televisor vinculado, la versión de Herald y los espacios disponibles para estilos.",
@@ -1452,6 +1550,10 @@
       "shortcuts_paused": "Los accesos directos del mando están en pausa. Desactiva «Pause remote shortcuts» en el televisor o en Home Assistant y vuelve a intentarlo.",
       "learning": "El televisor ya está esperando que pulses un botón. Vuelve a intentarlo en un momento.",
       "tv_unreachable": "No se puede conectar con Herald. Comprueba que el televisor esté encendido y que Herald esté recibiendo y vuelve a intentarlo.",
+      "no_tiles": "Añade primero mosaicos en Configurar → Controles rápidos.",
+      "bad_target": "Elige un mosaico de controles rápidos o una entidad compatible para cada gesto.",
+      "tile_action_invalid": "Elige una de las acciones ofrecidas.",
+      "picture_url_invalid": "Introduce una dirección http o https completa, sin nombre de usuario ni contraseña.",
       "page_name": "Usa una sola línea de hasta 40 caracteres.",
       "page_name_taken": "Otra página de este televisor ya tiene este nombre.",
       "page_url": "Introduce una dirección web completa que empiece por http o https.",
@@ -1523,7 +1625,7 @@
         "step": {
           "init": {
             "title": "¿Volver a comprobar Herald en {name}?",
-            "description": "Herald lleva 15 minutos sin responder en {name} con el televisor encendido. Elige Enviar para volver a comprobarlo. ¿Sigue sin responder? Abre Herald en el televisor o elige Automatic TV updates → Refresh status en Herald webOS Installer. Para que Herald se inicie cada vez que enciendas el televisor, añade el blueprint «Start Herald when an LG TV turns on». Comprueba que Developer Mode no haya caducado.",
+            "description": "Herald lleva 15 minutos sin responder en {name} con el televisor encendido. Elige Enviar para volver a comprobarlo. ¿Sigue sin responder? Abre Herald en el televisor o elige Automatic TV updates → Refresh status en Herald webOS Installer. Para que Herald se inicie cada vez que enciendas el televisor, configúralo en la integración LG webOS TV de Home Assistant y revisa **Ajustes del televisor → Iniciar Herald en LG**. Comprueba que Developer Mode no haya caducado.",
             "data": {
               "disable_offline_warnings": "Desactivar los avisos de desconexión para este televisor"
             },

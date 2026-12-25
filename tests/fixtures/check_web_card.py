@@ -61,16 +61,28 @@ def measured(css, one, sh, now):
     return target if abs(target - now) >= 6 else now
 
 
-def live(cards):
-    return max(cards, key=lambda c: c[1])[0] if cards else None
+def live(cards, limit):
+    return [name for name, _ in sorted(cards, key=lambda c: -c[1])[:limit]]
+
+
+def page_limit(total_mb):
+    return 3 if total_mb >= 1600 else 1
+
+
+def limit_after_stop(live_pages, limit):
+    return 1 if live_pages > 1 else limit
 
 
 def reload(old, new):
     return any(old[k] != new[k] for k in ("url", "zoom", "interactive")) or (old["height"] == 0) != (new["height"] == 0)
 
 
-def header_hidden(message_only, label, title, message, sender, metrics, buttons):
-    return (message_only or label != "category") and not (title.strip() or message.strip() or sender.strip() or metrics or buttons)
+def header_hidden(message_only, label, title, message, sender, metrics):
+    return (message_only or label != "category") and not (title.strip() or message.strip() or sender.strip() or metrics)
+
+
+def floats(bare, shown, see_through, expanded, asked):
+    return bare and shown and see_through and not expanded and not asked
 
 
 def message(result, status):
@@ -93,14 +105,24 @@ def main():
     for css, one, sh, now, want in DOC["height"]["measured"]:
         assert measured(css, one, sh, now) == want, (css, one, sh, now, want, measured(css, one, sh, now))
         n += 1
-    for cards, want in DOC["live"]["cases"]:
-        assert live(cards) == want, (cards, want)
+    for cards, limit, want in DOC["live"]["cases"]:
+        assert live(cards, limit) == want, (cards, limit, want)
+        n += 1
+    for total_mb, want in DOC["limit"]["cases"]:
+        assert page_limit(total_mb) == want, (total_mb, want)
+        n += 1
+    for pages, limit, want in DOC["stopped"]["cases"]:
+        assert limit_after_stop(pages, limit) == want, (pages, limit, want)
         n += 1
     for old, new, want in DOC["reload"]["cases"]:
         assert reload(old, new) is want, (old, new, want)
         n += 1
     for *fields, want in DOC["header"]["cases"]:
         assert header_hidden(*fields) is want, (fields, want)
+        n += 1
+    assert set(DOC["floating"]["asks"]) == {"background", "border_color", *DOC["floating"]["style"]}
+    for *fields, want in DOC["floating"]["cases"]:
+        assert floats(*fields) is want, (fields, want)
         n += 1
     for result, status, want in DOC["messages"]["cases"]:
         assert message(result, status) == want, (result, status, want)

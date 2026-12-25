@@ -125,7 +125,7 @@
     },
     "set_viewing_context": {
       "name": "Anzeigekontext aktualisieren",
-      "description": "Wähle Fernseher aus und sende eine vollständige temporäre Momentaufnahme. Weggelassene Felder laufen sofort ab. Verknüpfe Home Assistant einmalig, bevor du den Blueprint für den Anzeigemodus nutzt.",
+      "description": "Wähle Fernseher aus und sende eine vollständige temporäre Momentaufnahme. Weggelassene Felder laufen sofort ab. Verknüpfe Home Assistant einmalig, bevor du die Vorlage für den Anzeigemodus nutzt.",
       "fields": {
         "device_id": {
           "name": "Fernseher"
@@ -207,8 +207,8 @@
       }
     },
     "run_camera_tour": {
-      "name": "Kamerarundgang steuern",
-      "description": "Fernseher ausdrücklich auswählen. Starte einen gespeicherten Rundgang mit neuen Kameraverbindungen oder wechsle manuell durch den aktiven Rundgang. Stoppen und manuelles Weiterschalten bleiben nach Ablauf von Pro verfügbar.",
+      "name": "Kameratour ausführen",
+      "description": "Wähle die Fernseher ausdrücklich aus. Starte eine gespeicherte Tour mit neuen Kameraverbindungen oder schalte in der aktiven Tour von Hand weiter. Stoppen und manuelles Weiterschalten bleiben nach Ablauf von Pro verfügbar.",
       "fields": {
         "device_id": {
           "name": "Fernseher"
@@ -217,7 +217,7 @@
           "name": "TV-Entitäten"
         },
         "tour_id": {
-          "name": "Rundgang-ID",
+          "name": "Tour-ID",
           "description": "Verwende die genaue ID aus der gewählten Sammlung auf jedem Fernseher."
         },
         "source": {
@@ -230,7 +230,7 @@
     },
     "select_quick_controls_panel": {
       "name": "Quick-Controls-Panel wählen",
-      "description": "Wechselt das aktive Quick-Controls-Panel auf den ausgewählten Fernsehern. Explizite TV-Ziele und eine gespeicherte Panel-ID sind erforderlich.",
+      "description": "Wechselt das aktive Quick-Controls-Panel auf den ausgewählten Fernsehern (Herald Pro). Explizite TV-Ziele und eine gespeicherte Panel-ID sind erforderlich. Die Auswahl gilt, bis sich der Anzeigemodus ändert.",
       "fields": {
         "device_id": {
           "name": "Fernseher"
@@ -499,6 +499,7 @@
           "camera_test": "Kamera testen",
           "quick_controls": "Quick Controls",
           "quick_controls_labels": "Quick Controls beschriften",
+          "quick_controls_tiles": "Kachel bearbeiten",
           "quick_controls_panels": "Gespeicherte Panels",
           "camera_tours": "Kameratouren",
           "studio": "Design Studio",
@@ -513,6 +514,7 @@
           "camera_test": "12 Sekunden Vorschau ohne Ton.",
           "quick_controls": "Steuerelemente und Layout wählen.",
           "quick_controls_labels": "Nur auf diesem TV umbenennen.",
+          "quick_controls_tiles": "Eine Kachel ändern: Name, Symbole, Bild, Verlauf, Farben, Bestätigung und was OK tut.",
           "quick_controls_panels": "Quick-Controls-Panels speichern, wechseln und verknüpfen.",
           "camera_tours": "Gespeicherte Kameratouren erstellen und verwalten.",
           "studio": "YAML kopieren oder Design importieren.",
@@ -542,7 +544,7 @@
           "tv_control": "Steuerung durch Home Assistant erlauben.",
           "adb_updates": "Updates und Wiederherstellung einrichten.",
           "adb_recovery": "Fernbedienungstasten über ADB wieder aktivieren.",
-          "adb_remote": "Automationen zusätzlich zur TV-Aktion ausführen.",
+          "adb_remote": "Kacheln, Aktionen oder Automationen zusätzlich zur TV-Aktion ausführen.",
           "webos_playback": "Automatisch, Aktuelle Wiedergabe schützen oder Videoqualität bevorzugen wählen.",
           "pages": "Eine Webseite dauerhaft anzeigen (Pro).",
           "tv_power": "Den TV für eine Karte einschalten und danach wieder aus.",
@@ -656,7 +658,7 @@
       "camera_test": {
         "title": "Kamera testen",
         "submit": "Kameratest starten",
-        "description": "Zeige auf **{tv}** 12 Sekunden lang eine stumme Karte. Beginne mit Automatisch. Wiederhole den Test bei laufender Wiedergabe, um Übertragungswege ohne dauerhafte Änderungen zu vergleichen. Direkte Streams erfordern eine vom TV erreichbare Kamera-URL. Die Karte bleibt bis zum Ablauf sichtbar.",
+        "description": "Teste Automatisch für eine stumme 12-Sekunden-Vorschau auf **{tv}**. Wenn dir „Compare supported routes“ angezeigt wird, testet es jede Option sechs Sekunden lang einschließlich Video. Beobachte den Fernseher während einer laufenden Sendung. Deine Einstellungen bleiben unverändert.",
         "data": {
           "camera": "Kamera",
           "route": "Wiedergabe für diesen Test",
@@ -685,7 +687,7 @@
       },
       "camera_unavailable": {
         "title": "Kameratest nicht verfügbar",
-        "description": "Kein bestätigtes Ergebnis. Prüfe, ob der TV online ist, Herald Einblendungen anzeigen darf und die Kamera in Home Assistant läuft. Versuche es mit Automatisch.",
+        "description": "Kein bestätigtes Ergebnis. Prüfe, ob der TV online ist, Herald Einblendungen über anderen Apps anzeigen darf und die Kamera in Home Assistant läuft. Wenn du einen bestimmten Übertragungsweg gewählt hast, versuche es mit Automatisch.",
         "submit": "Zurück zu Herald"
       },
       "remote_keys": {
@@ -731,6 +733,15 @@
           "key": "Taste"
         }
       },
+      "remote_keys_actions": {
+        "title": "Festlegen, was die Taste ausführt",
+        "description": "Eine Quick-Controls-Kachel macht dasselbe wie OK auf dieser Kachel. Eine Kachel, die ein zweites OK verlangt, etwa zum Entriegeln, oder deren OK eine Temperatur einstellt, läuft nicht über eine Fernbedienungstaste. Eine Home-Assistant-Aktion startet ein Skript, eine Szene oder eine Automatisierung, schaltet ein Licht, einen Schalter, einen Ventilator oder einen Schalter-Helfer um oder drückt eine Taste. Eine Herald-Aktion öffnet eine TV-App, startet eine Kameratour, setzt den Anzeigemodus oder fokussiert den Kameramonitor auf diesem TV.",
+        "data": {
+          "press": "Drücken",
+          "hold": "Gedrückt halten",
+          "double": "Zweimal drücken"
+        }
+      },
       "tv_control": {
         "title": "Lautstärke und Stummschaltung",
         "description": "{edition_note}",
@@ -755,7 +766,7 @@
       },
       "pages": {
         "title": "Angeheftete Webseiten",
-        "description": "Zeige auf **{name}** dauerhaft eine Webseite, zum Beispiel eine Uhr, eine Wetterkarte oder ein Dashboard. Mit Pro kannst du bis zu vier Seiten speichern.\n\nJede Seite bekommt auf der Geräteseite des TVs einen Schalter, eine Position und eine Breite. Die meisten TVs zeigen immer nur eine Seite. Der TV schaltet sich dafür nie ein.",
+        "description": "Zeige auf **{name}** dauerhaft eine Webseite, zum Beispiel eine Uhr, eine Wetterkarte oder ein Dashboard. Mit Pro kannst du bis zu vier Seiten speichern.\n\nJede Seite bekommt auf der Geräteseite des TVs einen Schalter, eine Position und eine Breite. Manche TVs zeigen immer nur eine Seite. Der TV schaltet sich dafür nie ein.",
         "menu_options": {
           "pages_add": "Seite hinzufügen",
           "pages_edit": "Seite ändern",
@@ -826,7 +837,7 @@
       },
       "webos_playback": {
         "title": "Kamerawiedergabe (webOS)",
-        "description": "Lege fest, wie **{name}** Kamerahinweise auf LG webOS wiedergibt.\n\n**Automatisch** behält die normale Stream-Reihenfolge bei und nutzt bei stockendem Video die Ersatzansicht des TVs. **Aktuelle Wiedergabe schützen** verzichtet auf den Videodecoder des TVs und nutzt stattdessen Push, MJPEG oder Standbilder. **Videoqualität bevorzugen** fordert einen Videostream mit Ersatzansicht an.\n\nAktive adaptive Ausweichrouten auf diesem TV · {adaptive_count}",
+        "description": "Kamerahinweise auf **{name}**\n\n**Automatisch** kann zu Bildern wechseln, wenn Video stockt. **Aktuelle Wiedergabe schützen** nutzt von Anfang an Bilder. **Videoqualität bevorzugen** versucht Video auch nach wiederholten Fehlern.\n\nKameras, die in Automatisch derzeit mit Bildern starten · {adaptive_count}",
         "data": {
           "webos_playback": "Standard-Kamerawiedergabe",
           "webos_adaptive_recovery": "Adaptive Bildwiederherstellung nach wiederholten Videofehlern",
@@ -834,7 +845,7 @@
         },
         "data_description": {
           "webos_playback": "Gilt für LG-webOS-Hinweise, sofern eine Aktion webos_playback nicht überschreibt.",
-          "webos_adaptive_recovery": "Optional und nur im Arbeitsspeicher. Nach wiederholten zugeordneten Videofehlern mit bestätigter Bild-Ersatzansicht bevorzugt Automatisch vorübergehend den Bildweg für diese Kamera, prüft Video nach einer Abkühlzeit erneut und läuft automatisch ab. Kameratests sind ausgeschlossen.",
+          "webos_adaptive_recovery": "Nach zwei Videofehlern mit funktionierender Ersatzansicht kann Automatisch diese Kamera mit Bildern starten. Nach 30 Minuten kann Video erneut getestet werden. Der Verlauf wird nach sechs Stunden oder einem Neustart geleert. Tests zählen nicht mit.",
           "reset_webos_history": "Löscht beim Speichern den gespeicherten adaptiven Kameraverlauf dieses TVs im Arbeitsspeicher."
         },
         "submit": "Einstellungen speichern"
@@ -936,7 +947,7 @@
       },
       "quick_controls": {
         "title": "Quick Controls",
-        "description": "{tv_summary}\n\n[Vorschau in Design Studio]({editor_url}) oder unter Herald Pro auf dem TV einen Beispielraum testen.",
+        "description": "{tv_summary}\n\n[Vorschau in Design Studio]({editor_url}) oder unter Herald Pro auf dem TV den Demoraum testen.",
         "data": {
           "quick_controls": "Sichtbare Entitäten",
           "quick_controls_position": "HUD-Position",
@@ -959,9 +970,11 @@
               "quick_controls_on_color": "Farbe im eingeschalteten Zustand",
               "quick_controls_dock_color": "Hintergrundfarbe des Panels",
               "quick_controls_dock_opacity": "Deckkraft des Panelhintergrunds",
-              "quick_controls_transition": "Animation beim Öffnen und Schließen"
+              "quick_controls_transition": "Animation beim Öffnen und Schließen",
+              "quick_controls_grid_rows": "Rasterzeilen"
             },
             "data_description": {
+              "quick_controls_grid_rows": "Für ein zweispaltiges Raster, das nur Quick-Controls-Karten enthält. Ältere TV-Apps ignorieren es.",
               "quick_controls_title": "Bis zu 40 Zeichen, z. B. Wohnzimmer, oder leer lassen.",
               "quick_controls_on_color": "Automatisch verwendet die Farben von Look und Entität. Wähle alternativ eine Vorgabe oder gib einen Hexwert ein.",
               "quick_controls_dock_color": "Für den Look leer lassen. Eigene Farbe als #RRGGBB oder #AARRGGBB mit Alpha am Anfang eingeben."
@@ -976,7 +989,7 @@
               "edit_labels": "Als Nächstes Beschriftungen anpassen"
             },
             "data_description": {
-              "quick_controls_auto_close_domains": "HUD schließen, sobald du eine Entität aus einem dieser Bereiche antippst."
+              "quick_controls_auto_close_domains": "HUD schließen, sobald du eine Entität aus einer dieser Domänen antippst."
             }
           },
           "advanced_overrides": {
@@ -988,7 +1001,7 @@
             },
             "data_description": {
               "quick_controls_style": "Mit einer YAML-Zuordnung Leiste, Dock oder Hinweise gestalten.",
-              "quick_controls_overrides": "Optionale YAML-Zuordnung nach entity_id (unterstützt name, icon, icon_on, icon_off, icon_animation, tile_size, on_color, show_room_temp, color, look, variant, step, meter_style, meter_color, confirm, confirm_label, tap_service, tap_data, tap_target, tap_label, muted, expanded, camera_look, camera_close_after, preview_camera, crop, style)."
+              "quick_controls_overrides": "Optionale YAML-Zuordnung nach entity_id (unterstützt name, icon, icon_on, icon_off, icon_animation, tile_size, on_color, show_room_temp, color, look, variant, step, meter_style, meter_color, confirm, confirm_label, tap_service, tap_data, tap_target, tap_label, muted, expanded, camera_look, camera_close_after, preview_camera, crop, style, picture, graph)."
             }
           }
         },
@@ -998,6 +1011,66 @@
         "title": "Quick Controls beschriften",
         "description": "Vergib kurze Namen auf diesem TV. Leere Felder übernehmen den Namen aus Home Assistant.\n\nAktuelle Namen · {entities}",
         "submit": "Beschriftungen speichern"
+      },
+      "quick_controls_tiles": {
+        "title": "Kachel bearbeiten",
+        "description": "Wähle die Quick-Controls-Kachel, die du ändern möchtest. Die Änderung gilt für diesen TV.",
+        "data": {
+          "tile": "Kachel"
+        }
+      },
+      "quick_controls_tile": {
+        "title": "{tile} bearbeiten",
+        "description": "Lass ein Feld leer, um den Standard zu verwenden. Mit (Pro) markierte Optionen brauchen Herald Pro. Mit Free bleibt die Kachel sichtbar, mit einem Pro-Abzeichen, und eine Pro-Aktion tut nichts.",
+        "data": {
+          "name": "Name",
+          "icon": "Symbol",
+          "icon_on": "Symbol eingeschaltet",
+          "icon_off": "Symbol ausgeschaltet",
+          "color": "Farbe",
+          "reset_color": "Standardfarbe verwenden",
+          "on_color": "Farbe im eingeschalteten Zustand",
+          "tile_size": "Kachelgröße",
+          "icon_animation": "Symbolanimation",
+          "picture": "Bild",
+          "picture_fit": "Position des Bildes",
+          "picture_shape": "Bildform",
+          "graph": "Verlauf",
+          "confirm": "Zweites OK verlangen",
+          "step": "Pfeilschritt",
+          "ok_action": "Was OK tut",
+          "tap_label": "OK-Beschriftung"
+        },
+        "data_description": {
+          "on_color": "auto, sky, amber, lavender, coral, mint oder eine Farbe wie #FFB74D.",
+          "picture": "Das Bild wird aktualisiert, solange das Panel geöffnet ist.",
+          "picture_shape": "Gilt anstelle des Symbols. Ein Hintergrund folgt der Kachel.",
+          "graph": "Eine feine Linie hinter dem Wert. Sie braucht den Recorder in Home Assistant.",
+          "step": "Wie weit jeder Pfeildruck verstellt. 0 schaltet die Pfeile aus.",
+          "ok_action": "Eine Home-Assistant-Aktion startet ein Skript, eine Szene oder eine Automatisierung, schaltet ein Licht, einen Schalter, einen Ventilator oder einen Umschalt-Helfer oder drückt eine Taste. Eine Herald-Aktion öffnet eine TV-App, startet eine Kameratour, setzt den Anzeigemodus oder fokussiert den Kameramonitor auf diesem TV.",
+          "tap_label": "Wird auf dem TV für OK angezeigt. Leer verwendet den Namen der Aktion."
+        }
+      },
+      "quick_controls_tile_camera": {
+        "title": "Kamera für das Bild",
+        "description": "Wähle die Kamera, deren Schnappschuss diese Kachel zeigt.",
+        "data": {
+          "camera": "Kamera"
+        }
+      },
+      "quick_controls_tile_url": {
+        "title": "Bild von einer URL",
+        "description": "Gib die Adresse eines Bildes ein, das Home Assistant öffnen kann. Solange das Panel geöffnet ist, wird es alle 15 Minuten neu geladen.",
+        "data": {
+          "url": "Bild-URL"
+        }
+      },
+      "quick_controls_tile_action": {
+        "title": "Was OK tut",
+        "description": "Wähle, was OK auf dieser Kachel ausführt.",
+        "data": {
+          "target": "Aktion"
+        }
       },
       "quick_controls_panels": {
         "title": "Gespeicherte Panels",
@@ -1184,7 +1257,7 @@
       },
       "tours_starter": {
         "title": "Vorlage Drei-Kamera-Überwachung",
-        "description": "Starteinstellungen für **{tv}**: alle 15 Sekunden wechseln, nächste vorladen, minimiert starten, mit vorgeschlagener ID `watch_three`. Wähle unten deine eigenen Kameras — Herald bindet hier niemals automatisch Kameras ein und startet kein Live-Video.",
+        "description": "Starteinstellungen für **{tv}**: alle 15 Sekunden wechseln, nächste vorladen, minimiert starten, mit vorgeschlagener ID `watch_three`. Wähle unten deine eigenen Kameras – Herald bindet hier niemals automatisch Kameras ein und startet kein Live-Video.",
         "data": {
           "name": "Tourname",
           "tour_id": "Automations-ID (optional)",
@@ -1325,7 +1398,7 @@
       },
       "adb_remote": {
         "title": "Fernbedienungstasten (ADB)",
-        "description": "Nur in vertrauenswürdigen Netzen verwenden. ADB gewährt Shell-Zugriff und kann Daten unverschlüsselt senden. Erkannte Tasten erstellen auf diesem TV Ereignisentitäten für Home-Assistant-Automationen — sie öffnen das HUD nicht ohne Automation, und Android führt weiterhin die normale Aktion jeder Taste aus. Zum Beenden ausschalten.\n\nADB · MD5 · {fingerprint}",
+        "description": "Nur in vertrauenswürdigen Netzen verwenden. ADB gewährt Shell-Zugriff und kann Daten unverschlüsselt senden. Jede erkannte Taste erhält eine Ereignisentität für Automationen. Mit Herald Pro kann sie unter **Tastenaktionen** auch eine Quick-Controls-Kachel drücken oder eine Aktion ausführen. Android führt weiterhin die normale Aktion jeder Taste aus. Zum Beenden ausschalten.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Tasten über ADB erkennen",
           "port": "TCP-Port für ADB"
@@ -1333,7 +1406,7 @@
       },
       "adb_remote_setup": {
         "title": "Fernbedienungstasten (ADB)",
-        "description": "Nur in vertrauenswürdigen Netzen verwenden. ADB gewährt Shell-Zugriff und kann Daten unverschlüsselt senden. Erkannte Tasten erstellen auf diesem TV Ereignisentitäten für Home-Assistant-Automationen — sie öffnen das HUD nicht ohne Automation, und Android führt weiterhin die normale Aktion jeder Taste aus. Zum Beenden ausschalten.\n\nADB · MD5 · {fingerprint}",
+        "description": "Nur in vertrauenswürdigen Netzen verwenden. ADB gewährt Shell-Zugriff und kann Daten unverschlüsselt senden. Jede erkannte Taste erhält eine Ereignisentität für Automationen. Mit Herald Pro kann sie unter **Tastenaktionen** auch eine Quick-Controls-Kachel drücken oder eine Aktion ausführen. Android führt weiterhin die normale Aktion jeder Taste aus. Zum Beenden ausschalten.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Tasten über ADB erkennen",
           "port": "TCP-Port für ADB"
@@ -1345,6 +1418,7 @@
         "menu_options": {
           "adb_remote_detect": "Taste erkennen",
           "adb_remote_remove": "Tasten entfernen",
+          "adb_remote_actions": "Tastenaktionen",
           "adb_remote_manual": "Tasten manuell wählen",
           "adb_remote_setup": "Port und Überwachung",
           "tv_settings": "Zurück zu den TV-Einstellungen"
@@ -1352,6 +1426,7 @@
         "menu_option_descriptions": {
           "adb_remote_detect": "Drücke innerhalb von 20 Sekunden eine Taste auf deiner Fernbedienung.",
           "adb_remote_remove": "Überwachung für eine oder mehrere gespeicherte Tasten beenden.",
+          "adb_remote_actions": "Eine Kachel oder Aktion ausführen, wenn eine Taste gedrückt oder gehalten wird (Pro).",
           "adb_remote_manual": "Aus gemeldeten Eingabefähigkeiten wählen, wenn du nicht am TV bist.",
           "adb_remote_setup": "ADB-Port ändern oder die Überwachung ausschalten."
         }
@@ -1387,9 +1462,32 @@
       },
       "adb_remote_keys": {
         "title": "Tasten manuell wählen (ADB)",
-        "description": "Wähle mindestens eine Taste aus. Bluetooth-Fernbedienungen melden oft Farb- oder Medientasten, die physisch fehlen — nutze im Zweifel „Taste erkennen“. Android führt weiterhin die normale Aktion aus, auch bei Zurück.",
+        "description": "Wähle mindestens eine Taste aus. Bluetooth-Fernbedienungen melden oft Farb- oder Medientasten, die physisch fehlen – nutze im Zweifel „Taste erkennen“. Android führt weiterhin die normale Aktion aus, auch bei Zurück.",
         "data": {
           "keys": "Tasten"
+        }
+      },
+      "adb_remote_actions": {
+        "title": "Tastenaktionen",
+        "description": "Wähle eine überwachte Taste. Ein ✓ markiert Tasten, die bereits etwas ausführen.",
+        "data": {
+          "button": "Taste"
+        }
+      },
+      "adb_remote_actions_kinds": {
+        "title": "Was {button} ausführt",
+        "description": "Drücken und Gedrückt halten können jeweils eine Quick-Controls-Kachel, eine Home-Assistant-Aktion oder eine Herald-Aktion ausführen (Pro). Android führt die normale Aktion der Taste weiterhin aus, und ihre Ereignis-Entität wird weiterhin ausgelöst.",
+        "data": {
+          "press": "Drücken",
+          "hold": "Gedrückt halten"
+        }
+      },
+      "adb_remote_actions_targets": {
+        "title": "Festlegen, was {button} ausführt",
+        "description": "Eine Quick-Controls-Kachel macht dasselbe wie OK auf dieser Kachel. Eine Kachel, die ein zweites OK verlangt, etwa zum Entriegeln, oder deren OK eine Temperatur einstellt, läuft nicht über eine Taste.",
+        "data": {
+          "press": "Drücken",
+          "hold": "Gedrückt halten"
         }
       },
       "usage_stats": {
@@ -1420,12 +1518,12 @@
       "design_lookup": "Thema nicht verfügbar. Prüfe Code und Verbindung oder füge den vollständigen Code aus Design Studio ein.",
       "design_recheck": "Anpassungszeitraum oder Pro-Status geändert. Prüfe den Import vor der erneuten Bestätigung.",
       "design_update_detail": "Für Muster, Streifen, Hintergrundeffekte und Premiumtasten brauchst du Herald 0.8.0 oder neuer auf dem TV. Alternativ in Studio Free wählen.",
-      "design_update_motifs": "Aktualisiere Herald auf dem TV für gestaltete Look-Motive oder Look-Navigation oder wähle Free in Studio.",
+      "design_update_motifs": "Aktualisiere Herald auf dem TV für gestaltete Look-Motive oder Look-Navigation oder wähle „Free-Einstellungen verwenden“ in Studio.",
       "design_update_typography": "Für einzelne Texteinstellungen Herald auf dem TV aktualisieren oder in Studio die kostenlose Variante nutzen.",
-      "design_update_icons": "Für dauerhaft sichtbare Ecksymbole Herald auf dem TV auf mindestens 0.8.0 aktualisieren oder in Studio „When focused“ wählen.",
-      "design_update_stops": "Für eigene Farbverlaufspunkte Herald auf dem TV aktualisieren oder in Studio „Reset stops“ wählen.",
+      "design_update_icons": "Für dauerhaft sichtbare Ecksymbole Herald auf dem TV auf mindestens 0.8.0 aktualisieren oder in Studio „Bei Fokus“ wählen.",
+      "design_update_stops": "Für eigene Farbverlaufspunkte Herald auf dem TV aktualisieren oder in Studio „Punkte zurücksetzen“ wählen.",
       "design_update_look": "Für eine genaue Kartenbreite oder Tastenrahmen Herald auf dem TV aktualisieren oder beides in Studio auf den Standard zurücksetzen.",
-      "design_pro": "Aktiviere Pro auf diesem TV oder wähle „Use Free settings“ in Design Studio.",
+      "design_pro": "Aktiviere Pro auf diesem TV oder wähle „Free-Einstellungen verwenden“ in Design Studio.",
       "confirm_design": "Prüfe TV und Design und setze dann das Häkchen.",
       "design_entities": "Wähle pro Steuerelement eine andere unterstützte Entität.",
       "design_unavailable": "Design nicht übernommen. Prüfe gekoppelten TV, Herald-Version und freie Look-Plätze.",
@@ -1434,8 +1532,8 @@
       "too_many_entities": "Wähle bis zu 10 Quick Controls.",
       "too_many_entities_current": "Free erlaubt auf diesem TV 2 Steuerelemente. Dein Layout bleibt erhalten. Wähle bis zu 2 oder mit Pro bis zu 10.",
       "refresh_tv": "Aktualisiere den Status dieses TVs, um seine Grenzen zu prüfen. Änderungen wurden nicht gespeichert.",
-      "too_many_entities_free": "Free erlaubt 3 Steuerelemente. Dein Layout bleibt erhalten. Unter Konfigurieren → Herald Pro kannst du bis zu 10 und zwei Spalten freischalten. Auf dem TV zeigt Herald Pro Beispielraum und Pro-Looks.",
-      "invalid_license": "Schlüssel ungültig oder nicht prüfbar. Prüfe ihn oder wähle auf dem TV Herald Pro → Per Handy aktivieren.",
+      "too_many_entities_free": "Free erlaubt 3 Steuerelemente. Dein Layout bleibt erhalten. Unter Konfigurieren → Herald Pro kannst du bis zu 10 und zwei Spalten freischalten. Auf dem TV zeigt Herald Pro Demoraum und Pro-Looks.",
+      "invalid_license": "Schlüssel ungültig oder nicht prüfbar. Prüfe ihn oder wähle auf dem TV Herald Pro → Per Smartphone aktivieren.",
       "cannot_connect": "herald.tbrkr.co ist nicht erreichbar. Prüfe deine Internetverbindung oder füge einen Offline-Token (HRLD1) ein.",
       "storage_failed": "Home Assistant konnte die Haushaltslizenz nicht speichern. Versuche es erneut.",
       "invalid_overrides": "Unbekannter Schlüssel. Gültige Schlüssel stehen in der Feldbeschreibung.",
@@ -1452,6 +1550,10 @@
       "shortcuts_paused": "Die Fernbedienungs-Kurzbefehle sind pausiert. Deaktiviere „Pause remote shortcuts“ am TV oder in Home Assistant und versuche es erneut.",
       "learning": "Der TV wartet bereits auf eine Taste. Versuche es gleich erneut.",
       "tv_unreachable": "Herald ist nicht erreichbar. Prüfe, ob der TV eingeschaltet ist und Herald empfängt. Versuche es erneut.",
+      "no_tiles": "Füge zuerst Quick-Controls-Kacheln hinzu, unter Konfigurieren → Quick Controls.",
+      "bad_target": "Wähle für jede Geste eine Quick-Controls-Kachel oder eine unterstützte Entität.",
+      "tile_action_invalid": "Wähle eine der angebotenen Aktionen.",
+      "picture_url_invalid": "Gib eine vollständige Adresse mit http oder https ohne Benutzernamen und Passwort ein.",
       "page_name": "Verwende eine Zeile mit höchstens 40 Zeichen.",
       "page_name_taken": "Eine andere Seite auf diesem TV hat bereits diesen Namen.",
       "page_url": "Gib eine vollständige Webadresse ein, die mit http oder https beginnt.",
@@ -1523,7 +1625,7 @@
         "step": {
           "init": {
             "title": "Herald auf {name} erneut prüfen?",
-            "description": "Herald antwortet auf {name} seit 15 Minuten nicht, obwohl der TV an ist. Sende das Formular zur erneuten Prüfung ab. Immer noch keine Antwort? Öffne Herald auf dem TV oder wähle im Herald webOS Installer Automatic TV updates → Refresh status. Damit Herald bei jedem Einschalten des TVs startet, füge den Blueprint „Start Herald when an LG TV turns on“ hinzu. Prüfe, ob Developer Mode noch aktiv ist.",
+            "description": "Herald antwortet auf {name} seit 15 Minuten nicht, obwohl der TV an ist. Sende das Formular zur erneuten Prüfung ab. Immer noch keine Antwort? Öffne Herald auf dem TV oder wähle im Herald webOS Installer Automatic TV updates → Refresh status. Damit Herald bei jedem Einschalten des TVs startet, richte den TV in der LG-webOS-TV-Integration von Home Assistant ein und prüfe **TV-Einstellungen → Herald auf LG starten**. Prüfe, ob Developer Mode noch aktiv ist.",
             "data": {
               "disable_offline_warnings": "Offline-Warnungen für diesen TV deaktivieren"
             },

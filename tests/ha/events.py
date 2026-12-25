@@ -6,6 +6,175 @@ import time
 from fake_herald import pair, run, until
 
 
+async def lost_connection(hass):
+    """Home Assistant listens to a TV again as soon as anything reaches it, not when a long wait runs out."""
+    from unittest.mock import patch
+
+    from custom_components.herald import client as herald_client, coordinator
+    from fake_herald import FakeHerald
+
+    tv = await FakeHerald("Attic").start()
+    try:
+        entry = await pair(hass, tv)
+        box, real = entry.runtime_data, entry.runtime_data.client.request
+        polls, down, settings_down, stuck = [], True, False, None
+
+        async def request(method, path, *args, **kwargs):
+            if path == "events":
+                polls.append(kwargs["after"])
+                if stuck is not None:
+                    await stuck
+                if down:
+                    raise herald_client.ApiError(error="connection refused")
+            if path == "settings" and settings_down:
+                raise herald_client.ApiError(error="connection dropped")
+            return await real(method, path, *args, **kwargs)
+
+        async def waiting(seconds):
+            await until(lambda: box.health.backoff >= seconds)
+            return len(polls)
+
+        presses = []
+        unsub = hass.bus.async_listen("herald_event", lambda e: presses.append(e.data.get("id"))
+                                      if e.data["device_id"] == box.device_id and e.data["type"] == "card.button" else None)
+        # create: the same steps also run against a coordinator without this schedule, where they fail.
+        with patch.object(box.client, "request", request), \
+                patch.object(coordinator, "LOST_RETRY_S", (0.01, 600), create=True):
+            tv.emit("screen", on=True)  # ends the poll that is still open
+            tried = await waiting(10)
+            down = False
+            tv.emit("card.button", id="while_away", button="y")
+            assert len(polls) == tried and not presses
+            await box.request("GET", "status")
+            await until(lambda: presses == ["while_away"], timeout=5)
+            assert len(polls) >= tried + 1 and box.health.backoff == 0
+            print("PASS a request that reaches the TV again ends the wait for its events at once")
+
+            # The answer may come while a poll is still trying to connect: that poll's failure starts no long wait.
+            down = True
+            tv.emit("screen", on=True)
+            tried = await waiting(600)
+            stuck = gate = hass.loop.create_future()
+            await box.request("GET", "status")
+            await until(lambda: len(polls) > tried)
+            await box.request("GET", "status")
+            tried, stuck = len(polls), None
+            gate.set_result(None)
+            await until(lambda: len(polls) > tried, timeout=5)
+            print("PASS an answer that arrives during a failing poll counts")
+
+            # The loop's own requests say nothing new: an event it cannot finish must not be polled in a tight circle.
+            tried = await waiting(600)
+            down, settings_down = False, True
+            tv.emit("settings.changed", revision=2)
+            await box.request("GET", "status")
+            await until(lambda: len(polls) > tried and box.health.backoff == 600)
+            tried = len(polls)
+            await asyncio.sleep(0.3)
+            assert len(polls) == tried and box.health.backoff == 600
+            print("PASS the event loop's own requests never shorten its wait")
+
+            # A TV that answers everything but the polls is not polled once per answer: the waits grow again.
+            down, settings_down, tried = True, False, len(polls)
+            async with asyncio.timeout(20):
+                for _ in range(100):
+                    await box.request("GET", "status")
+                    await asyncio.sleep(0.02)
+            assert 2 <= len(polls) - tried <= 12, len(polls) - tried
+            print("PASS answers that keep coming while every poll fails do not turn into a poll each")
+
+            task = box.event_task
+            await waiting(600)
+            assert await hass.config_entries.async_unload(entry.entry_id)
+            await until(task.done)
+            assert task.cancelled() and box.health.backoff == 0
+            print("PASS unloading a TV ends the wait for a lost connection")
+        unsub()
+
+        # A TV without power takes no connection. Here the TCP connection stands, the TLS handshake never comes.
+        silent = await hass.loop.create_server(asyncio.Protocol, "127.0.0.1", 0)
+        with patch.object(box.client, "base", box.client.base.with_port(silent.sockets[0].getsockname()[1])), \
+                patch.object(herald_client, "EVENTS_CONNECT_SECONDS", 0.2, create=True):
+            async with asyncio.timeout(5):
+                try:
+                    await real("GET", "events", after=0, wait=25)
+                    raise AssertionError("a TV that takes no connection answered")
+                except herald_client.ApiError as exc:
+                    assert exc.error == "connection timed out", exc.error
+        silent.close()
+        await hass.config_entries.async_remove(entry.entry_id)
+        print("PASS a poll gives up early on a TV that takes no connection")
+    finally:
+        await tv.close()
+
+
+async def power_cut(hass):
+    """A TV that lost power for a moment: what Home Assistant sends it next works, and the cut is noticed soon."""
+    import socket
+    from unittest.mock import patch
+
+    import aiohttp
+
+    from fake_herald import FakeHerald, action
+
+    tv = await FakeHerald("Cellar").start()
+    connections, check = [], aiohttp.Fingerprint.check
+
+    def connected(self, transport):
+        connections.append(transport.get_extra_info("socket"))
+        return check(self, transport)
+
+    try:
+        with patch.object(aiohttp.Fingerprint, "check", connected):
+            entry = await pair(hass, tv)
+            box, real = entry.runtime_data, entry.runtime_data.client.request
+        # Nothing tells Home Assistant that the TV is gone while its poll waits. Only a probe finds out, once the TV
+        # is back. A TV that sleeps answers no probe either, and keeps the poll's whole 35 s.
+        for sock in connections:
+            assert sock.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE)
+            idle, every, count = (sock.getsockopt(socket.IPPROTO_TCP, getattr(socket, name))
+                                  for name in ("TCP_KEEPIDLE", "TCP_KEEPINTVL", "TCP_KEEPCNT"))
+            assert idle + every <= 10 and idle + every * count > 35, (idle, every, count)
+        assert connections
+        print("PASS a quiet connection to a TV is probed, and a TV that doesn't answer is given its full time")
+
+        pressed, held, back = {}, asyncio.Event(), asyncio.Event()
+        unsub = hass.bus.async_listen("herald_event", lambda e: pressed.update({e.data["id"]: e.data})
+                                      if e.data["device_id"] == box.device_id and e.data["type"] == "card.button" else None)
+
+        async def request(method, path, *args, **kwargs):
+            if path == "events":
+                held.set()
+                await back.wait()
+            return await real(method, path, *args, **kwargs)
+
+        async def show(ident):
+            reply = await action(hass, "show_card", device_id=box.device_id, id=ident, message="Someone is here",
+                                 video={"url": "rtsp://camera.example/live"}, camera_controls=[{"id": "wait", "label": "Wait"}])
+            assert reply[box.device_id]["ok"], reply
+
+        with patch.object(box.client, "request", request):
+            await show("before")
+            tv.emit("screen", on=True)  # ends the poll that is still open
+            await asyncio.wait_for(held.wait(), timeout=20)
+            tv.cards.clear()
+            tv.restart()
+            await show("after")  # before Home Assistant has noticed the restart
+            back.set()
+            await until(lambda: box.event_stream == tv.stream and box.health.counts["receiver_restarts"] == 1)
+            for ident in ("before", "after"):
+                tv.emit("card.button", id=ident, button="wait")
+            await until(lambda: len(pressed) == 2)
+        unsub()
+        assert pressed["after"].get("camera_control") is True, "the reply button of the new card was forgotten"
+        assert "camera_control" not in pressed["before"], "a card the TV lost has no buttons"
+        await hass.config_entries.async_remove(entry.entry_id)
+        print("PASS a card sent right after a TV restarted keeps its reply buttons")
+    finally:
+        await tv.close()
+
+
+# good-test: caught a real mistake, 2026-12-23
 async def exercise(hass, a, b, root):
     # Old events must already be behind the first cursor when the entity loads.
     a.emit("card.button", id="historical", button="go")
@@ -644,9 +813,9 @@ async def exercise(hass, a, b, root):
     )
     await until(lambda: "qc_switch_slow_a" in a.chips and "qc_switch_fast_b" in a.chips)
     a.emit("chip.button", id="qc_switch_slow_a", button="toggle")
-    await asyncio.wait_for(slow_started.wait(), timeout=2.0)
+    await asyncio.wait_for(slow_started.wait(), timeout=30)
     a.emit("chip.button", id="qc_switch_fast_b", button="toggle")
-    await asyncio.wait_for(fast_done.wait(), timeout=2.0)
+    await asyncio.wait_for(fast_done.wait(), timeout=30)
     assert not slow_release.is_set()
     slow_release.set()
     await until(lambda: "switch.slow_a" in toggled and "switch.fast_b" in toggled)
@@ -920,6 +1089,7 @@ async def exercise(hass, a, b, root):
             "quick_controls_dock_color": "#0F1416",
             "quick_controls_dock_opacity": 90,
             "quick_controls_transition": "slide",
+            "quick_controls_grid_rows": "even",
             "quick_controls_auto_close": 45,
             "quick_controls_auto_close_domains": ["camera", "script"],
             "quick_controls_overrides": {
@@ -939,6 +1109,7 @@ async def exercise(hass, a, b, root):
         and a.settings["display"]["chip_dock_colors"] == {"bottom_right": "#0F1416"}
         and a.settings["display"]["chip_dock_opacities"] == {"bottom_right": 90}
         and a.settings["display"]["chip_dock_transitions"] == {"bottom_right": "slide"}
+        and a.settings["display"]["chip_grid_rows"] == {"bottom_right": "even"}
         and a.settings["display"]["hud_idle_timeout"] == 45
     )
     # B2: Quick Controls settings write must NOT mutate existing restore snapshot in place!
@@ -1108,6 +1279,7 @@ async def exercise(hass, a, b, root):
         and a.settings["display"]["chip_dock_colors"] == {}
         and a.settings["display"]["chip_dock_opacities"] == {}
         and a.settings["display"]["chip_dock_transitions"] == {}
+        and a.settings["display"]["chip_grid_rows"] == {}
         and a.settings["display"]["hud_idle_timeout"] == 0
     )
     assert "qc_my_manual_status" in a.chips, "manual qc_ chip must survive clear"
@@ -1189,7 +1361,7 @@ async def exercise(hass, a, b, root):
     box.request = slow_put
     try:
         hass.states.async_set("switch.porch", "off", {"friendly_name": "Porch"})
-        await asyncio.wait_for(put_started.wait(), timeout=2)
+        await asyncio.wait_for(put_started.wait(), timeout=30)
         hass.config_entries.async_update_entry(box.entry, options={"quick_controls": []})
         await asyncio.sleep(0.05)
         release_put.set()
@@ -1486,10 +1658,10 @@ async def exercise(hass, a, b, root):
             b_free.next["GET", "events"] = (503, {"ok": False, "error": "sleeping"})
             b_free.wake.set()
             b_free.wake = asyncio.Event()
-            await until(lambda: b_box.health.counts["retries"] > retries_before, timeout=5)
+            await until(lambda: b_box.health.counts["retries"] > retries_before)
             # Wake the post-backoff events poll immediately once the TV comes back online.
             b_free.emit("screen", on=True)
-            await until(lambda: b_free.flags.get("pro") is True and b_free.license_token == good_pro_token, timeout=10)
+            await until(lambda: b_free.flags.get("pro") is True and b_free.license_token == good_pro_token)
             await hass.config_entries.async_unload(b_entry.entry_id)
         finally:
             await b_free.close()
@@ -2084,13 +2256,17 @@ async def exercise(hass, a, b, root):
     await until(lambda: box.health.backoff == 5)
     assert (await report())["connection"]["listener_backoff_s"] == 5
     start = time.monotonic()
+    # A TV that answers polls with an error is left alone for the whole wait, whatever else it accepts.
+    await box.request("GET", "status")
     a.emit("card.button", id="recovered", button="y")
     await until(lambda: state("event", "button").attributes.get("card") == "recovered")
     assert time.monotonic() - start >= 4.8
     health = (await report())["connection"]
     assert health["listener_backoff_s"] == 0 and health["since_load"]["recoveries"] == 1
     assert health["last_recovery_age_s"] <= 2
-    print("PASS a lost connection backs off and recovers")
+    print("PASS a TV that answers with an error backs off and recovers")
+    await lost_connection(hass)
+    await power_cut(hass)
     for i in range(4):
         a.settings["device"]["name"] = str(i)
         a.emit("settings.changed", revision=i + 2)
@@ -2492,7 +2668,7 @@ async def exercise(hass, a, b, root):
         a.stream_live[st_tok] = 6
         with patch("homeassistant.components.camera.async_get_stream_source", side_effect=slow_src):
             ps.start_opened(box, {"token": st_tok, "attempt": 5})
-            await asyncio.wait_for(slow_started.wait(), timeout=2)
+            await asyncio.wait_for(slow_started.wait(), timeout=30)
         # Replace attempt 5 with attempt 6 running ffmpeg cleanly:
         proc_rep = _FakeProc(sample_jpeg)
         with patch("homeassistant.components.camera.async_get_stream_source", new=AsyncMock(return_value="rtsp://10.0.0.9/live")), \
@@ -2504,7 +2680,6 @@ async def exercise(hass, a, b, root):
             await asyncio.sleep(0.05)
         assert st["opens"] == 6 and st["closes"] == 6, st
         assert st["last_mode"] == "ffmpeg" and st["last_error"] is None, st
-        assert st["last_error"] in (None, *ps.LAST_ERRORS), st
 
         ps_summary = push_stream_summary(box.push_stream_stats, box.push_streams)
         assert ps_summary is not None and ps_summary["opens"] == 6 and ps_summary["closes"] == 6, ps_summary

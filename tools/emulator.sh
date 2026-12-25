@@ -8,7 +8,7 @@ name=herald-emu
 label=co.tbrkr.herald.emulator
 docker=(sudo -n docker)
 d() { "${docker[@]}" "$@"; }
-usage() { echo "usage: $0 start | stop | adb <args> | checks <out/apk> <evidence.md> | ocr-pair --layout <sw> <sh> | ocr-pair <before.png> <code.png> [--mask N]" >&2; exit 2; }
+usage() { echo "usage: $0 start | stop | adb <args> | checks <out/apk> <evidence.md> [E01 ...] | ocr-pair --layout <sw> <sh> | ocr-pair <before.png> <code.png> [--mask N]" >&2; exit 2; }
 owned() { d container inspect -f "{{index .Config.Labels \"$label\"}}" "$name"; }
 serial=emulator-5554
 cmd=${1:-}
@@ -124,7 +124,12 @@ print(code)" "${5:-}"
         esac
         exec "${docker[@]}" exec -i "$name" adb -s "$serial" "$@" ;;
     checks)
-        [[ $# == 3 ]] || usage
+        [[ $# -ge 3 ]] || usage
+        # Scenes named after the evidence file run alone, with the scenes they need. None named: all of them.
+        scenes=("${@:4}")
+        for scene in ${scenes[@]+"${scenes[@]}"}; do
+            grep -qE "^    \\(\"$scene\", " -- "$0" && [[ $scene =~ ^E[0-9]+$ ]] || { echo "no scene $scene" >&2; usage; }
+        done
         apk=$(realpath -e -- "$2")
         [[ -f $apk && $apk == "$root/out/"*.apk ]] || usage
         evidence=$(realpath -m -- "$3")
@@ -171,10 +176,16 @@ if [[ $cmd == checks ]]; then
     # Replace an older passing result even when setup fails before the first reading.
     mkdir -p "$(dirname "$evidence")"
     printf '# Herald Android TV emulator check\n\nAPK SHA-256: %s\n\n' "$(sha256sum "$apk" | cut -d' ' -f1)" > "$evidence"
+    if ((${#scenes[@]})); then
+        printf '**Partial run: only %s and the scenes they need. This is not a full check.**\n\n' "${scenes[*]}" >> "$evidence"
+    fi
     # E31 and E32 install the Herald Remote Keys add-on from the same out/ (PLAN-20261215-remote-keys-addon T07).
     printf 'Herald Remote Keys add-on APK SHA-256 (out/herald-remote-keys.apk, installed by E31 and E32): %s\n\n' \
         "$(sha256sum "$root/out/herald-remote-keys.apk" | cut -d' ' -f1)" >> "$evidence"
     printf '## Readings\n\n' >> "$evidence"
+fi
+pro=
+if [[ $cmd == checks ]] && ((${#scenes[@]} == 0)) || [[ " ${scenes[*]-} " == *' E32 '* ]]; then
     # E32's disposable Pro fixture (PLAN-20261215-remote-keys-addon T07): a temporary copy of this tree whose only
     # change is LicenseToken's public key, replaced by an ephemeral P-256 key that signs one test license. The copy
     # builds with tools/build.sh, so it is release-signed like out/: it updates the installed Herald and keeps the
@@ -228,7 +239,9 @@ tv_revision=$(inside awk -F= '/^Pkg.Revision/{print $2}' /opt/android-sdk/system
 [[ -n $emu_revision && -n $tv_revision ]]
 printf 'Installed emulator %s, TV image %s\n' "$emu_revision" "$tv_revision" >&2
 booted=false
-for renderer in swiftshader_indirect guest; do
+# swiftshader_indirect crashes emulator 37.3.10 when Herald's Settings opens (E04 and E05): HERALD_EMU_RENDERER=guest
+# runs those scenes. E15 needs swiftshader_indirect.
+for renderer in ${HERALD_EMU_RENDERER:-swiftshader_indirect guest}; do
     inside sh -c 'emulator -avd herald36 -port 5554 -accel on -no-window -no-audio -no-snapshot -wipe-data -memory 2048 -cores 2 -gpu "$1" >/tmp/emulator.log 2>&1 & echo $! >/tmp/emu.pid' sh "$renderer"
     if inside timeout 600 sh -c 'while kill -0 "$(cat /tmp/emu.pid)" 2>/dev/null; do
         if [ "$(timeout 5 adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; then exit 0; fi
@@ -258,9 +271,11 @@ d cp "$root/tools/emulator/testsrc.h264" "$cid:/tmp/herald-testsrc.h264"
 # E26 registers this uinput Bluetooth remote (tools/emulator/uinput-remote.json).
 d cp "$root/tools/emulator/uinput-remote.json" "$cid:/tmp/herald-uinput-remote.json"
 # E32 installs the Pro fixture over the Play universal APK, then its Remote shortcut edition, with its license.
-d cp "$pro/src/out/herald-universal.apk" "$cid:/tmp/herald-pro-universal.apk"
-d cp "$pro/src/out/herald-remote-shortcut.apk" "$cid:/tmp/herald-pro-remote-shortcut.apk"
-d cp "$pro/token" "$cid:/tmp/herald-pro-token"
+if [[ -n $pro ]]; then
+    d cp "$pro/src/out/herald-universal.apk" "$cid:/tmp/herald-pro-universal.apk"
+    d cp "$pro/src/out/herald-remote-shortcut.apk" "$cid:/tmp/herald-pro-remote-shortcut.apk"
+    d cp "$pro/token" "$cid:/tmp/herald-pro-token"
+fi
 # E31 and E32 read each bound Accessibility service's live flags with this probe (tools/emulator/A11yFlags.java),
 # compiled here against android.jar and run on the guest with app_process; it never enters a Herald build.
 d cp "$root/tools/emulator/A11yFlags.java" "$cid:/tmp/A11yFlags.java"
@@ -271,7 +286,7 @@ javac --release 17 -nowarn -cp "$jar" -d /tmp/a11y/classes /tmp/A11yFlags.java
 "$ANDROID_SDK_ROOT/build-tools/36.1.0/d8" --lib "$jar" --min-api 26 --output /tmp/a11y/dex /tmp/a11y/classes/*.class
 adb -s emulator-5554 push /tmp/a11y/dex/classes.dex /data/local/tmp/herald-a11y.dex >/dev/null'
 readings_rc=0
-{ printf '%s\n' "$reader_py"; cat <<'PY'; } | d exec -i "$cid" python3 - "/apk/${apk#"$root/out/"}" >>"$evidence" || readings_rc=$?
+{ printf '%s\n' "$reader_py"; cat <<'PY'; } | d exec -i "$cid" python3 - "/apk/${apk#"$root/out/"}" ${scenes[@]+"${scenes[@]}"} >>"$evidence" || readings_rc=$?
 import base64
 import hashlib
 import http.client
@@ -542,7 +557,9 @@ def navigation():
 
 def insets():
     shell("logcat", "-c")
-    start_settings()
+    # Clear the task: a settings screen that is still open resumes and logs no metrics.
+    shell("am", "start", "-W", "-f", "0x10008000", "-n", activity)
+    require(resumed(), "SettingsActivity did not resume")
     tree = ui()
     text = shell("logcat", "-d", "-s", "Herald:I", "*:S")
     rows = re.findall(r"settings window ((?:-?\d+ ){3}-?\d+) insets (\d+,\d+,\d+,\d+)", text)
@@ -735,7 +752,7 @@ def chip_tooltips():
 def chip_hud():
     # Keep all scene ids local to this synthetic fixture. Test the public API and normal remote path.
     ident = "hud-check-action"
-    others = ["hud-check-%d" % i for i in range(5)]
+    others = ["hud-check-%d" % i for i in range(2)]  # Free allows three chips.
     monitor = "hud-check-monitor"
     cursor = request("status")["event_seq"]
     display = request("settings")["display"]
@@ -781,8 +798,7 @@ def chip_hud():
             "button":{"id":"return","label":"Mark books returned","keep":True},"occurrence":"loan-1"})
         request("hud","PUT",{"open":True})
         time.sleep(1)
-        key("DPAD_DOWN")
-        key("DPAD_DOWN")
+        key("DPAD_UP")  # Nothing lies above the chip: it keeps the focus.
         key("DPAD_CENTER")
         require(len(presses()) == 2 and request("hud")["open"], "chip-hud-monitor swallowed a press")
         marker = (37,169,111)
@@ -799,7 +815,7 @@ def chip_hud():
             _, image = screenshot()
             detail = " ".join(ocr(image.crop((image.width//2,0,image.width,image.height//4)),11).split())
             raise ReadingError(f"monitor chip tooltip missing before expansion (corner text: {detail})")
-        key("DPAD_UP")
+        key("DPAD_DOWN")
         key("DPAD_CENTER")
         labels = [node.get("text","") for node in ui().iter("node")]
         require(any("Minimize" in label for label in labels), "monitor did not expand")
@@ -3499,38 +3515,51 @@ def when(ready, k, fn):
     failures.append(k)
     return False
 
-installed = check("E01", install)
-secure = when(installed, "E07", tls)
-paired = when(secure, "E08", pair)
-when(paired, "E16", chip_navigation)
-when(paired, "E17", chip_monitor_sides)
-when(paired, "E18", camera_failures)
-when(paired, "E19", camera_rtsps)
-when(paired, "E20", camera_icons)
-when(paired, "E21", camera_title)
-when(paired, "E22", rtsp_setup)
-when(paired, "E23", camera_fallback)
-when(paired, "E24", shortcut_health)
-when(paired, "E25", answer_mode)
-when(paired, "E26", remote_keys)
-when(paired, "E27", fire_tv_overlay_pair)
-when(paired, "E28", media_gaps)
-when(paired, "E29", tv_state_control)
-when(paired, "E02", lambda: card_back(False))
-when(paired, "E03", lambda: card_back(True))
-when(installed, "E04", navigation)
-when(installed, "E05", insets)
-when(paired, "E06", render)
-when(paired, "E13", chip_hud)
-when(paired, "E14", chip_tooltips)
-when(paired, "E15", chip_motion)
-fresh = when(paired, "E09", fresh_state)
-enabled = when(fresh, "E10", boot_checks)
-when(enabled, "E11", ntfy)
-when(enabled, "E12", update)
-when(enabled, "E30", play_billing)
-addon = when(paired, "E31", addon_free)
-when(addon, "E32", addon_pro)
+# Scene, the scene that must pass first, its check. They run in this order.
+SCENES = [
+    ("E01", None, install),
+    ("E07", "E01", tls),
+    ("E08", "E07", pair),
+    ("E16", "E08", chip_navigation),
+    ("E17", "E08", chip_monitor_sides),
+    ("E18", "E08", camera_failures),
+    ("E19", "E08", camera_rtsps),
+    ("E20", "E08", camera_icons),
+    ("E21", "E08", camera_title),
+    ("E22", "E08", rtsp_setup),
+    ("E23", "E08", camera_fallback),
+    ("E24", "E08", shortcut_health),
+    ("E25", "E08", answer_mode),
+    ("E26", "E08", remote_keys),
+    ("E27", "E08", fire_tv_overlay_pair),
+    ("E28", "E08", media_gaps),
+    ("E29", "E08", tv_state_control),
+    ("E02", "E08", lambda: card_back(False)),
+    ("E03", "E08", lambda: card_back(True)),
+    ("E04", "E01", navigation),
+    ("E05", "E01", insets),
+    ("E06", "E08", render),
+    ("E13", "E08", chip_hud),
+    ("E14", "E08", chip_tooltips),
+    ("E15", "E08", chip_motion),
+    ("E09", "E08", fresh_state),
+    ("E10", "E09", boot_checks),
+    ("E11", "E10", ntfy),
+    ("E12", "E10", update),
+    ("E30", "E12", play_billing),  # E12 installs the Play edition
+    ("E31", "E08", addon_free),
+    ("E32", "E31", addon_pro),
+]
+needs = {k: ready for k, ready, _ in SCENES}
+chosen = set()
+for k in sys.argv[2:] or needs:
+    while k:
+        chosen.add(k)
+        k = needs[k]
+passed = {None}
+for k, ready, fn in SCENES:
+    if k in chosen and when(ready in passed, k, fn):
+        passed.add(k)
 private.cleanup()
 sys.exit(int(bool(failures)))
 PY

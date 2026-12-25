@@ -153,6 +153,7 @@ def parse_design(raw, is_pro, control_limit=LEGACY_CONTROLS):
         premium = (
             any(t.get("variant") == "quick_control" for t in tiles)
             or any(v != "inherit" and is_pro_style_override(k, v) for t in tiles for k, v in t.items())
+            or any(t.get("picture", "none") != "none" or t.get("graph", "off") != "off" for t in tiles)
             or len(labels) > control_limit or panel["layout"] in ("grid", *NAV_LAYOUTS)
             or panel["appearance"] == "quick_control" or panel["dock"] == "panel"
             or panel["transition"] == "slide" or panel["auto_close"] != "unchanged"
@@ -168,6 +169,24 @@ def parse_design(raw, is_pro, control_limit=LEGACY_CONTROLS):
 
 def look_id(name):
     return "web_" + hashlib.sha256(name.encode()).hexdigest()[:16]
+
+
+def _bind_media(tile, options):
+    """Move a tile's picture and graph into its options, and return its other fields."""
+    media = {k: tile.get(k, TILES[k][0]) for k in ("picture", "picture_fit", "picture_shape", "graph")}
+    old = options.get("picture")
+    if media["picture"] == "entity":
+        options["picture"] = {"source": "entity", "fit": media["picture_fit"]}
+        if media["picture_shape"] != "auto":
+            options["picture"]["shape"] = media["picture_shape"]
+    # Studio can't choose a camera or a URL, so it leaves one that was chosen in Home Assistant alone.
+    elif not isinstance(old, dict) or old.get("source") not in ("camera", "url"):
+        options.pop("picture", None)
+    if media["graph"] != "off":
+        options["graph"] = media["graph"]
+    else:
+        options.pop("graph", None)
+    return {k: v for k, v in tile.items() if k not in media}
 
 
 def bind_controls(design, entities, old):
@@ -209,7 +228,7 @@ def bind_controls(design, entities, old):
         # Numeric tile fields inherit by omission, including in older designs.
         for key in ("pattern_mode", "pattern_x", "pattern_y", "pattern_scale"):
             per_tile.pop(key, None)
-        for key, value in tile.items():
+        for key, value in _bind_media(tile, options_for_tile).items():
             target = per_tile if key in HUD_KEYS else options_for_tile
             if value == "inherit" or (value == "auto" and key not in ("chip_shape", "gradient_stops", "pattern_tile")):
                 target.pop(key, None)

@@ -2,24 +2,26 @@
 
 This page lists every topic and limit. For a first card, a doorbell with replies and steps for Homey, openHAB, ioBroker, Node-RED, Jeedom and Hubitat, see [Herald without Home Assistant](WITHOUT_HOME_ASSISTANT.md).
 
-1. On your TV, open **Integrations → MQTT**. Enter your broker address and credentials, then enable MQTT.
+1. On your TV, open **Integrations → MQTT**. Enter your broker address and credentials, then enable MQTT. Samsung and LG have no **Integrations** menu. There, use a [Manager phone](COMPANION.md) or [`PUT /v1/settings`](API.md#put-v1settings).
 2. Subscribe to `herald/+/availability` in your MQTT client to find the TV’s topic.
 3. With commands enabled, publish `Dinner is ready` to `herald/<device UUID>/cmd/notify` with **retain off**. Look for a card on the TV.
 
 Use **More options** to change the base topic or turn off incoming commands for status only. Allow only trusted clients to publish commands.
 
-### Box publications
+### TV publications
 
 In the examples, `R` means `<base_topic>/<device UUID>`. The base topic defaults to `herald`. All payloads use UTF-8.
 
 | Topic | QoS | Retained | Payload |
 |---|---:|---|---|
 | R/availability | 1 | Yes | Plain `online` at connect, `offline` on disconnect or last will |
-| R/state | 1 | Yes | JSON with cards_visible, cards_queued, last_card, screen_on, overlay_allowed, and sound_playing. Published on connection, then on a changed state at the 2 s sample or a refresh after 60 s since the last state publication. |
+| R/state | 1 | Yes | JSON with cards_visible, cards_queued, last_card, screen_on, overlay_allowed, and sound_playing. Published on connection, then on a changed state at the 2 s sample or a refresh after 60 s since the last state publication. Android TV also publishes it before an event when the broker has been silent for a second. |
 | R/quiet | 0 | Yes | Plain decimal quiet_seconds, in seconds. Published on every connection, then only for a changed value at least 30 s after the last successful quiet publication. Intermediate values coalesce. |
 | R/event | 0 | No | One native event with seq, time, type and event-specific fields from the [HTTP event table](API.md#get-v1events). A chip press includes `id`, `button` and optional `occurrence`. |
 | R/button | 0 | No | `{"event_type":"button","card":"notice","button":"ack"}` or `{"event_type":"dismissed","card":"notice"}`. |
 | R/result | 0 | No | `{"cmd":"card","ok":true,"error":null}` or e.g. `{"cmd":"chip","ok":false,"error":"bad chip"}`. A card result includes the native `announce` object when speech was attempted, including a nested refusal. Plain notify retains only `cmd`, `ok`, `error`. Result means command handling completed. Later display and playback outcomes use events. |
+
+An event is sent once. Before sending one, the TV checks that a broker it has not heard from for a second still answers. Without an answer in 4 s, the TV connects again and sends the events that were waiting, unless they have waited over 30 s. Events that occur while the TV knows it has no connection are not sent later.
 
 ### Commands
 

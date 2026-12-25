@@ -7,7 +7,9 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.function.Predicate;
 
 /** The access-order index also breaks ties when several keys are used in one millisecond. */
@@ -16,6 +18,8 @@ final class ImageStore {
     private final File dir;
     private final Predicate<byte[]> decodes;
     private final LinkedHashMap<String, File> files = new LinkedHashMap<>(64, .75f, true);
+    private final Map<String, Long> revisions = new HashMap<>();
+    private long revision;
     /** Photos from paired phones (PhoneImages), kept apart so neither store can evict or name the other's files. */
     final ImageStore phones;
 
@@ -37,6 +41,9 @@ final class ImageStore {
 
     synchronized int size(String key) { return (int) lookup(key).length(); }
 
+    /** Changes when an image is stored again under its key. 0 for one from before this start, -1 for none. */
+    synchronized long revision(String key) { return files.containsKey(key) ? revisions.getOrDefault(key, 0L) : -1L; }
+
     private File lookup(String key) {
         checkKey(key);
         File file = files.get(key);
@@ -57,6 +64,7 @@ final class ImageStore {
     synchronized void remove(String key) {
         checkKey(key);
         files.remove(key);
+        revisions.remove(key);
         new File(dir, key).delete();
     }
 
@@ -83,8 +91,10 @@ final class ImageStore {
                     throw evictionFailed;
                 }
                 files.remove(oldest);
+                revisions.remove(oldest);
             }
             files.put(key, dest);
+            revisions.put(key, ++revision);
         } catch (IOException e) { throw new Api.Failure(500, "store failed"); }
         finally { tmp.delete(); }
     }

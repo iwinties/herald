@@ -7,12 +7,15 @@ from collections.abc import Iterable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 import hashlib
+import logging
 import re
 import time
 
 from homeassistant.core import callback
 
 from . import adb_updater, pro
+
+_LOGGER = logging.getLogger(__name__)
 
 OPTION = "adb_remote"
 EVENT = "herald_adb_remote"
@@ -199,7 +202,8 @@ def eligible(box):
 
 
 @asynccontextmanager
-async def _maybe_suspend(box):
+async def paused(box):
+    """Free the ADB connection that the remote buttons hold. Some TVs, such as Fire TV, accept only one."""
     monitor = getattr(box, "adb_remote", None)
     if monitor is not None and hasattr(monitor, "suspend"):
         async with monitor.suspend():
@@ -238,7 +242,7 @@ async def inventory(dev):
 async def discover(box, port):
     if not eligible(box) or type(port) is not int or not 1 <= port <= 65535:
         return {}
-    async with _maybe_suspend(box):
+    async with paused(box):
         async with connection(box, box.entry.data["host"], port) as dev:
             return await inventory(dev)
 
@@ -392,7 +396,7 @@ async def detect_button(box, port: int, timeout_s: int = 20) -> DetectedButton:
     if not isinstance(data, dict) or data.get("screen_on") is not True:
         raise AdbRemoteDetectError("tv_screen_off")
     host = box.entry.data["host"]
-    async with _maybe_suspend(box):
+    async with paused(box):
         try:
             async with connection(box, host, port) as dev:
                 found = await inventory(dev)
@@ -831,6 +835,13 @@ class Monitor:
                     "key": slug,
                     "gesture": gesture,
                 })
+                # A button bound in Button actions also runs its tile or action (PLAN-20261224-quick-controls-more).
+                from . import remote_actions
+
+                try:
+                    remote_actions.dispatch_adb(box, slug, gesture)
+                except Exception:
+                    _LOGGER.warning("Herald on %s: an ADB button action failed", box.entry.title, exc_info=True)
 
         delay = 2
         while current():

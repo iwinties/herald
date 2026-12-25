@@ -97,6 +97,7 @@ if [[ $1 == build ]]; then
     tools/build.sh
     bash webos/receiver/build.sh
     bash tizen/receiver/build.sh
+    bash webos/installer/build.sh
     bash tizen/installer/build.sh --release-binaries
     mkdir "$stage/tv"
     cp out/herald.aab "$stage/$aab"

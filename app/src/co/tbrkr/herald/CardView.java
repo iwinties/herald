@@ -62,7 +62,7 @@ final class CardView extends FrameLayout {
     private final Runnable expirePreview = this::expirePreview;
     private final View backHint;
     private final LinearLayout buttons, copy, column, headerView;
-    private final boolean emptyPhotoHeaderView;
+    private final boolean emptyPhotoHeaderView, buttonsOnly;
     private final java.util.List<TextView> buttonCells = new java.util.ArrayList<>();
     private final java.util.List<Runnable> fontUpdates = new java.util.ArrayList<>();
     /** Texts with a clock or countdown (LiveText), and the title cells of a departure board. */
@@ -251,11 +251,12 @@ final class CardView extends FrameLayout {
     void attentionGlow(float value) { attentionGlow = value; decoration.invalidate(); }
 
     CardView(Context context, CardBoard.Entry e, int sw, int sh, String categoryName, ImageStore images, Runnable imageShown) {
-        this(context, e, sw, sh, categoryName, images, imageShown, false, 0);
+        this(context, e, e.appearance.fields, sw, sh, categoryName, images, imageShown, false, 0);
     }
 
-    CardView(Context context, CardBoard.Entry e, int sw, int sh, String categoryName, ImageStore images,
-            Runnable imageShown, boolean glance, int remaining) {
+    /** style: the entry's own, or that one without a face for a floating page. */
+    CardView(Context context, CardBoard.Entry e, Map<String, Object> style, int sw, int sh, String categoryName,
+            ImageStore images, Runnable imageShown, boolean glance, int remaining) {
         super(context);
         this.imageShown = imageShown;
         screenHeight = sh;
@@ -271,7 +272,7 @@ final class CardView extends FrameLayout {
         hasDismiss = spec.buttons.stream().anyMatch(button -> "dismiss".equals(button.get("action")));
         cameraCard = spec.video != null || spec.wall != null || (!spec.phoneReply && spec.image != null
                 && spec.buttons.stream().anyMatch(button -> "expand".equals(button.get("action"))));
-        Map<String, Object> s = LookMotif.applyStyleSync(e.appearance.fields);
+        Map<String, Object> s = LookMotif.applyStyleSync(style);
         cardStyle = s;
         placement = (String) s.get("placement");
         boolean startsFullscreen = "fullscreen".equals(placement);
@@ -625,15 +626,17 @@ final class CardView extends FrameLayout {
                 && live == null && e.monitor == null;
         boolean emptyWebHeader = CardFrame.shouldHideWebHeader(
                 spec.web != null, messageOnly, s.get("label"),
-                displayTitle, spec.message, spec.from, !spec.metrics.isEmpty(), !spec.buttons.isEmpty());
+                displayTitle, spec.message, spec.from, !spec.metrics.isEmpty());
+        // The text area then holds nothing but the buttons, and goes below the page.
+        buttonsOnly = emptyWebHeader && !spec.buttons.isEmpty();
         emptyPhotoHeaderView = photoCard && (glyph == null || messageOnly || emptyPhotoTitle)
                 && lines.getChildCount() == 0 && live == null && e.monitor == null;
-        if (emptyPhotoHeaderView) header.setVisibility(GONE);
+        if (emptyPhotoHeaderView || buttonsOnly) header.setVisibility(GONE);
         boolean suppressCompanionFrom = emptyPhotoTitle && spec.phoneReply && "Herald Companion".equals(spec.from);
         boolean hasFrom = !single && !spec.from.isEmpty() && !suppressCompanionFrom;
         boolean emptyPhotoCopy = photoOnly && emptyPhotoHeaderView && !hasFrom && spec.buttons.isEmpty();
         headerHidden = (cameraCard && ("none".equals(headerMode) || emptyCameraHeader))
-                || emptyWebHeader || emptyPhotoCopy;
+                || emptyWebHeader && !buttonsOnly || emptyPhotoCopy;
         briefHeader = cameraCard && "brief".equals(headerMode) && !headerHidden;
         overlayHeader = cameraCard && ("overlay".equals(headerMode) || briefHeader) && !headerHidden;
         floatingHint = (headerHidden || briefHeader) && e.monitor != null;
@@ -968,7 +971,7 @@ final class CardView extends FrameLayout {
                     cameraControls.addView(pauseHint, new LinearLayout.LayoutParams(-2, -2));
                 }
             } else {
-                boolean hasCopyText = !emptyPhotoHeaderView || (!single && !ticker && !spec.message.isEmpty())
+                boolean hasCopyText = !emptyPhotoHeaderView && !buttonsOnly || (!single && !ticker && !spec.message.isEmpty())
                         || hasFrom || (!single && !spec.metrics.isEmpty());
                 LinearLayout.LayoutParams row = new LinearLayout.LayoutParams(-1, -2);
                 row.topMargin = hasCopyText ? 2 * gap : 0;
@@ -976,8 +979,8 @@ final class CardView extends FrameLayout {
                 LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(-1, -2);
                 hintParams.topMargin = gap;
                 LinearLayout.LayoutParams pauseParams = new LinearLayout.LayoutParams(hintParams);
-                if (hasSurface && !"none".equals(illustration)) {
-                    // Keep the small remote hint legible over moving highlights.
+                if (hasSurface && !"none".equals(illustration) || buttonsOnly && opacityPct == 0) {
+                    // Keep the small remote hint legible over moving highlights, and below a page that floats over the TV.
                     GradientDrawable backing = new GradientDrawable();
                     backing.setColor(0xdc000000 | baseRgb);
                     backing.setCornerRadius(pad * .4f);
@@ -1023,8 +1026,9 @@ final class CardView extends FrameLayout {
             }
             column.addView(sideRow, new LinearLayout.LayoutParams(-1, -2));
         } else {
-            if (!headerHidden && !overlayHeader) column.addView(copy);
+            if (!headerHidden && !overlayHeader && !buttonsOnly) column.addView(copy);
             column.addView(media, new LinearLayout.LayoutParams(-1, compactMediaHeight));
+            if (buttonsOnly) column.addView(copy);
         }
         if (cameraControls != null && !overlayButtons) column.addView(cameraControls, new LinearLayout.LayoutParams(-1,-2));
         addView(column, new LayoutParams(-1,-2));
@@ -1638,10 +1642,10 @@ final class CardView extends FrameLayout {
                 if (sideRow.getParent() == null) column.addView(sideRow, 0, new LinearLayout.LayoutParams(-1, -2));
                 media.invalidateOutline();
             } else if (CardFrame.shouldAttachCopyOnToggle(headerHidden, false, false)) {
-                column.addView(copy, 0, new LinearLayout.LayoutParams(-1, -2));
+                column.addView(copy, buttonsOnly ? -1 : 0, new LinearLayout.LayoutParams(-1, -2));
             }
         }
-        if (!cameraCard && emptyPhotoHeaderView) headerView.setVisibility(GONE);
+        if (!cameraCard && (emptyPhotoHeaderView || buttonsOnly)) headerView.setVisibility(GONE);
         if (!cameraCard && caption.getText().length() == 0) caption.setVisibility(GONE);
         picture.setScaleType(!full && (cropMedia || sideImage)
                 ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
@@ -1706,13 +1710,24 @@ final class CardView extends FrameLayout {
 
     private void fitWebPage() {
         compactMediaHeight = webPage.height();
-        media.setLayoutParams(new LinearLayout.LayoutParams(-1, compactMediaHeight));
+        if (!full) media.setLayoutParams(new LinearLayout.LayoutParams(-1, compactMediaHeight));
         if (onGeometryChanged != null) onGeometryChanged.run();
     }
 
+    /** Whether a web card has nothing but its page and buttons. Those start with the page. */
+    static boolean bareWeb(CardSpec spec, Map<String, Object> style, int remaining) {
+        return remaining == 0 && CardFrame.shouldHideWebHeader(spec.web != null,
+                "ticker".equals(style.get("text_animation")) && spec.title.trim().isEmpty(), style.get("label"),
+                spec.title, spec.message, spec.from, !spec.metrics.isEmpty());
+    }
+
+    WebPage webPage() { return webPage; }
+
     boolean hasWebPage() { return webPage != null; }
 
-    void liveWebPage(boolean on) { if (webPage != null) webPage.live(on); }
+    boolean hasLiveWebPage() { return webPage != null && webPage.live(); }
+
+    void liveWebPage(boolean on, java.util.function.BooleanSupplier stopped) { if (webPage != null) webPage.live(on, stopped); }
 
     void freezeWebPage() { if (webPage != null) webPage.freeze(); }
 

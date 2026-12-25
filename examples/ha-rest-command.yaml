@@ -1,9 +1,9 @@
 # Home Assistant rest_command cannot pin Herald's self-signed certificate. With
 # verify_ssl: false a different device on the network could receive the token.
-# The recommended Herald integration (HACS) pins the box certificate at pairing.
+# The recommended Herald integration (Marketplace or HACS) pins the TV’s certificate at pairing.
 # Merge under rest_command in configuration.yaml. Set herald_token privately in
 # secrets.yaml to the COMPLETE Authorization header value (Bearer, space, token).
-# Replace 192.0.2.10 with your box address.
+# Replace 192.0.2.10 with your TV’s address.
 rest_command:
   show_card:
     verify_ssl: false

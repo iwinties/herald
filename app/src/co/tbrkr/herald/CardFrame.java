@@ -14,6 +14,16 @@ final class CardFrame {
         return new int[]{side, Math.max(spread - offset, glow), side, Math.max(spread + offset, glow)};
     }
 
+    /**
+     * How a nine-patch with corners of `border` and one flat pixel between them covers `length` pixels on one axis:
+     * {from, to, at, end} for the start, the flat run and the end. Without room for whole corners they are cut in the
+     * middle, so a corner is never scaled.
+     */
+    static int[][] patches(int border, int length) {
+        int start = Math.min(border, length / 2), end = Math.min(border, length - start), size = 2 * border + 1;
+        return new int[][]{{0, start, 0, start}, {border, border + 1, start, length - end}, {size - end, size, length - end, length}};
+    }
+
     static int[][] place(String placement, int screenW, int screenH, int[][] contentSizes,
             boolean[] fullWidth, int gap, int[][] insets) {
         return place(placement, screenW, screenH, contentSizes, fullWidth, gap, insets,
@@ -65,13 +75,13 @@ final class CardFrame {
     }
 
     static boolean shouldHideWebHeader(boolean hasWeb, boolean messageOnly, Object labelMode,
-            String title, String message, String from, boolean hasMetrics, boolean hasButtons) {
+            String title, String message, String from, boolean hasMetrics) {
         return hasWeb
                 && (messageOnly || !"category".equals(labelMode))
                 && (title == null || title.trim().isEmpty())
                 && (message == null || message.trim().isEmpty())
                 && (from == null || from.trim().isEmpty())
-                && !hasMetrics && !hasButtons;
+                && !hasMetrics;
     }
 
     static boolean shouldAttachCopyOnToggle(boolean headerHidden, boolean expanded, boolean sideImage) {

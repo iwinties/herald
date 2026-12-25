@@ -80,7 +80,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class HeraldService extends Service implements Backend {
     static final String TAG = "Herald";
-    static final String VERSION = "0.12.0";
+    static final String VERSION = "0.13.0";
     /** Name prefix of a voice note's temporary file in getCacheDir(). */
     static final String VOICE_PREFIX = "voice-";
     static final int RATE = 22050;
@@ -929,6 +929,11 @@ public class HeraldService extends Service implements Backend {
 
     @Override public boolean webViewAvailable() { return inspectWebView().available; }
 
+    @Override public int webPages() {
+        Overlay shown = overlay;
+        return !webViewAvailable() ? 0 : shown == null ? 1 : shown.webPages();
+    }
+
     @Override public Map<String, Object> diagnostics() {
         MediaDiagnostics diag = mediaDiagnostics;
         return diag == null ? null : diag.snapshot();
@@ -1107,6 +1112,32 @@ public class HeraldService extends Service implements Backend {
             catch (RuntimeException unreadable) { Log.w(TAG, "remote keys: ignoring an unreadable stored list"); }
         }
         remoteKeySet = new RemoteKeySet(revision, keys);
+        String labels = getSharedPreferences("remote_key_labels", MODE_PRIVATE).getString("labels", null);
+        if (labels != null) {
+            try { remoteKeyLabels = RemoteKeyLabels.parse(Json.parseValue(labels)); }
+            catch (RuntimeException unreadable) { Log.w(TAG, "remote key labels: ignoring unreadable stored labels"); }
+        }
+    }
+
+    /** What Home Assistant runs per key and gesture. Text for the Remote keys screen, kept apart from the keys. */
+    private volatile Map<String, Map<String, String>> remoteKeyLabels = java.util.Collections.emptyMap();
+
+    Map<String, Map<String, String>> storedRemoteKeyLabels() { return remoteKeyLabels; }
+
+    @Override public Map<String, Object> remoteKeyLabels() { return Json.fields("labels", remoteKeyLabels); }
+
+    @Override public Map<String, Object> putRemoteKeyLabels(Map<String, Object> body) {
+        Map<String, Map<String, String>> next = RemoteKeyLabels.parse(body);
+        Map<String, Object> document = Json.fields("labels", next);
+        synchronized (remoteKeyLock) {
+            if (!next.equals(remoteKeyLabels)) {
+                boolean saved = getSharedPreferences("remote_key_labels", MODE_PRIVATE).edit()
+                        .putString("labels", Json.stringify(document)).commit();
+                if (!saved) throw new Api.Failure(500, "store failed");
+                remoteKeyLabels = next;
+            }
+        }
+        return document;
     }
 
     List<RemoteKeys.Mapping> storedRemoteKeys() { return remoteKeySet.keys; }
@@ -1422,6 +1453,11 @@ public class HeraldService extends Service implements Backend {
         if (!prefs.edit().putString("auth", json).commit()) throw new Api.Failure(500, "credential store failed");
     }
 
+    // Android keeps the order of apply() and commit(), so this never replaces a newer persistAuth().
+    @Override public void persistAuthLater(String json) {
+        prefs.edit().putString("auth", json).apply();
+    }
+
     @Override public long clipSize(String key) {
         return clips.size(key);
     }
@@ -1496,12 +1532,14 @@ public class HeraldService extends Service implements Backend {
         interruptShowcase();
         recordUsageFeature("tts_announce");
         synchronized (overlay.cards) {
-            String silence = overlay.cards.audioSilenceReason(spec.urgent);
-            if (silence != null) throw new Api.Failure(409, silence);
             synchronized (enqueue) {
-            final Admission[] checked = new Admission[1];
-            return requestIds.admit(spec.requestId, () -> checked[0] = new Admission(spec),
-                    () -> !running || queue.full(), id -> queueSpeech(checked[0], id, null, -1));
+                final Admission[] checked = new Admission[1];
+                // A repeated request gets its first answer, also when the TV is silent by now.
+                return requestIds.admit(spec.requestId, () -> {
+                    String silence = overlay.cards.audioSilenceReason(spec.urgent);
+                    if (silence != null) throw new Api.Failure(409, silence);
+                    checked[0] = new Admission(spec);
+                }, () -> !running || queue.full(), id -> queueSpeech(checked[0], id, null, -1));
             }
         }
     }

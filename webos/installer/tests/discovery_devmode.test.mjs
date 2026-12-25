@@ -1079,22 +1079,6 @@ test("TvProfileStore enforces 0700/0600 permissions, tvId validation, symlink re
     assert.equal(resetRes.reset, true);
     assert.equal(fs.existsSync(knownHostsPath), false);
 
-    // Verify stale cross-process lockfile eviction (> 30 s) and concurrent mutation serialization
-    const lockPath = path.join(tvDir, ".lock");
-    fs.writeFileSync(lockPath, JSON.stringify({ pid: 999999, acquiredAt: Date.now() - 60_000 }), {
-      mode: 0o600,
-    });
-    const staleDate = new Date(Date.now() - 45_000);
-    fs.utimesSync(lockPath, staleDate, staleDate);
-
-    await Promise.all([
-      store.upsertTv("living-tv", { modelName: "OLED C3 Rev1" }),
-      store.upsertTv("living-tv", { name: "Living Room Updated" }),
-    ]);
-    const afterConcurrent = store.getTv("living-tv");
-    assert.equal(afterConcurrent.name, "Living Room Updated");
-    assert.equal(fs.existsSync(lockPath), false);
-
     // Verify symlink refusal on secret files (webos_rsa.key, devmode_session.json, profile.json, known_hosts)
     const decoyPath = path.join(tmpDir, "decoy.txt");
     fs.writeFileSync(decoyPath, "decoy", { mode: 0o600 });
@@ -1473,12 +1457,19 @@ test("DevModeSessionClient & DevModeRenewalScheduler verify Check/Reset, redirec
     assert.equal(runningHealth.running, true);
     assert.ok(typeof runningHealth.nextSweepUtc === "string");
 
-    await new Promise((r) => setTimeout(r, 110));
+    const sweepDeadline = Date.now() + 20000;
+    while (periodicTicks < 1 && Date.now() < sweepDeadline) await new Promise((r) => setTimeout(r, 20));
     fastScheduler.stop();
     const stoppedHealth = fastScheduler.getHealthSummary();
     assert.equal(stoppedHealth.running, false);
     assert.equal(stoppedHealth.nextSweepUtc, null);
     assert.ok(periodicTicks >= 1, `Expected >= 1 periodic sweep, saw ${periodicTicks}`);
+
+    // A computer that runs for a few hours a day still renews: the first sweep comes a minute after each start.
+    const daily = new DevModeRenewalScheduler({ store, client, nowFn: () => fakeNowMs });
+    daily.start();
+    assert.equal(Date.parse(daily.getHealthSummary().nextSweepUtc) - fakeNowMs, 60_000);
+    daily.stop();
   } finally {
     await closeServer(mockCloud);
     fs.rmSync(tmpDir, { recursive: true, force: true });

@@ -1,5 +1,8 @@
 package co.tbrkr.herald;
 
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -10,13 +13,27 @@ final class WebRules {
     static final int[] MEASURE_AT_MS = {100, 400, 1000, 2000, 3000, 5000, 8000, 12000, 20000, 30000};
 
     static final String HEIGHT_SCRIPT =
-            "(function(){var b=document.body,e=document.documentElement;if(!b||!e)return 0;"
-            + "var h=Math.max(b.scrollHeight,e.scrollHeight);"
-            + "var c=b.lastElementChild;"
-            + "if(c){var r=c.getBoundingClientRect();var pb=parseFloat(getComputedStyle(b).paddingBottom)||0;"
-            + "if(r.bottom>0){var content=Math.ceil(r.bottom+pb);"
-            + "h=(h<=window.innerHeight+2)?content:Math.max(h,content);}}"
-            + "return Math.ceil(h);})()";
+            "(function(){var b=document.body,e=document.documentElement;if(!b||!e)return 0;var h=Math.max(b.scrollHeight,e."
+            + "scrollHeight);var g=document.createRange();g.selectNodeContents(b);var m=g.getBoundingClientRect().bottom;if(m"
+            + ">0){var p=function(x,k){return parseFloat(getComputedStyle(x)[k])||0},s=p(b,'paddingBottom')+p(b,'borderBottom"
+            + "Width')+p(b,'marginBottom'),c=b;while(c){c=c.lastElementChild;while(c&&!c.getClientRects().length)c=c.previous"
+            + "ElementSibling;if(c)s+=Math.max(0,p(c,'marginBottom'))}var t=Math.ceil(Math.max(m,Math.min(e.getBoundingClient"
+            + "Rect().bottom,m+s)));h=(h<=window.innerHeight+2)?t:Math.max(h,t);}return Math.ceil(h);})()";
+
+    /** 1 when the page itself says that it is see-through. A page without a background says nothing: it counts on white. */
+    static final String SEE_THROUGH_SCRIPT =
+            "(function(){try{var d=document,e=[d.documentElement,d.body],i,j,k,r,s,"
+            + "t=function(c){return /^transparent$|^rgba\\(.*,\\s*0\\)$/.test(c)};if(!e[1])return 0;"
+            + "for(i=0;i<2;i++){s=getComputedStyle(e[i]);if(!t(s.backgroundColor)||s.backgroundImage!=='none')return 0}"
+            + "for(i=0;i<2;i++)if(t(e[i].style.backgroundColor))return 1;"
+            + "for(j=0;j<d.styleSheets.length;j++){try{r=d.styleSheets[j].cssRules}catch(x){continue}"
+            + "for(k=0;r&&k<r.length;k++){s=r[k];if(s.type===1&&t(s.style.backgroundColor)"
+            + "&&/(^|,)\\s*(:root|html|body)\\s*(,|$)/i.test(s.selectorText))return 1}}return 0}catch(x){return 0}})()";
+
+    /** What a floating card has instead of a face. */
+    static final Map<String, Object> FLOATING = java.util.Collections.unmodifiableMap(Json.fields("opacity", 0,
+            "border", "none", "shadow", "none", "glow", "none", "accent_style", "none", "surface", "flat", "blur", "none",
+            "motif", "none", "frame_accent", "none", "background_effect", "none", "pattern", "none", "stripe", "none"));
 
     private static final Cidr[] PRIVATE = {
             Cidr.parse("0.0.0.0/8"), Cidr.parse("10.0.0.0/8"), Cidr.parse("172.16.0.0/12"), Cidr.parse("192.168.0.0/16"),
@@ -106,10 +123,28 @@ final class WebRules {
         }
     }
 
-    /** The position of the web card that arrived last, or -1. */
-    static long live(Iterable<Long> positions) {
-        long last = -1;
-        for (long position : positions) last = Math.max(last, position);
-        return last;
+    /** The positions of the cards with a live page: the ones that arrived last, newest first. */
+    static List<Long> live(Collection<Long> positions, int limit) {
+        List<Long> newest = new ArrayList<>(positions);
+        newest.sort(java.util.Collections.reverseOrder());
+        return newest.subList(0, Math.min(limit, newest.size()));
+    }
+
+    /** How many pages a box with this much memory keeps live. 0: unknown. */
+    static int pageLimit(long totalMb) { return totalMb >= 1600 ? 3 : 1; }
+
+    /** The limit after a page stopped while this many were live. */
+    static int limitAfterStop(int live, int limit) { return live > 1 ? 1 : limit; }
+
+    /** Whether a card has no face of its own. bare: nothing but a page and buttons. */
+    static boolean floats(boolean bare, boolean shown, boolean seeThrough, boolean expanded, boolean asked) {
+        return bare && shown && seeThrough && !expanded && !asked;
+    }
+
+    /** Whether the request itself says what the card's face looks like. */
+    static boolean faceAsked(CardSpec spec) {
+        if (spec.requestedLook != null || spec.requestedStyle.containsKey("background")
+                || spec.requestedStyle.containsKey("border_color")) return true;
+        return !java.util.Collections.disjoint(spec.requestedStyle.keySet(), FLOATING.keySet());
     }
 }

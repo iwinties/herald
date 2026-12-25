@@ -102,7 +102,7 @@ final class PanelState {
 
     static void validateRow(Map<String,Object> r, String id, int generation) {
         closed(r, "id text icon color position visibility kind source variant icon_animation badge tile_size on_color lit sublabel "
-                + "indicator order look style state meter button");
+                + "indicator order look style state meter button picture graph");
         if (!id.startsWith("qp_" + generation + "_") || !scoped(id)
                 || r.containsKey("id") && !id.equals(r.get("id"))
                 || !"quick_controls".equals(r.get("source")) || !"on_demand".equals(r.get("visibility"))
@@ -115,7 +115,7 @@ final class PanelState {
     private Map<String,Object> display(Object raw) {
         Map<String,Object> patch = CardSpec.object(raw, "panel");
         closed(patch, "chip_layouts chip_docks chip_dock_titles chip_dock_clocks chip_dock_colors chip_dock_opacities "
-                + "chip_dock_transitions hud_idle_timeout chip_max_visible");
+                + "chip_dock_transitions chip_grid_rows hud_idle_timeout chip_max_visible");
         String position = null;
         for (String k : patch.keySet()) {
             if (k.equals("hud_idle_timeout") || k.equals("chip_max_visible")) { number(patch, k, 0); continue; }

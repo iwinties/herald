@@ -23,6 +23,11 @@
     return fetch(relPath, Object.assign({}, options, { headers }));
   }
 
+  const ROTATION_WARNING = "The author certificate of this profile has expired or cannot be read.\n\n" +
+    "Herald on your TV only accepts updates signed with that certificate. With a new one you have to remove Herald " +
+    "from the TV first, which erases its pairings, settings and original Free limits.\n\n" +
+    "If you have a backup ZIP with a valid certificate, choose Cancel and import it. Create a new certificate?";
+
   async function apiJson(relPath, method = "GET", body = null) {
     const opts = { method, headers: {} };
     if (body !== null) {
@@ -32,7 +37,7 @@
     const resp = await apiFetch(relPath, opts);
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
-      throw new Error(data.error || `HTTP ${resp.status}`);
+      throw Object.assign(new Error(data.error || `HTTP ${resp.status}`), { code: data.code });
     }
     return data;
   }
@@ -170,9 +175,12 @@
 
     const st = match.status;
     const p = match.profile;
+    const expires = [p.authorNotAfterUtc, p.distributorNotAfterUtc].map((v) => Date.parse(v)).filter(Number.isFinite);
+    const day = expires.length ? new Date(Math.min(...expires)).toLocaleDateString(undefined, { dateStyle: "medium" }) : "";
     box.classList.add(st === "Valid" ? "ok" : (st === "Expired" ? "err" : "warn"));
     box.innerHTML = `<strong>Profile '${escapeHtml(p.name)}' — ${escapeHtml(st)}</strong>
-      <p class="muted">Covers ${(p.duids || []).length}/50 TVs (${escapeHtml((p.duids || []).join(", "))}) · Expires ${escapeHtml(p.distributorNotAfterUtc || "")}</p>`;
+      <p class="muted">Covers ${(p.duids || []).length}/50 TVs (${escapeHtml((p.duids || []).join(", "))})${day ? ` · Expires ${escapeHtml(day)}` : ""}</p>
+      ${st === "Expired" || st === "ExpiringSoon" ? "<p>Sign in with your Samsung account again to renew it.</p>" : ""}`;
   }
 
   async function onScan() {
@@ -254,9 +262,14 @@
     }
   }
 
-  async function completeOAuth(useCaptured) {
+  // Without a pasted address, use the sign-in the installer caught itself.
+  async function completeOAuth(useCaptured = !$("callbackInput").value.trim(), allowAuthorRotation = false) {
     const manualIp = $("manualIp").value.trim();
     const tvIp = manualIp || state.selectedTv?.ip || null;
+    if (!tvIp) {
+      $("oauthStatusMsg").textContent = "Select your TV in step 1, then choose Provision Certificate.";
+      return;
+    }
     const duid = (state.selectedTv && state.selectedTv.ip === tvIp) ? (state.selectedTv.duid || null) : null;
     const body = {
       profile: ($("profileName").value || "default").trim(),
@@ -268,6 +281,7 @@
       flowId: state.oauthFlowId,
       useCaptured,
       callbackInput: useCaptured ? null : $("callbackInput").value.trim(),
+      allowAuthorRotation,
     };
     $("oauthCompleteBtn").disabled = true;
     try {
@@ -276,6 +290,9 @@
       $("oauthStatusMsg").textContent = `Certificate profile '${res.profile.name}' ready (${res.status}) covering ${res.profile.duids.length}/50 TVs.`;
       await refreshCerts();
     } catch (err) {
+      if (err.code === "author_rotation_required" && !allowAuthorRotation && confirm(ROTATION_WARNING)) {
+        return completeOAuth(useCaptured, true);
+      }
       $("oauthStatusMsg").textContent = `Certificate provisioning failed: ${err.message}`;
     } finally {
       $("oauthCompleteBtn").disabled = false;
@@ -553,7 +570,7 @@
     $("scanBtn").addEventListener("click", onScan);
     $("probeBtn").addEventListener("click", onProbe);
     $("oauthStartBtn").addEventListener("click", () => onOAuthStart().catch((e) => alert(e.message)));
-    $("oauthCompleteBtn").addEventListener("click", () => completeOAuth(false));
+    $("oauthCompleteBtn").addEventListener("click", () => completeOAuth());
     $("refreshCertsBtn").addEventListener("click", () => refreshCerts().catch((e) => alert(e.message)));
     $("exportCertBtn").addEventListener("click", async () => {
       const profile = ($("profileName").value || "default").trim();

@@ -22,6 +22,7 @@ const DEFAULT_INTERVAL_MS = 86_400_000; // 24 hours
 const MIN_INTERVAL_MS = 3_600_000; // 1 hour
 const MAX_INTERVAL_MS = 604_800_000; // 168 hours (7 days)
 const DEFAULT_MAX_JITTER_MS = 300_000; // 5 minutes
+const FIRST_SWEEP_MS = 60_000;
 const LOW_REMAINING_THRESHOLD_SECONDS = 172_800; // 48 hours
 
 function createCodedError(code, message) {
@@ -636,12 +637,12 @@ export class DevModeRenewalScheduler {
     return run;
   }
 
-  _scheduleNext(gen = this._generation) {
+  _scheduleNext(gen = this._generation, first = false) {
     if (!this._running || gen !== this._generation) {
       return;
     }
     const jitter = this._maxJitterMs > 0 ? crypto.randomInt(0, this._maxJitterMs + 1) : 0;
-    const delayMs = this._intervalMs + jitter;
+    const delayMs = first ? Math.min(FIRST_SWEEP_MS, this._intervalMs) : this._intervalMs + jitter;
     this._nextSweepUtc = new Date(this._nowFn() + delayMs).toISOString();
 
     this._timer = setTimeout(async () => {
@@ -666,7 +667,9 @@ export class DevModeRenewalScheduler {
     }
     this._running = true;
     this._generation += 1;
-    this._scheduleNext(this._generation);
+    // A computer that is on for only a few hours a day never reaches the interval. The first sweep
+    // renews only the TVs that are due, so a restart asks LG for nothing new.
+    this._scheduleNext(this._generation, true);
   }
 
   stop() {

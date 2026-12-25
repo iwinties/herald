@@ -34,7 +34,7 @@ Send this to `herald/<TV ID>/cmd/card`:
 
 **Turn retain off.** Herald ignores retained messages, so an old doorbell card can’t come back when the TV reconnects. If retain is on, nothing shows and you get no error.
 
-If the card still doesn’t show, subscribe to `herald/<TV ID>/result` and send it again. `"ok":true` means Herald accepted the card. Otherwise `error` says what is wrong. Herald can’t turn the TV on, so test with the screen on.
+If the card still doesn’t show, subscribe to `herald/<TV ID>/result` and send it again. `"ok":true` means Herald accepted the card. Otherwise `error` says what is wrong. Test with the screen on. Later you can add `"wake": true` to a card so an Android TV or Fire TV turns its screen on.
 
 For plain text without JSON, send the words to `herald/<TV ID>/cmd/notify`:
 
@@ -231,7 +231,7 @@ Two ready-made integrations can’t reach Herald, because their ports are fixed.
 | [Quick Controls](QUICK_CONTROLS.md) and [saved panels](QUICK_CONTROLS.md#saved-panels) | Needs the Home Assistant integration. Over MQTT you can show [single chips](MQTT.md#commands). |
 | One reply across TVs | Needs Home Assistant and Pro. Over MQTT, let your hub send `cmd/clear` to the other TVs after a reply. |
 | The green check after a button press | Needs a paired HTTPS client. |
-| Home Assistant cameras and WebRTC | Use the camera’s own RTSP or HLS address. |
+| Home Assistant cameras and WebRTC | Use the camera’s own RTSP, HLS, WHEP, MJPEG or snapshot address. |
 | Opening apps and controlling playback | Needs Home Assistant or the HTTPS API, and Pro. |
 
 [All MQTT topics and limits](MQTT.md) · [All card fields](API.md) · [Examples to copy](EXAMPLES.md)

@@ -17,14 +17,14 @@ import java.net.URL;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Zero-video-decoder player for MJPEG streams (multipart/x-mixed-replace) and snapshot-polling
- * camera URLs (PLAN-20261207-camera-reliability). Applies backpressure (never decodes or queues a
- * new bitmap while one is waiting to paint on the main thread), caps decode dimensions and frame
- * rate per target size, and strips Basic Auth credentials on cross-origin redirects.
+ * camera URLs (PLAN-20261207-camera-reliability). One thread always drains a stream and a second one
+ * decodes its newest frame, so a slow decoder shows fewer frames, not older ones. Applies backpressure
+ * (never decodes or queues a new bitmap while one is waiting to paint on the main thread), caps decode
+ * dimensions and frame rate per target size, and strips Basic Auth credentials on cross-origin redirects.
  */
 final class MjpegPlayer {
     interface Surface {
@@ -57,7 +57,7 @@ final class MjpegPlayer {
     private final Surface surface;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final AtomicLong frameCount = new AtomicLong();
-    private final AtomicBoolean paintPending = new AtomicBoolean();
+    private final NewestFrame newest = new NewestFrame();
     private ImageView imageView;
     private volatile boolean stopped;
     private volatile HttpURLConnection active;
@@ -145,7 +145,11 @@ final class MjpegPlayer {
                 main.postDelayed(this, 1000);
             }
         };
-        worker = new Thread(() -> runLoop(existing, existingContentType), "herald-mjpeg-" + id);
+        active = existing; // release() closes it even when the worker never gets to run
+        worker = new Thread(() -> {
+            try { runLoop(existing, existingContentType); }
+            finally { newest.close(); }
+        }, "herald-mjpeg-" + id);
         worker.setDaemon(true);
         worker.start();
     }
@@ -166,6 +170,7 @@ final class MjpegPlayer {
         Thread t = worker;
         worker = null;
         if (t != null) t.interrupt();
+        newest.close();
         ImageView v = imageView;
         imageView = null;
         if (v != null && v.getParent() instanceof ViewGroup) ((ViewGroup) v.getParent()).removeView(v);
@@ -182,15 +187,11 @@ final class MjpegPlayer {
         Throwable lastError = null;
         boolean httpStatusError = false;
         boolean ended = false;
+        Thread decoder = null;
         for (int attempt = 0; attempt < 2 && !stopped; attempt++) {
             try {
                 if (conn == null) {
-                    conn = openFollowingSafeRedirects(rawUrl, headers, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, c -> {
-                        active = c;
-                        if (stopped) {
-                            try { c.disconnect(); } catch (RuntimeException ignored) {}
-                        }
-                    });
+                    conn = openFollowingSafeRedirects(rawUrl, headers, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, this::opening);
                     int code = conn.getResponseCode();
                     if (code < 200 || code >= 300) {
                         httpStatusError = true;
@@ -210,8 +211,12 @@ final class MjpegPlayer {
                         List<byte[]> frames = parser.feed(buf, n);
                         if (!frames.isEmpty()) {
                             attempt = 0;
-                            // Paint only the newest frame; drop frames while UI is still painting or under fps cap.
-                            presentBytes(frames.get(frames.size() - 1), false);
+                            newest.offer(frames.get(frames.size() - 1));
+                            if (decoder == null) {
+                                decoder = new Thread(this::decodeLoop, "herald-mjpeg-decode-" + id);
+                                decoder.setDaemon(true);
+                                decoder.start();
+                            }
                         }
                     }
                 }
@@ -228,9 +233,30 @@ final class MjpegPlayer {
                 if (active == conn) active = null;
                 conn = null;
                 contentType = null;
+                newest.drain(); // the last frame comes before a reconnect or a failure
             }
         }
         if (!stopped) failOnMain(lastError, httpStatusError, ended);
+    }
+
+    /** Lets release() close a connection that is being opened. A player released before that never connects. */
+    private void opening(HttpURLConnection conn) {
+        active = conn;
+        if (stopped) throw new IllegalStateException("released");
+    }
+
+    private void decodeLoop() {
+        try {
+            for (byte[] frame; (frame = newest.take()) != null; ) {
+                try {
+                    presentBytes(frame, false);
+                } catch (RuntimeException | OutOfMemoryError unreadable) { // The next picture may be smaller or find room.
+                    if (!stopped) Log.w("Herald", "mjpeg " + id + ": " + unreadable.getMessage());
+                }
+            }
+        } catch (InterruptedException released) {
+            // The player ended.
+        }
     }
 
     private void pollSnapshots(HttpURLConnection first) {
@@ -243,12 +269,7 @@ final class MjpegPlayer {
             long started = SystemClock.elapsedRealtime();
             try {
                 if (conn == null) {
-                    conn = openFollowingSafeRedirects(rawUrl, headers, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, c -> {
-                        active = c;
-                        if (stopped) {
-                            try { c.disconnect(); } catch (RuntimeException ignored) {}
-                        }
-                    });
+                    conn = openFollowingSafeRedirects(rawUrl, headers, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, this::opening);
                     int code = conn.getResponseCode();
                     if (code < 200 || code >= 300) {
                         httpStatusError = true;
@@ -290,11 +311,8 @@ final class MjpegPlayer {
 
     private boolean presentBytes(byte[] bytes, boolean forceDecode) {
         long now = SystemClock.elapsedRealtime();
-        if (!forceDecode) {
-            // Backpressure: skip decode/allocation if a previous frame is still waiting to paint or fps cap active.
-            if (paintPending.get()) return true;
-            if (lastDecodeMs > 0 && minFrameMs > 0 && now - lastDecodeMs < minFrameMs) return true;
-        }
+        // Under the fps cap a frame is dropped, not kept for later: the next one is newer.
+        if (!forceDecode && lastDecodeMs > 0 && minFrameMs > 0 && now - lastDecodeMs < minFrameMs) return true;
         Bitmap bmp = decodeCapped(bytes, maxDecodeDim);
         if (bmp == null) return false;
         lastDecodeMs = now;
@@ -305,9 +323,9 @@ final class MjpegPlayer {
             thumb = scaleThumb(bmp, 480);
         }
         Bitmap stillFrame = thumb;
-        paintPending.set(true);
+        newest.painting(true);
         main.post(() -> {
-            paintPending.set(false);
+            newest.painting(false);
             if (stopped || !state.owns(generation) || imageView == null) return;
             imageView.setImageBitmap(bmp);
             int w = bmp.getWidth(), h = bmp.getHeight();

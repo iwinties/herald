@@ -26,6 +26,43 @@ final class SurfacePattern extends GradientDrawable {
     private boolean motifFocused;
     private LookMotif.LiveLevel motifLevel = LookMotif.LiveLevel.idleDefault();
     private LookMotif.MotionPose motifPartPose;
+    private TilePicture picture;
+    private boolean pictureOff;
+    private Graph graph;
+    private int strokeWidth, strokeColor;
+    private Paint borderPaint;
+
+    /** A picture that takes the place of every fill. Corners and border stay the tile's own. */
+    void setPicture(TilePicture value) {
+        picture = value;
+        if (value != null && bounds == null) bounds = new RectF();
+        invalidateSelf();
+    }
+
+    void setPictureOff(boolean off) {
+        if (pictureOff == off) return;
+        pictureOff = off;
+        if (picture != null) invalidateSelf();
+    }
+
+    /** A graph above the fill or picture and below the tile's text. */
+    void setGraph(java.util.List<?> points, float lineWidth) {
+        graph = new Graph(points, lineWidth, graph == null ? 0xffffffff : graph.ink);
+        if (bounds == null) bounds = new RectF();
+        invalidateSelf();
+    }
+
+    void setGraphInk(int argb) {
+        if (graph == null || graph.ink == argb) return;
+        graph.ink = argb;
+        invalidateSelf();
+    }
+
+    @Override public void setStroke(int width, int color) {
+        strokeWidth = width;
+        strokeColor = color;
+        super.setStroke(width, color);
+    }
 
     void setMotifPartPose(LookMotif.MotionPose pose) {
         if (motifPartPose == pose) return;
@@ -111,6 +148,32 @@ final class SurfacePattern extends GradientDrawable {
     void restoreChipDetails() { stateFill = false; }
 
     @Override public void draw(Canvas canvas) {
+        if (picture != null && !getBounds().isEmpty()) drawPicture(canvas);
+        else drawSurface(canvas);
+        if (graph != null && !getBounds().isEmpty()) {
+            bounds.set(getBounds());
+            bounds.inset(strokeWidth, strokeWidth);
+            graph.draw(canvas, getBounds(), bounds, Math.max(0f, getCornerRadius() - strokeWidth), getAlpha());
+        }
+    }
+
+    private void drawPicture(Canvas canvas) {
+        bounds.set(getBounds());
+        // GradientDrawable puts its fill and border on this same rectangle.
+        bounds.inset(strokeWidth / 2f, strokeWidth / 2f);
+        float radius = Math.min(getCornerRadius(), Math.min(bounds.width(), bounds.height()) / 2f);
+        picture.drawBackground(canvas, bounds, radius, pictureOff, getAlpha());
+        if (strokeWidth <= 0) return;
+        if (borderPaint == null) {
+            borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            borderPaint.setStyle(Paint.Style.STROKE);
+        }
+        borderPaint.setStrokeWidth(strokeWidth);
+        borderPaint.setColor(Style.scaleAlpha(strokeColor, getAlpha()));
+        canvas.drawRoundRect(bounds, radius, radius, borderPaint);
+    }
+
+    private void drawSurface(Canvas canvas) {
         if (motifSurface != null && motifStyle != null && motifCanvas != null) {
             android.graphics.Rect b = getBounds();
             if (b.isEmpty()) return;
@@ -133,6 +196,56 @@ final class SurfacePattern extends GradientDrawable {
         if (light != null && light.paintVisible()) {
             bounds.set(getBounds());
             light.draw(canvas, bounds, getCornerRadius(), getAlpha());
+        }
+    }
+
+    /** The line of a tile's graph and the area below it. The paths are kept until the points or the size change. */
+    private static final class Graph {
+        private final java.util.List<?> points;
+        private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG), area = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path lines = new Path(), areas = new Path(), clip = new Path();
+        private int ink, width = -1, height = -1;
+
+        Graph(java.util.List<?> points, float lineWidth, int ink) {
+            this.points = points;
+            this.ink = ink;
+            line.setStyle(Paint.Style.STROKE);
+            line.setStrokeWidth(lineWidth);
+            line.setStrokeCap(Paint.Cap.ROUND);
+            line.setStrokeJoin(Paint.Join.ROUND);
+        }
+
+        void draw(Canvas canvas, android.graphics.Rect tile, RectF inside, float radius, int alpha) {
+            if (width != tile.width() || height != tile.height()) {
+                width = tile.width();
+                height = tile.height();
+                lines.rewind();
+                areas.rewind();
+                for (float[] run : TileMedia.runs(points, width, height)) {
+                    lines.moveTo(run[0], run[1]);
+                    areas.moveTo(run[0], height);
+                    areas.lineTo(run[0], run[1]);
+                    // A single point still needs a segment, or there is nothing to put the round ends on.
+                    if (run.length == 2) lines.lineTo(run[0] + .01f, run[1]);
+                    for (int i = 2; i < run.length; i += 2) {
+                        lines.lineTo(run[i], run[i + 1]);
+                        areas.lineTo(run[i], run[i + 1]);
+                    }
+                    areas.lineTo(run[run.length - 2], height);
+                    areas.close();
+                }
+            }
+            int save = canvas.save();
+            clip.rewind();
+            clip.addRoundRect(inside, radius, radius, Path.Direction.CW);
+            canvas.clipPath(clip);
+            canvas.translate(tile.left, tile.top);
+            int opaque = Style.scaleAlpha(ink, alpha);
+            area.setColor(Style.scaleAlpha(opaque, TileMedia.FILL_ALPHA));
+            line.setColor(Style.scaleAlpha(opaque, TileMedia.LINE_ALPHA));
+            canvas.drawPath(areas, area);
+            canvas.drawPath(lines, line);
+            canvas.restoreToCount(save);
         }
     }
 

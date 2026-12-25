@@ -19,6 +19,10 @@ final class ChipSpec {
     String quickOwner;
     final Integer order;
     final Map<String,Object> button, meter;
+    /** A tile picture: key, fit (icon or background) and shape, always all three. Null shows the icon. */
+    final Map<String,Object> picture;
+    /** A tile graph: points, each 0..1000 or null for a gap. */
+    final Map<String,Object> graph;
     final String occurrence;
     final Map<String,Object> style;
     private static final Style BASE_STYLE = Style.defaults("none", "#FFFFFF", 10, "queue", "medium", "normal");
@@ -53,6 +57,8 @@ final class ChipSpec {
         color = (String) c;
         sublabel = doc.get("sublabel") == null ? null : singleLine(doc.get("sublabel"), 40);
         meter = doc.get("meter") == null ? null : parseMeter(doc.get("meter"));
+        picture = doc.get("picture") == null ? null : parsePicture(doc.get("picture"));
+        graph = doc.get("graph") == null ? null : parseGraph(doc.get("graph"));
         try {
             countdownFormat = doc.get("countdown_format") == null ? null
                     : Settings.choice(doc.get("countdown_format"), "", "auto mmss short");
@@ -186,6 +192,35 @@ final class ChipSpec {
         return java.util.Collections.unmodifiableMap(out);
     }
 
+    /** Shape only: a missing image must not reject a saved panel, so the tile falls back when it draws. */
+    private static Map<String,Object> parsePicture(Object raw) {
+        Map<String,Object> fields = CardSpec.object(raw, "chip");
+        if (!java.util.Arrays.asList("key", "fit", "shape").containsAll(fields.keySet())
+                || !CardSpec.key(fields.get("key"))) throw CardSpec.bad("chip");
+        try {
+            return java.util.Collections.unmodifiableMap(Json.fields("key", fields.get("key"),
+                    "fit", Settings.choice(fields.getOrDefault("fit", "icon"), "", "icon background"),
+                    "shape", Settings.choice(fields.getOrDefault("shape", "circle"), "", "circle rounded square")));
+        } catch (Settings.Invalid invalid) { throw CardSpec.bad("chip"); }
+    }
+
+    private static Map<String,Object> parseGraph(Object raw) {
+        Map<String,Object> fields = CardSpec.object(raw, "chip");
+        if (fields.size() != 1 || !(fields.get("points") instanceof java.util.List)) throw CardSpec.bad("chip");
+        java.util.List<?> points = (java.util.List<?>) fields.get("points");
+        if (points.size() < 2 || points.size() > 48) throw CardSpec.bad("chip");
+        java.util.List<Object> out = new java.util.ArrayList<>(points.size());
+        int known = 0;
+        try {
+            for (Object point : points) {
+                out.add(point == null ? null : (Object) Settings.integer(point, "", 0, 1000));
+                if (point != null) known++;
+            }
+        } catch (Settings.Invalid invalid) { throw CardSpec.bad("chip"); }
+        if (known < 2) throw CardSpec.bad("chip");
+        return java.util.Collections.unmodifiableMap(Json.fields("points", java.util.Collections.unmodifiableList(out)));
+    }
+
     static float meterFraction(Map<?,?> meter, double value) {
         if (meter == null) return 0f;
         double min = meter.get("min") instanceof Number ? ((Number) meter.get("min")).doubleValue() : 0d;
@@ -225,6 +260,36 @@ final class ChipSpec {
     static String levelText(String state, String sublabel, double value, String unit) {
         boolean closed = sublabel != null && sublabel.startsWith("Closed");
         return "off".equals(state) && !closed ? "Off" : formatMeterValue(value, unit);
+    }
+
+    /** Whether the value of the slider says more than the state line, such as "Open" of a blind at 60%. */
+    static boolean addsLevel(String state, String sublabel, String level) {
+        return !"off".equals(state) && sublabel != null && !sublabel.isEmpty() && level != null && !level.isEmpty()
+                && !sublabel.contains(level);
+    }
+
+    /**
+     * What a square or control tile says about its state: the line under its name, and the slider's value where that
+     * stands apart in the corner (null when it does not). In the line both read "Open · 60%".
+     */
+    static String[] stateText(String state, String sublabel, String level, boolean corner) {
+        if (sublabel == null || sublabel.isEmpty()) return new String[]{level, null};
+        if (!addsLevel(state, sublabel, level)) return new String[]{sublabel, null};
+        return corner ? new String[]{sublabel, level} : new String[]{sublabel + " · " + level, null};
+    }
+
+    /** Whether a tile's state line only says on, off or the slider's value, which the TV can predict after a press. */
+    static boolean plainState(String sublabel, String level) {
+        return sublabel == null || sublabel.isEmpty() || "On".equalsIgnoreCase(sublabel) || "Off".equalsIgnoreCase(sublabel)
+                || "Running".equalsIgnoreCase(sublabel) || level != null && !level.isEmpty() && sublabel.contains(level);
+    }
+
+    /** The number of steps a slider bar shows, up to 13. More than 12 have no marks. */
+    static int meterSteps(Map<?, ?> meter) {
+        double min = meter.get("min") instanceof Number ? ((Number) meter.get("min")).doubleValue() : 0d;
+        double max = meter.get("max") instanceof Number ? ((Number) meter.get("max")).doubleValue() : 100d;
+        double step = meter.get("step") instanceof Number ? ((Number) meter.get("step")).doubleValue() : 10d;
+        return step > 0d ? (int) Math.round(Math.min(13d, Math.max(0d, max - min) / step)) : 10;
     }
 
     /**
@@ -309,6 +374,8 @@ final class ChipSpec {
         if (lit != null) row.put("lit", lit);
         if (order != null) row.put("order", order);
         if (meter != null) row.put("meter", meter);
+        if (picture != null) row.put("picture", picture);
+        if (graph != null) row.put("graph", graph);
         if (button != null) row.put("button", button);
         if (occurrence != null) row.put("occurrence", occurrence);
         if (!style.isEmpty()) row.put("style", style);

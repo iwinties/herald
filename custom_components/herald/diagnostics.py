@@ -117,8 +117,8 @@ def visible_tv(tv):
 def receiver_status(source):
     result = fields(
         source,
-        flags="ok screen_on overlay_allowed battery_exempt tts_ready audio_busy sound_playing pro animated_gif_v1 tv_state_v1 tv_control_v1 media_target_v1 monitor_buttons_v1 camera_crop_v1 floating_icons_v1 button_receipts_v1 diagnostics_v1 stream_push_v1 remote_pairing_v1 viewing_v1 screen_wake_v1",
-        numbers="api tls_failures event_seq quiet_seconds temp_files clips images chips cards_visible cards_queued settings_revision max_card_buttons",
+        flags="ok screen_on overlay_allowed battery_exempt tts_ready audio_busy sound_playing pro animated_gif_v1 tv_state_v1 tv_control_v1 media_target_v1 monitor_buttons_v1 camera_crop_v1 floating_icons_v1 button_receipts_v1 diagnostics_v1 stream_push_v1 remote_pairing_v1 viewing_v1 screen_wake_v1 tours_v1 panels_v1 web_cards_v2 card_width_v1 live_text_v1 chip_grid_rows_v1 chip_picture_v1 chip_graph_v1 remote_key_labels_v1",
+        numbers="api tls_failures event_seq quiet_seconds temp_files clips images chips cards_visible cards_queued settings_revision max_card_buttons web_pages",
         pro_source=("free", "license", "play"),
         edition=("standard", "remote_shortcut", "play", "tizen", "webos"),
         mqtt=CONNECTION,

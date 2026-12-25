@@ -47,9 +47,9 @@ Keep Developer Mode enabled and Herald running on the TV. The installer uses loc
 
 For manual updates, clear **Keep Herald updated daily** in step 3 or choose **Turn off** beside the TV under **Automatic TV updates**. The installer remembers this choice even if the TV is offline or the installer restarts. A local package, a custom repository or a pinned release in the wizard also pauses automatic updates. To resume, select the TV and choose **Enable for selected TV**.
 
-Checks begin about a minute after startup. The installer retries unavailable TVs after an hour. An update waits while Herald shows a card, camera, HUD or pairing code or plays a sound. It looks again every 10 minutes and installs after 24 hours at the latest. Choose **Refresh status** for the last result and next check. The installer verifies TV identity, version, compatibility and the package checksum. Updates may interrupt Herald without bringing it to the foreground. You may need to reopen it. An installation already sent to the TV may finish. Automatic updates always use the in-place update path with your saved Author certificate profile and leave the existing TV app intact if an Author certificate mismatch occurs.
+Checks start about a minute after startup and then run daily. A TV that can’t be reached is tried again after an hour. The installer checks the TV and the package before it installs anything. While Herald shows a card, camera, HUD or pairing code or plays a sound, an update waits up to 24 hours. An update restarts Herald, and you may need to open it again. Choose **Refresh status** for the last result and the next check. Automatic updates always use the in-place update path with your saved Author certificate profile and leave the existing TV app intact if an Author certificate mismatch occurs.
 
-Both Home Assistant installer apps default to **Start on boot**. If you upgraded an existing app, check that it is running and that **Start on boot** is enabled. HACS updates the Home Assistant integration separately.
+Both Home Assistant installer apps default to **Start on boot**. If you upgraded an existing app, check that it is running and that **Start on boot** is enabled. Home Assistant Marketplace or HACS updates the integration separately.
 
 ## 2. Without Home Assistant (Desktop App, CLI, Web Wizard, or Docker)
 
@@ -104,13 +104,13 @@ herald-tizen-installer cert import --file ./herald-tizen-cert-default.zip
 
 # 4. Install latest SHA-256 verified release (or a local unsigned .tpk)
 herald-tizen-installer install --tv 192.0.2.50
-herald-tizen-installer install --tv 192.0.2.50 --tpk ./HeraldReceiver-0.5.0-unsigned.tpk
+herald-tizen-installer install --tv 192.0.2.50 --tpk ./HeraldReceiver-0.6.0-unsigned.tpk
 # Optional: provision a one-time headless bootstrap secret (for unpaired TVs, expires in 10 min)
 herald-tizen-installer install --tv 192.0.2.50 --bootstrap --bootstrap-client "Home Assistant"
 
 # 5. Update, sign offline, launch, or uninstall
 herald-tizen-installer update --tv 192.0.2.50
-herald-tizen-installer sign ./HeraldReceiver-0.5.0-unsigned.tpk -o ./HeraldReceiver-signed.tpk --duid <DUID>
+herald-tizen-installer sign ./HeraldReceiver-0.6.0-unsigned.tpk -o ./HeraldReceiver-signed.tpk --duid <DUID>
 herald-tizen-installer launch --tv 192.0.2.50
 herald-tizen-installer uninstall --tv 192.0.2.50
 ```
@@ -145,7 +145,7 @@ Then open **`http://127.0.0.1:8799`**. Standalone mode strictly requires IPv4 lo
 
 Users who already manage Samsung sideloaded apps with **Apps2Samsung** (and on-TV **TV-Store**) can install and update Herald without running Herald's installer:
 
-- **Official Community Catalog PR (`apps2samsung/iwinties__herald.json`):** Ready-to-submit `Apps2Samsung/tizen-community-packages` package manifest (`category: "home"`, `source: "release"`, `cert_level: "public"`, `flags: ["closed-source"]`, matching `^HeraldReceiver-.*-unsigned[.]tpk$`).
+- **Official Community Catalog PR (`apps2samsung/iwinties__herald.json`):** Ready-to-submit `Apps2Samsung/tizen-community-packages` package manifest (`category: "home"`, `source: "release"`, `cert_level: "public"`, `flags: ["closed-source", "freemium"]`, matching `^HeraldReceiver-.*-unsigned[.]tpk$`).
 - **Self-Hosted Signed Repository (`apps2samsung/generate_repo.py`):** Zero-pip Python 3 + `openssl` CLI implementing Apps2Samsung Independent Repository Format v1 (`keygen` with RSA `>= 3072`-bit enforcement, `build`, `verify`) for hosting `https://herald.tbrkr.co/tizen/repository.json.signed` + `repository.pem` + `repository.json`.
 - **7-Day Freshness Cadence:** Apps2Samsung/TV-Store reject manifests whose `generatedAt` is older than 7 days (`expired`), more than 1 hour ahead (`future`), or older than the previously accepted timestamp (`rollback`). Re-sign on a daily schedule even between releases.
 
@@ -153,16 +153,15 @@ See [`apps2samsung/README.md`](apps2samsung/README.md) for full maintainer publi
 
 ---
 
-## 4. Security & Privacy Guarantees
+## 4. Security & privacy
 
-- **Zero third-party dependencies:** All `.NET 8` assemblies (`sdb`, `cert`, `signing`, `app`) use only the `.NET 8` BCL (`0` NuGet `<PackageReference>` items); the embedded Web Wizard serves zero external CDNs or fonts; Apps2Samsung repo tooling uses only Python 3 stdlib + `openssl`.
-- **No OAuth token persistence:** Samsung OAuth `access_token` values are kept strictly in memory with flow-scoped, single-use, expiring (`expires_in`) state during certificate minting, cleared immediately after provisioning, redacted from `ToString()` and error messages, and never written to disk or API responses.
-- **Restricted local storage & identity preservation:** Certificate profiles (`author.p12`, `distributor.p12`, `keystore.key`, `profile.json`) are stored under `<dataDir>/profiles/<name>/` with `0700` directory / `0600` file permissions on Unix, serialized with per-profile cross-process locks, and validated for certificate roles, issuer chains, and SAN coverage on save/import/export. `author.p12` is preserved independently even if `distributor.p12` is missing; replacing an existing author identity requires explicit `--rotate-author`.
-- **SDB host key:** Created only if a TV asks for SDB authentication, stored at `<dataDir>/sdb.key` (`0600` permissions on Unix) and reused on later connections.
-- **Strict verification before install:** GitHub Releases are restricted to HTTPS allowlisted GitHub hosts across redirects and fail closed on SHA-256 mismatch (local `--tpk --sha256` installs also verify an immutable snapshot before signing). Every signed `.tpk`/`.wgt` is staged to a sibling temporary file and independently verified by `TizenSignatureVerifier` (all entry digests, prefix-preserving W3C C14N 1.0/1.1 & Exc-C14N digests, RSA-SHA256 / RSA-SHA512 signatures, embedded certificate chain consistency with `DigitalSignature` / `KeyCertSign` KeyUsage checks, rejection of extra signature files, and target TV DUID SAN presence) before replacing the target file or pushing over SDB. Note that offline verification checks embedded-chain consistency (`samsungRootTrustVerified: false`), not Samsung TV firmware root-trust anchoring.
-- **Web Wizard hardening:** Standalone mode enforces loopback-only binding and loopback-only peer IPs; Home Assistant `--ingress` mode rejects any client IP outside the Supervisor proxy allowlist (`172.30.32.2` / loopback) with HTTP `403`; all `POST` endpoints (including certificate backup export, `POST /api/certs/export`) enforce `X-Herald-Wizard: 1` against cross-site form CSRF; upload sizes are strictly bounded (`2 MiB` cert backups, `128 MiB` packages), and overlapping installs against the same TV return HTTP `409`.
-- **Hash-only headless bootstrap (`--bootstrap`):** When headless first-run pairing is enabled, the installer generates a 256-bit `hb_…` secret locally and embeds **only** its one-way `SHA-256("bootstrap\0" + secret)` digest, a 32-hex nonce, and a bounded 10-minute expiry inside `res/bootstrap.json` before computing `author-signature.xml` and `signature1.xml` (so Samsung XMLDSIG binds the manifest to your certificate and TV DUID). The plaintext secret never enters the signed `.tpk`, SDB stream, TV storage, or install progress events; in the Web Wizard it is held in a memory-only one-time slot wiped immediately upon first read (or after 10 minutes), and the receiver rejects bootstrap redemption (`409 already paired`) whenever any client is already paired.
-- **No sideloading in iOS App Store apps:** SDB/TPK sideloading stays exclusively in this desktop/Docker/HA installer and never enters the App Store `Herald TV Companion` app.
+- **No saved Samsung sign-in.** The access token stays in memory while the certificate is created and is never saved, logged or returned.
+- **Keys stay on your machine.** Certificate profiles and the SDB key are stored in the data folder with owner-only permissions. The author certificate is replaced only with `--rotate-author`, because Samsung TVs accept updates only from the same author.
+- **Verified packages.** Releases come from GitHub over HTTPS and must match their SHA-256 checksum. Each signed package is checked again before it is sent to the TV. This proves the package is intact, not that Samsung’s firmware trusts the certificate.
+- **Local wizard.** Standalone mode accepts only this computer. In Home Assistant it accepts only Ingress.
+- **`--bootstrap`** puts a hash of a one-time secret into the signed package. It expires after ten minutes. The secret itself is shown once and never saved. The wizard has no option for it.
+
+[Privacy policy](../../docs/PRIVACY.md#samsung-tizen-and-lg-webos-installers-preview)
 
 ---
 

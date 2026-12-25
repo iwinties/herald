@@ -38,6 +38,7 @@ For a custom gradient, set `style.surface` to `gradient`, `sweep` or `radial`. A
 | Choose a mode or supply playback | `herald.set_viewing_mode` uses `mode`. `herald.set_viewing_context` publishes one expiring snapshot. [Setup and examples](HOME_ASSISTANT.md#viewing-modes) |
 | Switch a saved panel | `herald.select_quick_controls_panel` with `panel_id`. [Choose the ID](QUICK_CONTROLS.md#saved-panels) |
 | Run a tour | `herald.run_camera_tour` with `tour_id` and `action`. Choose `source: tv` only for tours saved on that TV. [Camera tours](CAMERAS.md#saved-camera-tours) |
+| Let motion choose the camera | Use the [Follow motion](HOME_ASSISTANT.md#follow-motion) blueprint (Pro). It calls `herald.follow_motion` for you. To switch feeds yourself, use `herald.select_monitor_feed`. |
 | Target a speaker or override Cast volume | Put Cast media players in `speakers`. Pass `volume` (`0`–`100`) to temporarily set Cast volume (`volume / 100`) for that call only, restoring the previous level afterward. |
 | Show and speak a card | Set `announce: true` on `herald.show_card`, or omit `announce` in a speaking category (`category.announce: true`; unknown categories fall back to `general`). Override text with `announce_text`, or silence with `announce: false`. Deferred, camera-control and media-only cards automatically send `announce: false`, and inferred category Cast playback fails closed if any targeted TV is in Guest mode or unreadable. |
 | Bypass quiet viewing or DND | Set `urgent: true` (or use `doorbell` / `high` / `critical` on spoken cards) to bypass default Cinema/Gaming/Night (`quiet`) and DND (`dnd`). Guest (`privacy`) silences all audio. |
@@ -86,6 +87,8 @@ For a ready-made listener, [generate both parts in Studio](CAMERAS.md#generate-t
 
 Set `first_reply: true` on **Show card** or **Show monitor** and select at least two different Herald Pro TVs (Android TV / Fire TV `0.8.0+`, Samsung Tizen `0.3+`, or LG webOS `0.1+`). Provide an explicit card ID and at least one `camera_controls` item. Use a camera card or an independent monitor. A remote toggle still targets one TV. Omit the option for independent replies.
 
+A selected TV that doesn’t answer only misses the card. The others show it, and even a single one can take the reply. A TV that is on but can’t take part, for example without Pro, stops the action before any TV shows the card.
+
 [Copy a complete, silent automation from Studio](STUDIO_RECIPES.md#reply), or use the [doorbell blueprints](CAMERAS.md#one-reply-across-tvs). For your own listener, filter `herald_event` for `type: card.button`, `camera_control: true`, `first_reply: true`, the expected card ID, button, originating TV and feed. Claim the press **before** your actions.
 
 ```yaml
@@ -116,7 +119,7 @@ Keep a card open with `keep: true` on an event button. In the matching HA automa
         receipt: "{{ trigger.event.data.button_receipt }}"
 ```
 
-The blue arrow marks a local press on TV 0.8.0. A green check means HA reached this step. A script started with `script.turn_on` can still be running. Listen at the speaker to verify speech.
+The blue arrow marks a press on the TV. A green check means HA reached this step. A script started with `script.turn_on` can still be running. Listen at the speaker to verify speech.
 
 The receipt works once, on the originating TV, within 15 seconds of the latest press on that card. A new press, replacement, dismissal or camera switch can make an earlier confirmation too late. If you only see the arrow, check the automation trace before pressing again. A missing confirmation leaves the action result unknown.
 
@@ -126,7 +129,7 @@ If the hardware decoder fails or shows no picture, Herald tries software once. L
 
 If the camera lacks a stream source or the TV can’t play or reach the stream, Herald can use WebRTC. Set `video.transport` to `stream` or `webrtc` to force a path. TV app 0.6.2 and later support direct `rtsps`. For a self-signed URL you enter yourself, `verify_ssl: false` disables certificate checks. Review [rtsps cameras](HOME_ASSISTANT.md#rtsps-cameras) first.
 
-[Download diagnostics](HOME_ASSISTANT.md#sharing-diagnostics) from the affected TV or **Herald settings**, or call the admin-only `herald.collect_diagnostics` action (with `run_probe: true` when no camera is currently showing on the TV) to collect a sanitized bundle in **Developer Tools → Actions**:
+[Download diagnostics](HOME_ASSISTANT.md#sharing-diagnostics) from the affected TV or **Herald settings**, or call the admin-only `herald.collect_diagnostics` action (with `run_probe: true` when no camera is currently showing on the TV) to collect a sanitized bundle in **Developer tools → Actions**:
 
 ```yaml
 action: herald.collect_diagnostics

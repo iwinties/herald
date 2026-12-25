@@ -230,7 +230,7 @@
     },
     "select_quick_controls_panel": {
       "name": "Select Quick Controls panel",
-      "description": "Switch the active Quick Controls panel on the selected TVs. Explicit TV targets and a saved panel ID are required.",
+      "description": "Switch the active Quick Controls panel on the selected TVs with Herald Pro. Explicit TV targets and a saved panel ID are required. The choice lasts until the viewing mode changes.",
       "fields": {
         "device_id": {
           "name": "TVs"
@@ -499,6 +499,7 @@
           "camera_test": "Test a camera",
           "quick_controls": "Quick Controls",
           "quick_controls_labels": "Quick Controls labels",
+          "quick_controls_tiles": "Edit a tile",
           "quick_controls_panels": "Saved panels",
           "camera_tours": "Camera tours",
           "studio": "Design Studio",
@@ -513,6 +514,7 @@
           "camera_test": "Try a muted 12-second preview.",
           "quick_controls": "Pick controls and set the layout.",
           "quick_controls_labels": "Rename controls on this TV only.",
+          "quick_controls_tiles": "Change one tile: name, icons, picture, graph, colors, confirmation and what OK does.",
           "quick_controls_panels": "Save, switch and link Quick Controls panels.",
           "camera_tours": "Create and manage saved camera tours.",
           "studio": "Copy YAML or import a design.",
@@ -542,7 +544,7 @@
           "tv_control": "Allow control from Home Assistant.",
           "adb_updates": "Set up updates and recovery.",
           "adb_recovery": "Turn remote keys back on over ADB.",
-          "adb_remote": "Run automations alongside normal TV actions.",
+          "adb_remote": "Run tiles, actions or automations alongside normal TV actions.",
           "webos_playback": "Choose Automatic, Protect current playback or Prefer video quality.",
           "pages": "Keep a web page on the screen (Pro).",
           "tv_power": "Turn the TV on for a card, and off afterwards.",
@@ -731,6 +733,15 @@
           "key": "Key"
         }
       },
+      "remote_keys_actions": {
+        "title": "Choose what the key runs",
+        "description": "A Quick Controls tile does what OK does on it. A tile that asks for a second OK, such as unlocking, or whose OK adjusts a temperature doesn’t run from a remote key. A Home Assistant action runs a script, scene or automation, switches a light, switch, fan or toggle helper, or presses a button. A Herald action opens a TV app, starts a camera tour, sets the viewing mode or focuses the camera monitor on this TV.",
+        "data": {
+          "press": "Press",
+          "hold": "Hold",
+          "double": "Double press"
+        }
+      },
       "tv_control": {
         "title": "Volume and mute",
         "description": "{edition_note}",
@@ -738,7 +749,7 @@
           "tv_volume_enabled": "Allow volume and mute commands from Home Assistant"
         },
         "data_description": {
-          "tv_volume_enabled": "Turn this on only if Home Assistant can change the TV volume. If your remote controls the TV directly and HDMI-CEC volume control is off, the box ignores these commands."
+          "tv_volume_enabled": "Turn this on only if Home Assistant can change the TV volume. If your remote controls the TV directly and HDMI-CEC volume control is off, a streaming box ignores these commands."
         },
         "submit": "Save settings"
       },
@@ -755,7 +766,7 @@
       },
       "pages": {
         "title": "Pinned web pages",
-        "description": "Keep a web page on **{name}**, such as a clock, a weather map or a dashboard. You can save up to four pages with Pro.\n\nEach page gets a switch, a position and a width on the TV’s device page. Most TVs show one page at a time. The TV never turns on for it.",
+        "description": "Keep a web page on **{name}**, such as a clock, a weather map or a dashboard. You can save up to four pages with Pro.\n\nEach page gets a switch, a position and a width on the TV’s device page. Some TVs show one page at a time. The TV never turns on for it.",
         "menu_options": {
           "pages_add": "Add a page",
           "pages_edit": "Change a page",
@@ -959,9 +970,11 @@
               "quick_controls_on_color": "Color when on",
               "quick_controls_dock_color": "Panel background color",
               "quick_controls_dock_opacity": "Panel background opacity",
-              "quick_controls_transition": "Open and close animation"
+              "quick_controls_transition": "Open and close animation",
+              "quick_controls_grid_rows": "Grid rows"
             },
             "data_description": {
+              "quick_controls_grid_rows": "For a two-column grid with only Quick Controls cards. Older TV apps ignore it.",
               "quick_controls_title": "Enter up to 40 characters, such as Living Room, or leave blank.",
               "quick_controls_on_color": "Auto uses the Look and entity colors. You can also choose a preset or enter a hex color.",
               "quick_controls_dock_color": "Leave blank to use the Look. For a custom color, enter #RRGGBB or #AARRGGBB with alpha first."
@@ -988,7 +1001,7 @@
             },
             "data_description": {
               "quick_controls_style": "Use a YAML map to change the bar, dock or tooltip style.",
-              "quick_controls_overrides": "Optional YAML map keyed by entity_id (supports name, icon, icon_on, icon_off, icon_animation, tile_size, on_color, show_room_temp, color, look, variant, step, meter_style, meter_color, confirm, confirm_label, tap_service, tap_data, tap_target, tap_label, muted, expanded, camera_look, camera_close_after, preview_camera, crop, style)."
+              "quick_controls_overrides": "Optional YAML map keyed by entity_id (supports name, icon, icon_on, icon_off, icon_animation, tile_size, on_color, show_room_temp, color, look, variant, step, meter_style, meter_color, confirm, confirm_label, tap_service, tap_data, tap_target, tap_label, muted, expanded, camera_look, camera_close_after, preview_camera, crop, style, picture, graph)."
             }
           }
         },
@@ -998,6 +1011,66 @@
         "title": "Quick Controls labels",
         "description": "Give each control a short name on this TV. Leave a field blank to use its Home Assistant name.\n\nCurrent names · {entities}",
         "submit": "Save labels"
+      },
+      "quick_controls_tiles": {
+        "title": "Edit a tile",
+        "description": "Choose the Quick Controls tile to change. The change applies to this TV.",
+        "data": {
+          "tile": "Tile"
+        }
+      },
+      "quick_controls_tile": {
+        "title": "Edit {tile}",
+        "description": "Leave a field blank to use the default. Choices marked (Pro) need Herald Pro. On Free the tile still shows, with a Pro badge, and a Pro action does nothing.",
+        "data": {
+          "name": "Name",
+          "icon": "Icon",
+          "icon_on": "Icon when on",
+          "icon_off": "Icon when off",
+          "color": "Color",
+          "reset_color": "Use the default color",
+          "on_color": "Color when on",
+          "tile_size": "Tile size",
+          "icon_animation": "Icon animation",
+          "picture": "Picture",
+          "picture_fit": "Where the picture goes",
+          "picture_shape": "Picture shape",
+          "graph": "Graph",
+          "confirm": "Ask for a second OK",
+          "step": "Arrow step",
+          "ok_action": "What OK does",
+          "tap_label": "OK label"
+        },
+        "data_description": {
+          "on_color": "auto, sky, amber, lavender, coral, mint or a color such as #FFB74D.",
+          "picture": "The picture keeps updating while the panel is open.",
+          "picture_shape": "Used in place of the icon. A background follows the tile.",
+          "graph": "A small line behind the value. It needs the Recorder in Home Assistant.",
+          "step": "How far each arrow press moves. 0 turns the arrows off.",
+          "ok_action": "A Home Assistant action runs a script, scene or automation, switches a light, switch, fan or toggle helper, or presses a button. A Herald action opens a TV app, starts a camera tour, sets the viewing mode or focuses the camera monitor on this TV.",
+          "tap_label": "Shown on the TV for OK. Blank uses the action’s name."
+        }
+      },
+      "quick_controls_tile_camera": {
+        "title": "Camera for the picture",
+        "description": "Choose the camera whose snapshot this tile shows.",
+        "data": {
+          "camera": "Camera"
+        }
+      },
+      "quick_controls_tile_url": {
+        "title": "Image from a URL",
+        "description": "Enter the address of an image that Home Assistant can open. While the panel is open, it is loaded again every 15 minutes.",
+        "data": {
+          "url": "Image URL"
+        }
+      },
+      "quick_controls_tile_action": {
+        "title": "What OK does",
+        "description": "Choose what OK runs on this tile.",
+        "data": {
+          "target": "Action"
+        }
       },
       "quick_controls_panels": {
         "title": "Saved panels",
@@ -1325,7 +1398,7 @@
       },
       "adb_remote": {
         "title": "Remote buttons (ADB)",
-        "description": "Use only on a trusted network. ADB grants shell access and can send data unencrypted. Detected buttons create Home Assistant button event entities on this TV for automations — they do not open the HUD without an automation, and Android still performs each button’s normal action. Turn this off to stop.\n\nADB · MD5 · {fingerprint}",
+        "description": "Use only on a trusted network. ADB grants shell access and can send data unencrypted. Each detected button gets an event entity for automations. With Herald Pro, **Button actions** can also make it press a Quick Controls tile or run an action. Android still performs each button’s normal action. Turn this off to stop.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Allow ADB remote monitoring",
           "port": "ADB TCP port"
@@ -1333,7 +1406,7 @@
       },
       "adb_remote_setup": {
         "title": "Remote buttons (ADB)",
-        "description": "Use only on a trusted network. ADB grants shell access and can send data unencrypted. Detected buttons create Home Assistant button event entities on this TV for automations — they do not open the HUD without an automation, and Android still performs each button’s normal action. Turn this off to stop.\n\nADB · MD5 · {fingerprint}",
+        "description": "Use only on a trusted network. ADB grants shell access and can send data unencrypted. Each detected button gets an event entity for automations. With Herald Pro, **Button actions** can also make it press a Quick Controls tile or run an action. Android still performs each button’s normal action. Turn this off to stop.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Allow ADB remote monitoring",
           "port": "ADB TCP port"
@@ -1345,6 +1418,7 @@
         "menu_options": {
           "adb_remote_detect": "Detect a button",
           "adb_remote_remove": "Remove buttons",
+          "adb_remote_actions": "Button actions",
           "adb_remote_manual": "Choose buttons manually",
           "adb_remote_setup": "Port and monitoring",
           "tv_settings": "Back to TV settings"
@@ -1352,6 +1426,7 @@
         "menu_option_descriptions": {
           "adb_remote_detect": "Press a button on your remote within 20 seconds.",
           "adb_remote_remove": "Stop monitoring one or more saved buttons.",
+          "adb_remote_actions": "Run a tile or an action when a button is pressed or held (Pro).",
           "adb_remote_manual": "Pick from reported input capabilities when away from the TV.",
           "adb_remote_setup": "Change the ADB port or turn monitoring off."
         }
@@ -1392,6 +1467,29 @@
           "keys": "Buttons"
         }
       },
+      "adb_remote_actions": {
+        "title": "Button actions",
+        "description": "Choose a monitored button. A ✓ marks buttons that already run something.",
+        "data": {
+          "button": "Button"
+        }
+      },
+      "adb_remote_actions_kinds": {
+        "title": "What {button} runs",
+        "description": "Press and Hold can each run a Quick Controls tile, a Home Assistant action or a Herald action (Pro). Android still performs the button’s normal action, and its event entity still fires.",
+        "data": {
+          "press": "Press",
+          "hold": "Hold"
+        }
+      },
+      "adb_remote_actions_targets": {
+        "title": "Choose what {button} runs",
+        "description": "A Quick Controls tile does what OK does on it. A tile that asks for a second OK, such as unlocking, or whose OK adjusts a temperature doesn’t run from a button.",
+        "data": {
+          "press": "Press",
+          "hold": "Hold"
+        }
+      },
       "usage_stats": {
         "title": "Anonymous usage statistics",
         "description": "Help improve Herald for **{name}**. Off by default. When enabled, Home Assistant occasionally sends version, coarse HA release, TV count bucket (1, 2, 3, or 4+), Free/Pro tier, and monthly feature flags to herald.tbrkr.co/v1/usage. No entity IDs, camera URLs, license keys, or notification text are ever sent.",
@@ -1426,7 +1524,7 @@
       "design_update_stops": "Update Herald on your TV for custom gradient stops, or choose Reset stops in Studio.",
       "design_update_look": "Update Herald on your TV for an exact card width or button borders, or set them back to their defaults in Studio.",
       "design_pro": "Activate Pro on this TV or choose Use Free settings in Design Studio.",
-      "confirm_design": "Check the TV and design, then tick the confirmation box.",
+      "confirm_design": "Check the TV and design, then select the confirmation box.",
       "design_entities": "Choose a different supported entity for each control.",
       "design_unavailable": "Couldn’t apply the design. Check the paired TV, Herald version and available Look slots.",
       "invalid_color": "Enter a hex color such as #87D1EB, or #800F1416 with the alpha first.",
@@ -1452,6 +1550,10 @@
       "shortcuts_paused": "Remote shortcuts are paused. Turn off Pause remote shortcuts on the TV or in Home Assistant, then try again.",
       "learning": "The TV is already waiting for a button. Try again in a moment.",
       "tv_unreachable": "Can’t reach Herald. Check that your TV is on and Herald is receiving, then try again.",
+      "no_tiles": "Add Quick Controls tiles first, under Configure → Quick Controls.",
+      "bad_target": "Choose a Quick Controls tile or a supported entity for each gesture.",
+      "tile_action_invalid": "Choose one of the offered actions.",
+      "picture_url_invalid": "Enter a full http or https address without a user name or password.",
       "page_name": "Use one line of up to 40 characters.",
       "page_name_taken": "Another page on this TV already has this name.",
       "page_url": "Enter a full web address that starts with http or https.",
@@ -1523,7 +1625,7 @@
         "step": {
           "init": {
             "title": "Check Herald on {name} again?",
-            "description": "Herald hasn’t answered on {name} for 15 minutes while the TV was on. Select Submit to check again. Still no reply? Open Herald on the TV, or select Automatic TV updates → Refresh status in Herald webOS Installer. To start Herald whenever the TV turns on, add the “Start Herald when an LG TV turns on” blueprint. Check that Developer Mode has not expired.",
+            "description": "Herald hasn’t answered on {name} for 15 minutes while the TV was on. Select Submit to check again. Still no reply? Open Herald on the TV, or select Automatic TV updates → Refresh status in Herald webOS Installer. To start Herald whenever the TV turns on, set the TV up in Home Assistant’s LG webOS TV integration and check **TV settings → Start Herald on LG**. Check that Developer Mode has not expired.",
             "data": {
               "disable_offline_warnings": "Disable offline warnings for this TV"
             },

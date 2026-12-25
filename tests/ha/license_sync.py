@@ -51,6 +51,7 @@ def rules(pro, priv, sold):
     print("PASS Home Assistant and the TV agree on which license replaces another")
 
 
+# good-test: caught a real mistake, 2026-12-15
 async def exercise(hass, a, b, root):
     from custom_components.herald import pro
 

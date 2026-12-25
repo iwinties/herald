@@ -675,7 +675,10 @@ async def appliance(hass, a, b, root, restart):
 
 
 run(exercise)
-# The second Home Assistant has a folder of its own, and Python still knows the integration from the first one.
-for module in [name for name in sys.modules if name.partition(".")[0] == "custom_components"]:
-    del sys.modules[module]
-run(appliance, cast=True)
+# The appliance recipe is the same with and without the Studio's templates, so the studio_templates
+# run (templates on standard input) leaves it to the recipes run.
+if STUDIO_SAMPLES is None:
+    # The second Home Assistant has a folder of its own, and Python still knows the integration from the first one.
+    for module in [name for name in sys.modules if name.partition(".")[0] == "custom_components"]:
+        del sys.modules[module]
+    run(appliance, cast=True)

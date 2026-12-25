@@ -1,6 +1,6 @@
 # Google Home, Apple Home, and local cameras
 
-You do not need Home Assistant to put doorbell alerts, package notifications, or live cameras on your TV. With Herald TV 0.9+ and Herald Companion (iOS or Android), you can route Google Home and Apple Home notifications directly to Herald TV Categories and play local WebRTC (WHEP), RTSP/RTSPS, MJPEG, and snapshot cameras over your home network.
+No Home Assistant needed. Herald Companion on your phone forwards Google Home and Apple Home alerts to the TV, and Herald plays local WebRTC (WHEP), RTSP/RTSPS, MJPEG and snapshot cameras over your own network.
 
 Web edition: [herald.tbrkr.co/smart-home](https://herald.tbrkr.co/smart-home) · [Get Companion for iPhone, iPad and Android](https://herald.tbrkr.co/companion?ref=github)
 
@@ -8,7 +8,7 @@ Web edition: [herald.tbrkr.co/smart-home](https://herald.tbrkr.co/smart-home) ·
 
 | Ecosystem | Doorbell & alert popups on TV | Live cameras on TV | Notes |
 |---|---|---|---|
-| **Google Home** | Works today | Via local bridge | Mirror Google Home app alerts with Android Companion rules (channel + keyword filters -> TV Categories). Direct Nest camera APIs are restricted; bridge Nest SDM via Home Assistant / `go2rtc` into Herald's WHEP player. |
+| **Google Home** | Works today | Via local bridge | Mirror Google Home app alerts with Android Companion rules (channel + keyword filters → TV Categories). Direct Nest camera APIs are restricted; bridge Nest SDM via Home Assistant / `go2rtc` into Herald's WHEP player. |
 | **Apple Home** | Works today | Via Scrypted / `go2rtc` | Forward Home app notifications with iOS Shortcuts (*Forward a Phone Notification* or *Show a Camera*). HomeKit Secure Video never exposes raw stream URLs to third-party apps; use Scrypted, Homebridge, or `go2rtc` for local RTSP/WHEP feeds. |
 | **Scrypted / `go2rtc` / MediaMTX / NVRs** | Works today | Native on TV | Herald TV natively plays **WebRTC (WHEP)**, **RTSP / RTSPS** (with TLS pinning), **MJPEG**, and **HTTP snapshots**. Save profiles on the TV or manage them from a **Manager** phone. |
 | **Home Assistant / MQTT / ntfy** | Full control | Native + replies | Adds TV Quick Controls, remote-key triggers, multi-camera walls, Follow motion, and two-way doorbell replies. |
@@ -18,7 +18,7 @@ Web edition: [herald.tbrkr.co/smart-home](https://herald.tbrkr.co/smart-home) ·
 Herald Companion for Android mirrors chosen Google Home notifications onto your TV over local Wi-Fi with no cloud account or relay. Filtering runs strictly on your phone, and sign-in codes or passwords are always skipped automatically.
 
 1. Pair your Android phone with Herald TV 0.9+ (any role works for alerts; choose **Manager** if you also want to edit TV settings, categories, Looks, and camera URLs from your phone).
-2. Open **TVs -> Phone alert forwarding**, review consent, grant Android **Notification Access**, and enable forwarding.
+2. Open **TVs → Phone alert forwarding**, review consent, grant Android **Notification Access**, and enable forwarding.
 3. Tap **Add** and choose **Google Home** (`com.google.android.apps.chromecast.app`).
 4. Pick your **Target TV** and **Privacy mode**:
    - **Preset only** for shared family screens (shows your fixed title and message).
@@ -33,9 +33,9 @@ iOS does not allow third-party apps to read your notification center globally in
 
 ### Mirror Apple Home notifications to a TV Category
 
-1. In Herald Companion (iOS), open **TVs -> Widgets & Shortcuts -> Phone alert forwarding**.
-2. Tap **Start from a template -> Doorbell** (or **Home camera**), then choose your target TV, privacy mode, TV Category (for example `doorbell`), optional Look, and keyword filters.
-3. Open **Apple Shortcuts -> Automation -> + -> Notification**, select the **Home** app, and enable **Run Immediately**.
+1. In Herald Companion (iOS), open **TVs → Widgets & Shortcuts → Phone alert forwarding**.
+2. Tap **Start from a template → Doorbell** (or **Home camera**), then choose your target TV, privacy mode, TV Category (for example `doorbell`), optional Look, and keyword filters.
+3. Open **Apple Shortcuts → Automation → + → Notification**, select the **Home** app, and enable **Run Immediately**.
 4. Add Herald's **Forward a Phone Notification** action, select your Herald rule, and pass the *Notification* variable into *Notification Text*.
 
 A **Title & message** rule shows the whole notification with Herald Complete, or the title and the first 10 characters without it.
@@ -66,9 +66,9 @@ Herald TV's built-in camera card player already supports **WebRTC over WHEP** (`
 | MJPEG endpoint | `mjpeg` | `http://192.0.2.10:8080/video/front_door.mjpeg` |
 | Snapshot image | `snapshot` | `http://192.0.2.10:8080/snap/front_door.jpg` |
 
-To avoid typing camera URLs with a TV remote, pair the owner's phone as **Manager** and open **TVs -> Manage TV settings -> Shared cameras**. Use a read-only camera credential whenever possible. Family phones paired as **Household** see only the camera name and never receive the source URL or password. With TV Pro on `0.11.0` (Samsung `0.4.0`, LG `0.2.0`), you can also combine saved cameras into [saved TV camera tours](CAMERAS.md#saved-camera-tours) and switch [Viewing modes](COMPANION.md#switch-modes-panels-and-camera-tours) directly from the Manager phone without Home Assistant.
+To avoid typing camera URLs with a TV remote, pair the owner's phone as **Manager** and open **TVs → Manage TV** (**Manage TV settings** on iPhone and iPad) **→ Shared cameras**. Use a read-only camera credential whenever possible. Family phones paired as **Household** see only the camera name and never receive the source URL or password. With TV Pro on `0.11.0` (Samsung `0.4.0`, LG `0.2.0`), you can also combine saved cameras into [saved TV camera tours](CAMERAS.md#saved-camera-tours) and switch [Viewing modes](COMPANION.md#switch-modes-panels-and-camera-tours) directly from the Manager phone without Home Assistant.
 
-## Platform restrictions to know upfront
+## Platform limits
 
 - **Apple HomeKit Secure Video:** iOS `HomeKit` (`HMCameraProfile` / `HMCameraStreamControl`) keeps video inside Apple's encrypted HAP/SRTP pipeline and never exposes raw RTSP, HLS, or WebRTC URLs to third-party apps. Herald Companion cannot extract and re-stream a HomeKit-only camera to Android TV. Use a local bridge (Scrypted, Homebridge, `go2rtc`, or Home Assistant) for cameras that support local streaming, or mirror Home notifications onto TV Categories.
 - **Google Home & Nest cameras:** Google's Home APIs restrict camera stream types (`GoogleCameraDevice` / `WebRtcLiveView`) to approved commercial hardware partners, and legacy Nest RTSP sunsets in January 2027. Nest owners can mirror Google Home doorbell/person/package notifications today via Android Companion, or bridge Nest SDM WebRTC streams through Home Assistant / `go2rtc` into Herald TV's WHEP player.

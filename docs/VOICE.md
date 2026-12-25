@@ -1,15 +1,35 @@
-# Choosing a voice
+# Announcements and voices
 
-## Use the box voice
+## Send your first spoken message
 
-Use Android’s installed text-to-speech engine without setting up a voice in Home Assistant. On Android TV or Fire TV, open **Sound & voice → More options**. (Samsung Tizen and LG webOS also support on-TV speech where the TV allows it; chimes and audio clips play even on Samsung TVs whose built-in speech stays silent. See [Samsung Tizen](SETUP.md#samsung-tizen) and [LG webOS](SETUP.md#lg-webos).)
+1. [Add your TV](HOME_ASSISTANT.md#add-a-tv) to Home Assistant.
+2. Open **Developer tools → Actions**, switch to YAML mode and paste this. Replace the entity with your TV’s notification entity.
 
-- **Voice test (TV)** checks HDMI.
-- **Voice test (box speaker)** checks the built-in speaker.
+   ```yaml
+   action: herald.announce
+   data:
+     entity_id: notify.living_room_tv
+     message: Dinner is ready
+   ```
 
-A missing output returns `output not available`. Regular announcements use `auto` by default. They play on the TV when available, then fall back to the box speaker. Night hours can limit that speaker. Choosing an output requires Android 9 or later. Android 8 uses the system default.
+3. Select **Perform action**. The TV says the message with its own voice, or with the [voice you chose for Herald](#set-heralds-default-voice).
 
-To speak a card, send `announce: true` with a title or message. You can also turn on announcements for a category. To share a voice across TVs and Cast speakers, choose a text-to-speech (TTS) entity in Home Assistant.
+**You hear nothing?** Turn up the TV and check that Do Not Disturb is off. Cinema, Gaming and Night let only urgent messages through, and Guest none. Some Samsung TVs have no voice of their own. Use [Piper](#set-up-local-speech-with-piper) or another Home Assistant voice there.
+
+**Speak a card.** Add `announce: true` to `herald.show_card`, or turn on announcements for its category on the TV. **Speak in other rooms.** [Set up Cast speakers](HOME_ASSISTANT.md#configure-cast-speakers) and list them under `speakers`.
+
+<a id="use-the-box-voice"></a>
+
+## Use the TV’s own voice
+
+Android TV and Fire TV speak with the text-to-speech engine installed on them, without a voice in Home Assistant. Open **Sound & voice → More options** to test it:
+
+- **Voice test (TV)** plays over HDMI.
+- **Voice test (box speaker)** plays on the speaker of a streaming box that has one.
+
+Announcements play on the TV when it’s available and otherwise on the box speaker. Night hours can limit that speaker. An output that isn’t there returns `output not available`. Choosing an output needs Android 9 or later. Android 8 uses the system default.
+
+Samsung and LG TVs speak where the TV allows it. Chimes and audio clips also play on Samsung TVs without a voice. [Samsung Tizen](SETUP.md#samsung-tizen) · [LG webOS](SETUP.md#lg-webos)
 
 ## Set up local speech with Piper
 
@@ -35,14 +55,14 @@ In **Devices & services**, add **Herald → Herald settings (speakers, voice and
 |---|---|
 | Explicit `tts` | Use that entity with the call's own language and options. |
 | No `tts`, saved default voice | Use the saved entity. The call can replace the saved language and override individual option keys. |
-| Neither engine specified | Boxes speak locally. Targeted Cast speakers use Home Assistant's default TTS provider. |
+| Neither engine specified | TVs use their own voice. Targeted Cast speakers use Home Assistant's default TTS provider. |
 
-The default voice applies to `herald.announce` with a message and `herald.show_card` with explicit `announce: true`. Media, inline audio and `play_sound` use the supplied audio. Try a specific voice on one TV with this action.
+The default voice applies to `herald.announce` with a message, `herald.show_card` with `announce: true`, and `herald.show_card` without `announce` when that category speaks on the TV. Media, inline audio and `play_sound` use the supplied audio. Try a specific voice on one TV with this action.
 
 ```yaml
 action: herald.announce
 data:
-  device_id: ["<box-device-id>"]
+  device_id: ["<tv-device-id>"]
   message: Your update is ready.
   tts: tts.piper
 ```

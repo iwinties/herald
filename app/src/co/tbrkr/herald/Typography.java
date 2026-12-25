@@ -72,9 +72,9 @@ final class Typography {
         font = family;
     }
 
-    /** Only a custom role using the TV's download pipeline can outlive its fallback. */
+    /** The TV downloads a Google Font, so the text can be on screen before its font is there. */
     boolean watchFont() {
-        return custom && font.startsWith("google:");
+        return font.startsWith("google:");
     }
 
     /** At most two visible characters when an icon tile has only text. */

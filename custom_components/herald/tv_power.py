@@ -243,7 +243,7 @@ def read_power(text):
 async def _adb(box):
     options = box.entry.options or {}
     path, _ = await adb_updater.ensure_adb_key(box.hass, options.get("adb_key_path") or None, create=False)
-    async with adb_remote._maybe_suspend(box):
+    async with adb_remote.paused(box):
         dev = await adb_updater._connect_adb(
             box.hass, box.entry.data["host"], int(options.get("adb_port") or 5555), path
         )

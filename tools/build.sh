@@ -55,9 +55,9 @@ mkdir -p "$w/test" "$w/classes" "$w/dex"
 
 javac -d "$w/test" "$p/TlsIdentity.java" "$p/Http.java" "$p/Json.java" "$p/Api.java" "$p/Auth.java" "$p/Companion.java" "$p/PhoneLooks.java" "$p/LookGallery.java" "$p/PhoneImages.java" "$p/PairingUri.java" "$p/CameraProfiles.java" "$p/LanNet.java" "$p/CameraDiscovery.java" "$p/AncsProtocol.java" "$p/EventLog.java" "$p/Backend.java" \
   "$p/LicenseToken.java" "$p/FreePolicy.java" "$p/ShowcasePolicy.java" "$p/UsageReporter.java" "$p/ViewingPolicy.java" "$p/ViewingEditor.java" "$p/PanelState.java" "$p/CameraTours.java" "$p/TourEditor.java" "$p/WarmPool.java" "$p/SafePlacement.java" "$p/Entitlements.java" "$p/QrCode.java" "$p/PlayVerify.java" "$p/ProClient.java" \
-  "$p/Compat.java" "$p/MqttTopics.java" "$p/Ntfy.java" "$p/SoundDecision.java" "$p/Settings.java" "$p/MdiIndex.java" "$p/Mdi.java" "$p/Style.java" "$p/LookFields.java" "$p/LiveText.java" "$p/Typography.java" "$p/SurfaceDetails.java" "$p/SurfaceStyle.java" "$p/LookMotif.java" "$p/SecondSetMotifs.java" "$p/FontNames.java" "$p/MotionPresets.java" "$p/CardMotion.java" "$p/Setup.java" "$p/WebRtcSessions.java" "$p/SettingsModel.java" "$p/PairingText.java" "$p/SpokenCards.java" "$p/ChipLayout.java" "$p/HudNav.java" "$p/WebRules.java" "$p/ChipPulse.java" "$p/KeyPolicy.java" "$p/RemoteKeys.java" "$p/ShortcutSwap.java" "$p/ShortcutIntents.java" "$p/RemoteBridgeContract.java" "$p/CardFrame.java" "$p/PassiveOverlay.java" "$p/Look.java" "$p/Category.java" "$p/Cidr.java" \
-  "$p/AnnounceSpec.java" "$p/RequestIds.java" "$p/ButtonGrid.java" "$p/CameraCrop.java" "$p/CardSpec.java" "$p/MonitorSpec.java" "$p/SharedReply.java" "$p/CardBoard.java" "$p/MediaState.java" "$p/PlaybackFailure.java" "$p/CameraTls.java" "$p/RtspSetup.java" "$p/CameraPerf.java" "$p/MediaDiagnostics.java" "$p/StallWatch.java" "$p/ChipSpec.java" "$p/ChipBoard.java" "$p/ImageStore.java" \
-  "$p/ClipStore.java" "$p/Chime.java" "$p/AudioTiming.java" "$p/MjpegParser.java" "$p/TvControl.java" "$p/WatchNext.java" "$p/RequestHeaders.java" "$p/GifInspector.java" /src/app/test/co/tbrkr/herald/PureTest.java /src/app/test/co/tbrkr/herald/CompanionTest.java \
+  "$p/Compat.java" "$p/MqttTopics.java" "$p/Ntfy.java" "$p/SoundDecision.java" "$p/Settings.java" "$p/MdiIndex.java" "$p/TileMedia.java" "$p/Mdi.java" "$p/Style.java" "$p/LookFields.java" "$p/LiveText.java" "$p/Typography.java" "$p/SurfaceDetails.java" "$p/SurfaceStyle.java" "$p/LookMotif.java" "$p/SecondSetMotifs.java" "$p/FontNames.java" "$p/MotionPresets.java" "$p/CardMotion.java" "$p/Setup.java" "$p/WebRtcSessions.java" "$p/SettingsModel.java" "$p/PairingText.java" "$p/SpokenCards.java" "$p/ChipLayout.java" "$p/HudNav.java" "$p/WebRules.java" "$p/ChipPulse.java" "$p/KeyPolicy.java" "$p/RemoteKeys.java" "$p/RemoteKeyLabels.java" "$p/ShortcutSwap.java" "$p/ShortcutIntents.java" "$p/RemoteBridgeContract.java" "$p/CardFrame.java" "$p/PassiveOverlay.java" "$p/Look.java" "$p/Category.java" "$p/Cidr.java" \
+  "$p/AnnounceSpec.java" "$p/RequestIds.java" "$p/ButtonGrid.java" "$p/CameraCrop.java" "$p/CardSpec.java" "$p/MonitorSpec.java" "$p/SharedReply.java" "$p/CardBoard.java" "$p/MediaState.java" "$p/PlaybackFailure.java" "$p/CameraTls.java" "$p/RtspSetup.java" "$p/CameraPerf.java" "$p/MediaDiagnostics.java" "$p/StallWatch.java" "$p/ChipSpec.java" "$p/ChipBoard.java" "$p/ChipRedraw.java" "$p/ImageStore.java" \
+  "$p/ClipStore.java" "$p/Chime.java" "$p/AudioTiming.java" "$p/MjpegParser.java" "$p/NewestFrame.java" "$p/TvControl.java" "$p/WatchNext.java" "$p/RequestHeaders.java" "$p/GifInspector.java" /src/app/test/co/tbrkr/herald/PureTest.java /src/app/test/co/tbrkr/herald/CompanionTest.java \
   /src/app/test/co/tbrkr/herald/CameraDiscoveryTest.java /src/app/test/co/tbrkr/herald/AncsProtocolTest.java \
   /src/app/test/co/tbrkr/herald/TourTest.java \
   /src/app/test/co/tbrkr/herald/remote/BridgeContractImportTest.java >&2
@@ -74,8 +74,19 @@ mkdir -p "$w/bridge-test"
 find /src/app/test/android-stubs /src/app/test/bridge /src/addon/remote-keys/test -name '*.java' > "$w/bridge-sources"
 echo "$p/RemoteBridgeHost.java" >> "$w/bridge-sources"
 echo /src/addon/remote-keys/src/co/tbrkr/herald/remote/RemoteKeysService.java >> "$w/bridge-sources"
-javac -Xlint:-options -d "$w/bridge-test" -cp "$w/test" @"$w/bridge-sources" >&2
+# The same doubles run the real MqttLink and Paho against a broker on the container's loopback.
+echo "$p/MqttLink.java" >> "$w/bridge-sources"
+paho=$(ls /opt/deps/org.eclipse.paho.client.mqttv3-*.jar)
+javac -Xlint:-options -d "$w/bridge-test" -cp "$w/test:$paho" @"$w/bridge-sources" >&2
 java -ea -Dherald.root=/src -cp "$w/bridge-test:$w/test" co.tbrkr.herald.remote.RemoteKeysServiceTest
+java -ea -cp "$w/bridge-test:$w/test:$paho" co.tbrkr.herald.MqttLinkTest
+# The real MjpegPlayer against a scripted camera on loopback, on the same doubles.
+mkdir -p "$w/mjpeg-test"
+find /src/app/test/android-stubs -name '*.java' > "$w/mjpeg-sources"
+echo "$p/MjpegPlayer.java" >> "$w/mjpeg-sources"
+echo /src/app/test/co/tbrkr/herald/MjpegPlayerTest.java >> "$w/mjpeg-sources"
+javac -Xlint:-options -d "$w/mjpeg-test" -cp "$w/test" @"$w/mjpeg-sources" >&2
+java -ea -cp "$w/mjpeg-test:$w/test" co.tbrkr.herald.MjpegPlayerTest
 
 ensure_key() (
   name=$1
@@ -276,9 +287,12 @@ find "$w/play-gen" -name 'R.java' \
   ! -path "$w/play-gen/androidx/media3/exoplayer/R.java" >> "$w/play-sources"
 javac -source 11 -target 11 -Xlint:-options -cp "$classpath:$w/app.jar:$play_classpath" -d "$w/play-classes" @"$w/play-sources"
 jar cf "$w/play.jar" -C "$w/play-classes" .
-d8 --lib "$AJ" --min-api 26 --output "$w/dex" "$w/app.jar" "$@"
+# The two editions are dexed side by side: they share only their input.
+d8 --lib "$AJ" --min-api 26 --output "$w/dex" "$w/app.jar" "$@" &
+standard_dex=$!
 # shellcheck disable=SC2046
 d8 --lib "$AJ" --min-api 26 --output "$w/play-dex" "$w/app.jar" "$w/play.jar" "$@" $(cat "$w/play-jars")
+wait "$standard_dex"
 
 descriptor=META-INF/services/org.eclipse.paho.client.mqttv3.spi.NetworkModuleFactory
 unzip -q /opt/deps/org.eclipse.paho.client.mqttv3-1.2.5.jar "$descriptor" '*.properties' -d "$w/paho"
@@ -980,7 +994,7 @@ if grep -Ev '^Lco/tbrkr/herald/remote/[A-Za-z0-9_$-]+;$|^Lco/tbrkr/herald/(Json|
 fi
 # The bridge tests' Android doubles and harness stay out of every dex.
 for listing in "$w/dexdump" "$w/play-dexdump"; do
-  if grep -E "Class descriptor  : 'L(android/(os|content|view|accessibilityservice)/|co/tbrkr/herald/(BridgeWire|BridgeHostTest)[;$]|co/tbrkr/herald/remote/RemoteKeysServiceTest[;$])" \
+  if grep -E "Class descriptor  : 'L(android/(os|content|view|graphics|widget|accessibilityservice)/|co/tbrkr/herald/(BridgeWire|BridgeHostTest|MjpegPlayerTest|MqttLinkTest)[;$]|co/tbrkr/herald/remote/RemoteKeysServiceTest[;$])" \
       "$listing" >&2; then
     echo "A test double is in $listing" >&2
     exit 1

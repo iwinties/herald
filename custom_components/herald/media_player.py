@@ -330,7 +330,9 @@ class HeraldMediaPlayer(BoxEntity, MediaPlayerEntity):
         await self._send_volume({"command": "volume_down"})
 
     async def async_mute_volume(self, mute: bool) -> None:
-        await self._send_volume({"command": "mute"})
+        # The TV's command switches mute over, so send it only when that gives what was asked for.
+        if self.is_volume_muted is not mute:
+            await self._send_volume({"command": "mute"})
 
     async def async_select_source(self, source: str) -> None:
         if self._data().get("tv_control_v1") is not True:

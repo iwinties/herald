@@ -61,7 +61,7 @@
     <string name="phone_look">Vérifier le Look du téléphone</string>
     <string name="phone_wait">Attendez la connexion de Herald et réessayez.</string>
     <string name="address">Adresse manuelle %1$s</string>
-    <string name="phone_help">Ouvrez Herald Companion sur le même Wi-Fi. Dans TVs, choisissez « %1$s ». Household permet d’afficher les caméras partagées et de proposer des Looks. Manager donne le contrôle complet des réglages du téléviseur, des caméras, des Looks et des intégrations.\n\nÀ l’apparition du code, vérifiez les droits et l’empreinte. Scannez ensuite le code QR dans Herald Companion ou saisissez les six chiffres.</string>
+    <string name="phone_help">Ouvrez Herald Companion sur le même Wi-Fi. Dans TVs, choisissez « %1$s ». Household permet d’afficher les caméras partagées et de proposer des Looks. Manager donne le contrôle complet des réglages du téléviseur, des caméras, des Looks et des intégrations.\n\nÀ l’apparition du code, vérifiez les droits et l’empreinte. Scannez ensuite le code QR dans Herald Companion ou saisissez les six chiffres.</string>
     <string name="remove_client">Supprimer le client</string>
     <string name="remove_title">Supprimer %1$s ?</string>
     <string name="remove_help">Ce client perdra l’accès jusqu’à la prochaine association.</string>
@@ -93,7 +93,7 @@
     <string name="view_pro">Voir Herald Pro</string>
     <string name="deactivate">Désactiver sur ce téléviseur</string>
     <string name="restore">Restaurer l’achat</string>
-    <string name="expired">Code expiré. Choisissez « Activer par téléphone » pour en obtenir un autre.</string>
+    <string name="expired">Code expiré. Choisissez « Activer par téléphone » pour en obtenir un autre.</string>
     <string name="live">Direct</string>
     <string name="back_hint">Appuyez sur Retour pour fermer</string>
     <string name="minimize">Réduire</string>
@@ -155,7 +155,7 @@
     <string name="demo_try">Essayer la démo</string>
     <string name="demo_safe">Démo sans effet sur vos appareils</string>
     <string name="demo_short">Démo</string>
-    <string name="next_look">Suivant</string>
+    <string name="next_look">Look suivant</string>
     <string name="not_now">Plus tard</string>
     <string name="demo_title">Aperçu du salon</string>
     <string name="close_preview">Fermer l’aperçu</string>
@@ -197,11 +197,11 @@
     <string name="pro_camera">Rondes et actions caméra</string>
     <string name="pro_camera_info">Enregistrez jusqu’à 8 rondes de caméras nommées, utilisez jusqu’à six boutons par caméra et suivez les mouvements.</string>
     <string name="pro_controls">Commandes et panneaux</string>
-    <string name="pro_controls_info">Jusqu’à 8 panneaux de commandes enregistrés, jusqu’à 10 tuiles avec deux actions chacune et grille. Maintenez OK pour régler.</string>
+    <string name="pro_controls_info">Basculez entre 8 panneaux enregistrés. Utilisez jusqu’à 10 tuiles avec deux actions chacune. Maintenez OK pour régler.</string>
     <string name="pro_remote">Touches et scènes</string>
     <string name="pro_remote_info">Pilotez Home Assistant avec 16 touches au maximum (appui simple, long ou double), plus Accueil et Retour.</string>
     <string name="pro_looks">74 Looks et polices</string>
-    <string name="pro_looks_info">64 Looks Pro, motifs sculptés, fonds animés, motifs, polices personnalisées et cinq styles de boutons.</string>
+    <string name="pro_looks_info">64 Looks Pro, ornements sculptés, fonds animés, motifs, polices personnalisées et cinq styles de boutons.</string>
     <string name="pro_whole">Un achat par foyer</string>
     <string name="pro_whole_info">Home Assistant partage Pro hors ligne avec les appareils Android TV, Google TV, Fire TV, Samsung Tizen et LG webOS associés.</string>
     <string name="pro_free">La version gratuite sur ce téléviseur comprend les alertes illimitées, jusqu’à %1$d boutons, %2$d commandes rapides, %3$d puces d’état, 10 Looks intégrés, jusqu’à %4$d Looks personnalisés enregistrés avec des limites d’importation distinctes, les caméras en direct, les mosaïques manuelles, les annonces Cast, l’association avec Companion et 1 raccourci de télécommande.</string>
@@ -230,7 +230,7 @@
     <string name="view_night">Nuit</string>
     <string name="view_exit">Quitter le mode Invité</string>
     <string name="view_hide">Masquer les alertes privées</string>
-    <string name="view_mode">Mode : %1$s</string>
+    <string name="view_mode">Mode : %1$s</string>
     <string name="view_manual">Manuel</string>
     <string name="view_default">Par défaut</string>
     <string name="view_rule">Règle</string>

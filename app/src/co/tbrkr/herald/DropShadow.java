@@ -46,17 +46,13 @@ final class DropShadow {
         int cap = 2*reach + (int)Math.ceil(radius);
         int source = 2*cap + 1;
         prepare(source,source,radius);
-        int border = cap+reach;
-        int outerWidth = width+2*reach, outerHeight = height+2*reach;
-        int bx = Math.min(border,outerWidth/2), by = Math.min(border,outerHeight/2);
-        int[] cuts = {0,border,border+1,mask.getWidth()};
-        int[] xs = {0,bx,outerWidth-bx,outerWidth}, ys = {0,by,outerHeight-by,outerHeight};
+        int[][] cols = CardFrame.patches(cap+reach, width+2*reach), rows = CardFrame.patches(cap+reach, height+2*reach);
         int x = left-reach, y = top-reach+offset;
-        for (int row=0; row<3; row++) for (int col=0; col<3; col++) {
-            if (row == 1 && col == 1) continue;
-            src.set(cuts[col], cuts[row], cuts[col + 1], cuts[row + 1]);
-            dst.set(x + xs[col], y + ys[row], x + xs[col + 1], y + ys[row + 1]);
-            canvas.drawBitmap(mask, src, dst, blit);
+        for (int[] row : rows) for (int[] col : cols) {
+            if (row == rows[1] && col == cols[1]) continue;
+            src.set(col[0], row[0], col[1], row[1]);
+            dst.set(x + col[2], y + row[2], x + col[3], y + row[3]);
+            if (!dst.isEmpty()) canvas.drawBitmap(mask, src, dst, blit);
         }
     }
 

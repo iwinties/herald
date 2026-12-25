@@ -48,7 +48,7 @@ Herald applies the category’s Look and customizations, then the card’s Look 
 
 Choose **Full TV** to check placement, then **Close-up** for details. The preview controls only change the sample. Compare the Free Glass, Cinema PiP and Paper Note Looks on the same screen. For a quieter example, [try Odeon or recolor Index](EXAMPLES.md#recolor-a-sculpted-look-or-use-radial-quick-controls).
 
-In the [theme gallery](https://herald.tbrkr.co/themes.html), **Featured** is a curated order. **Most viewed** and **Most copied** use separate activity counts. On TV, open **Preview Pro Looks** and advance with **Next Look** or OK. Back leaves the preview without applying a Look.
+In the [theme gallery](https://herald.tbrkr.co/themes), **Featured** is a curated order. **Most viewed** and **Most copied** use separate activity counts. On TV, open **Preview Pro Looks** and advance with **Next Look** or OK. Back leaves the preview without applying a Look.
 
 ### Browse all 74
 
@@ -62,16 +62,16 @@ Selecting a built-in Free Look on the TV uses no import. The Studio copy of a Fr
 
 | Look | Studio preview | Theme code |
 |---|---|---|
-| [Glass](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.glass) `glass` | [![Glass in Studio](images/looks/studio-glass.webp)](images/looks/studio-glass.webp) | `HT-BASE-GLAS` |
-| [Paper Note](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.paper-note) `paper-note` | [![Paper Note in Studio](images/looks/studio-paper-note.webp)](images/looks/studio-paper-note.webp) | `HT-BASE-PAPR` |
-| [Night Shift](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.night-shift) `night-shift` | [![Night Shift in Studio](images/looks/studio-night-shift.webp)](images/looks/studio-night-shift.webp) | `HT-BASE-NGHT` |
-| [Classic](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.classic) `classic` | [![Classic in Studio](images/looks/studio-classic.webp)](images/looks/studio-classic.webp) | `HT-BASE-CLAS` |
-| [Pill](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.pill) `pill` | [![Pill in Studio](images/looks/studio-pill.webp)](images/looks/studio-pill.webp) | `HT-BASE-PLLM` |
-| [Minimal](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.minimal) `minimal` | [![Minimal in Studio](images/looks/studio-minimal.webp)](images/looks/studio-minimal.webp) | `HT-BASE-MNML` |
-| [Banner](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.banner) `banner` | [![Banner in Studio](images/looks/studio-banner.webp)](images/looks/studio-banner.webp) | `HT-BASE-BNNR` |
-| [On Air](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.on-air) `on-air` | [![On Air in Studio](images/looks/studio-on-air.webp)](images/looks/studio-on-air.webp) | `HT-BASE-LYVE` |
-| [Cinema PiP](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.viewport) `viewport` | [![Cinema PiP in Studio](images/looks/studio-viewport.webp)](images/looks/studio-viewport.webp) | `HT-BASE-CNEP` |
-| [Alert](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.alert) `alert` | [![Alert in Studio](images/looks/studio-alert.webp)](images/looks/studio-alert.webp) | `HT-BASE-ALRT` |
+| [Glass](https://herald.tbrkr.co/editor?ref=ha_docs#look.glass) `glass` | [![Glass in Studio](images/looks/studio-glass.webp)](images/looks/studio-glass.webp) | `HT-BASE-GLAS` |
+| [Paper Note](https://herald.tbrkr.co/editor?ref=ha_docs#look.paper-note) `paper-note` | [![Paper Note in Studio](images/looks/studio-paper-note.webp)](images/looks/studio-paper-note.webp) | `HT-BASE-PAPR` |
+| [Night Shift](https://herald.tbrkr.co/editor?ref=ha_docs#look.night-shift) `night-shift` | [![Night Shift in Studio](images/looks/studio-night-shift.webp)](images/looks/studio-night-shift.webp) | `HT-BASE-NGHT` |
+| [Classic](https://herald.tbrkr.co/editor?ref=ha_docs#look.classic) `classic` | [![Classic in Studio](images/looks/studio-classic.webp)](images/looks/studio-classic.webp) | `HT-BASE-CLAS` |
+| [Pill](https://herald.tbrkr.co/editor?ref=ha_docs#look.pill) `pill` | [![Pill in Studio](images/looks/studio-pill.webp)](images/looks/studio-pill.webp) | `HT-BASE-PLLM` |
+| [Minimal](https://herald.tbrkr.co/editor?ref=ha_docs#look.minimal) `minimal` | [![Minimal in Studio](images/looks/studio-minimal.webp)](images/looks/studio-minimal.webp) | `HT-BASE-MNML` |
+| [Banner](https://herald.tbrkr.co/editor?ref=ha_docs#look.banner) `banner` | [![Banner in Studio](images/looks/studio-banner.webp)](images/looks/studio-banner.webp) | `HT-BASE-BNNR` |
+| [On Air](https://herald.tbrkr.co/editor?ref=ha_docs#look.on-air) `on-air` | [![On Air in Studio](images/looks/studio-on-air.webp)](images/looks/studio-on-air.webp) | `HT-BASE-LYVE` |
+| [Cinema PiP](https://herald.tbrkr.co/editor?ref=ha_docs#look.viewport) `viewport` | [![Cinema PiP in Studio](images/looks/studio-viewport.webp)](images/looks/studio-viewport.webp) | `HT-BASE-CNEP` |
+| [Alert](https://herald.tbrkr.co/editor?ref=ha_docs#look.alert) `alert` | [![Alert in Studio](images/looks/studio-alert.webp)](images/looks/studio-alert.webp) | `HT-BASE-ALRT` |
 
 #### Light and glass · Pro
 
@@ -82,22 +82,22 @@ Use **Move and resize light** to place the artwork. Choose **Center** to keep th
 
 | Look | Studio preview | Theme code | Light | Speed | Buttons |
 |---|---|---|---|---|---|
-| [Aurora Glass](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.aurora-glass) `aurora-glass` | [![Aurora Glass](images/looks/studio-aurora-glass.webp)](images/looks/studio-aurora-glass.webp) | `HT-PRME-AURA` | `aurora_glass`: two curtains of light and a [glass edge](#glass-edge) | Slow | `glass` |
-| [Golden Hour](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.golden-hour) `golden-hour` | [![Golden Hour](images/looks/studio-golden-hour.webp)](images/looks/studio-golden-hour.webp) | `HT-PRME-GHUR` | `bokeh`: soft circles in amber light | Slow | `ticket` |
-| [Glass Orchid](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.glass-orchid) `glass-orchid` | [![Glass Orchid](images/looks/studio-glass-orchid.webp)](images/looks/studio-glass-orchid.webp) | `HT-PRME-PETL` | `bloom`: eight petals open and fold | Slow | `glass` |
-| [Northern Lights](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.northern-lights) `northern-lights` | [![Northern Lights](images/looks/studio-northern-lights.webp)](images/looks/studio-northern-lights.webp) | `HT-PRME-NRTH` | `aurora`: mint and violet ribbons | Slow | `glass` |
-| [Levitate](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.levitate) `levitate` | [![Levitate](images/looks/studio-levitate.webp)](images/looks/studio-levitate.webp) | `HT-PRME-LEVT` | `layers`: four panes lift and settle | Slow | `glass` |
-| [Ridgeline](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.ridgeline) `ridgeline` | [![Ridgeline](images/looks/studio-ridgeline.webp)](images/looks/studio-ridgeline.webp) | `HT-PRME-RDGE` | `landscape`: sun and hills at different speeds | Slow | `glass` |
-| [Tidal Glass](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.tidal-glass) `tidal-glass` | [![Tidal Glass](images/looks/studio-tidal-glass.webp)](images/looks/studio-tidal-glass.webp) | `HT-PRME-TDAL` | `ripples`: rings across a pool | Normal | `glass` |
-| [Marquee](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.marquee) `marquee` | [![Marquee](images/looks/studio-marquee.webp)](images/looks/studio-marquee.webp) | `HT-PRME-MRQE` | `chase`: small lights along the edge | Normal | `neon` |
-| [Fluted Glass](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.fluted-glass) `fluted-glass` | [![Fluted Glass](images/looks/studio-fluted-glass.webp)](images/looks/studio-fluted-glass.webp) | `HT-PRME-FLUT` | `fluted`: a highlight bends through ribs | Slow | `glass` |
-| [After Rain](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.after-rain) `after-rain` | [![After Rain](images/looks/studio-after-rain.webp)](images/looks/studio-after-rain.webp) | `HT-PRME-RAYN` | `rain`: fine drops on slate | Normal | `keycap` |
-| [Liquid Pearl](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.liquid-pearl) `liquid-pearl` | [![Liquid Pearl](images/looks/studio-liquid-pearl.webp)](images/looks/studio-liquid-pearl.webp) | `HT-PRME-PRLL` | `liquid`: a droplet and its reflection stretch | Slow | `glass` |
-| [Soundcheck](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.soundcheck) `soundcheck` | [![Soundcheck](images/looks/studio-soundcheck.webp)](images/looks/studio-soundcheck.webp) | `HT-PRME-BEAT` | `equalizer`: bars on a timer | Normal | `neon` |
-| [Atlas](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.atlas) `atlas` | [![Atlas](images/looks/studio-atlas.webp)](images/looks/studio-atlas.webp) | `HT-PRME-ATLS` | `contours`: fine map lines | Slow | `ticket` |
-| [Prism](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.prism) `prism` | [![Prism](images/looks/studio-prism.webp)](images/looks/studio-prism.webp) | `HT-PRME-PRSM` | `prism`: a reflection over angled panes | Slow | `cut` |
-| [Orbit](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.orbit) `orbit` | [![Orbit](images/looks/studio-orbit.webp)](images/looks/studio-orbit.webp) | `HT-PRME-STRS` | `orbit`: three lights in a star field | Slow | `keycap` |
-| [Weave](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.weave) `weave` | [![Weave](images/looks/studio-weave.webp)](images/looks/studio-weave.webp) | `HT-PRME-WEAV` | `weave`: overlapping bands | Slow | `cut` |
+| [Aurora Glass](https://herald.tbrkr.co/editor?ref=ha_docs#look.aurora-glass) `aurora-glass` | [![Aurora Glass](images/looks/studio-aurora-glass.webp)](images/looks/studio-aurora-glass.webp) | `HT-PRME-AURA` | `aurora_glass`: two curtains of light and a [glass edge](#glass-edge) | Slow | `glass` |
+| [Golden Hour](https://herald.tbrkr.co/editor?ref=ha_docs#look.golden-hour) `golden-hour` | [![Golden Hour](images/looks/studio-golden-hour.webp)](images/looks/studio-golden-hour.webp) | `HT-PRME-GHUR` | `bokeh`: soft circles in amber light | Slow | `ticket` |
+| [Glass Orchid](https://herald.tbrkr.co/editor?ref=ha_docs#look.glass-orchid) `glass-orchid` | [![Glass Orchid](images/looks/studio-glass-orchid.webp)](images/looks/studio-glass-orchid.webp) | `HT-PRME-PETL` | `bloom`: eight petals open and fold | Slow | `glass` |
+| [Northern Lights](https://herald.tbrkr.co/editor?ref=ha_docs#look.northern-lights) `northern-lights` | [![Northern Lights](images/looks/studio-northern-lights.webp)](images/looks/studio-northern-lights.webp) | `HT-PRME-NRTH` | `aurora`: mint and violet ribbons | Slow | `glass` |
+| [Levitate](https://herald.tbrkr.co/editor?ref=ha_docs#look.levitate) `levitate` | [![Levitate](images/looks/studio-levitate.webp)](images/looks/studio-levitate.webp) | `HT-PRME-LEVT` | `layers`: four panes lift and settle | Slow | `glass` |
+| [Ridgeline](https://herald.tbrkr.co/editor?ref=ha_docs#look.ridgeline) `ridgeline` | [![Ridgeline](images/looks/studio-ridgeline.webp)](images/looks/studio-ridgeline.webp) | `HT-PRME-RDGE` | `landscape`: sun and hills at different speeds | Slow | `glass` |
+| [Tidal Glass](https://herald.tbrkr.co/editor?ref=ha_docs#look.tidal-glass) `tidal-glass` | [![Tidal Glass](images/looks/studio-tidal-glass.webp)](images/looks/studio-tidal-glass.webp) | `HT-PRME-TDAL` | `ripples`: rings across a pool | Normal | `glass` |
+| [Marquee](https://herald.tbrkr.co/editor?ref=ha_docs#look.marquee) `marquee` | [![Marquee](images/looks/studio-marquee.webp)](images/looks/studio-marquee.webp) | `HT-PRME-MRQE` | `chase`: small lights along the edge | Normal | `neon` |
+| [Fluted Glass](https://herald.tbrkr.co/editor?ref=ha_docs#look.fluted-glass) `fluted-glass` | [![Fluted Glass](images/looks/studio-fluted-glass.webp)](images/looks/studio-fluted-glass.webp) | `HT-PRME-FLUT` | `fluted`: a highlight bends through ribs | Slow | `glass` |
+| [After Rain](https://herald.tbrkr.co/editor?ref=ha_docs#look.after-rain) `after-rain` | [![After Rain](images/looks/studio-after-rain.webp)](images/looks/studio-after-rain.webp) | `HT-PRME-RAYN` | `rain`: fine drops on slate | Normal | `keycap` |
+| [Liquid Pearl](https://herald.tbrkr.co/editor?ref=ha_docs#look.liquid-pearl) `liquid-pearl` | [![Liquid Pearl](images/looks/studio-liquid-pearl.webp)](images/looks/studio-liquid-pearl.webp) | `HT-PRME-PRLL` | `liquid`: a droplet and its reflection stretch | Slow | `glass` |
+| [Soundcheck](https://herald.tbrkr.co/editor?ref=ha_docs#look.soundcheck) `soundcheck` | [![Soundcheck](images/looks/studio-soundcheck.webp)](images/looks/studio-soundcheck.webp) | `HT-PRME-BEAT` | `equalizer`: bars on a timer | Normal | `neon` |
+| [Atlas](https://herald.tbrkr.co/editor?ref=ha_docs#look.atlas) `atlas` | [![Atlas](images/looks/studio-atlas.webp)](images/looks/studio-atlas.webp) | `HT-PRME-ATLS` | `contours`: fine map lines | Slow | `ticket` |
+| [Prism](https://herald.tbrkr.co/editor?ref=ha_docs#look.prism) `prism` | [![Prism](images/looks/studio-prism.webp)](images/looks/studio-prism.webp) | `HT-PRME-PRSM` | `prism`: a reflection over angled panes | Slow | `cut` |
+| [Orbit](https://herald.tbrkr.co/editor?ref=ha_docs#look.orbit) `orbit` | [![Orbit](images/looks/studio-orbit.webp)](images/looks/studio-orbit.webp) | `HT-PRME-STRS` | `orbit`: three lights in a star field | Slow | `keycap` |
+| [Weave](https://herald.tbrkr.co/editor?ref=ha_docs#look.weave) `weave` | [![Weave](images/looks/studio-weave.webp)](images/looks/studio-weave.webp) | `HT-PRME-WEAV` | `weave`: overlapping bands | Slow | `cut` |
 
 ### Sculpted Looks
 
@@ -105,57 +105,57 @@ These 30 Pro Looks give cards, status chips and Quick Controls their own shapes 
 
 Use `background` and `opacity` for the base. Set `motif_color`, `motif_secondary_color` or `motif_surface_color` to customize the artwork. Keep `auto` to let the Look choose each color. [Try the three color examples](EXAMPLES.md#recolor-a-sculpted-look-or-use-radial-quick-controls). These Looks draw their own frame, so `border` does not show on them. Button borders do.
 
-Choose `still` for `motif_motion` to stop decorative movement. Choose **Panel → Layout → Look layout** and **Appearance → Quick Controls cards** to use the suggested arrangement. The final column opens the editable panel for each Look. [Compare six panel examples](QUICK_CONTROLS.md#try-a-sculpted-panel). The [API reference](API.md) lists the available motif and navigation options.
+Choose `still` for `motif_motion` to stop decorative movement. Choose **Panel → Layout → Look layout** and **Appearance → Quick Controls cards** to use the suggested arrangement. The final column opens the editable panel for each Look. [Compare six panel examples](QUICK_CONTROLS.md#try-a-sculpted-panel). Set `motif_navigation` to `look`, `radial` or `paged` to move through Quick Controls the way the Look suggests, or `default` for a plain row or grid. [All motif options](API.md#style-fields)
 
 #### Instruments and controls · Pro
 
 | Look | Studio preview | Theme code | Suggested controls |
 |---|---|---|---|
-| [Aperture](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.aperture) `aperture` | [![Aperture in Studio](images/looks/studio-aperture.webp)](images/looks/studio-aperture.webp) | `HT-PRME-LENS` | [Compass](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.aperture) |
-| [Stereo](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.stereo) `stereo` | [![Stereo in Studio](images/looks/studio-stereo.webp)](images/looks/studio-stereo.webp) | `HT-PRME-STRE` | [Row](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.stereo) |
-| [Louver](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.louver) `louver` | [![Louver in Studio](images/looks/studio-louver.webp)](images/looks/studio-louver.webp) | `HT-PRME-SLAT` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.louver) |
-| [Departures](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.departures) `departures` | [![Departures in Studio](images/looks/studio-departures.webp)](images/looks/studio-departures.webp) | `HT-PRME-FLAP` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.departures) |
-| [Extra Life](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.extra-life) `extra-life` | [![Extra Life in Studio](images/looks/studio-extra-life.webp)](images/looks/studio-extra-life.webp) | `HT-PRME-XLFE` | [Row](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.extra-life) |
-| [Lowlight](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.lowlight) `lowlight` | [![Lowlight in Studio](images/looks/studio-lowlight.webp)](images/looks/studio-lowlight.webp) | `HT-SSET-LWLT` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.lowlight) |
+| [Aperture](https://herald.tbrkr.co/editor?ref=ha_docs#look.aperture) `aperture` | [![Aperture in Studio](images/looks/studio-aperture.webp)](images/looks/studio-aperture.webp) | `HT-PRME-LENS` | [Compass](https://herald.tbrkr.co/editor?ref=ha_docs#controls.aperture) |
+| [Stereo](https://herald.tbrkr.co/editor?ref=ha_docs#look.stereo) `stereo` | [![Stereo in Studio](images/looks/studio-stereo.webp)](images/looks/studio-stereo.webp) | `HT-PRME-STRE` | [Row](https://herald.tbrkr.co/editor?ref=ha_docs#controls.stereo) |
+| [Louver](https://herald.tbrkr.co/editor?ref=ha_docs#look.louver) `louver` | [![Louver in Studio](images/looks/studio-louver.webp)](images/looks/studio-louver.webp) | `HT-PRME-SLAT` | [List](https://herald.tbrkr.co/editor?ref=ha_docs#controls.louver) |
+| [Departures](https://herald.tbrkr.co/editor?ref=ha_docs#look.departures) `departures` | [![Departures in Studio](images/looks/studio-departures.webp)](images/looks/studio-departures.webp) | `HT-PRME-FLAP` | [List](https://herald.tbrkr.co/editor?ref=ha_docs#controls.departures) |
+| [Extra Life](https://herald.tbrkr.co/editor?ref=ha_docs#look.extra-life) `extra-life` | [![Extra Life in Studio](images/looks/studio-extra-life.webp)](images/looks/studio-extra-life.webp) | `HT-PRME-XLFE` | [Row](https://herald.tbrkr.co/editor?ref=ha_docs#controls.extra-life) |
+| [Lowlight](https://herald.tbrkr.co/editor?ref=ha_docs#look.lowlight) `lowlight` | [![Lowlight in Studio](images/looks/studio-lowlight.webp)](images/looks/studio-lowlight.webp) | `HT-SSET-LWLT` | [List](https://herald.tbrkr.co/editor?ref=ha_docs#controls.lowlight) |
 
 #### Quiet and practical · Pro
 
 | Look | Studio preview | Theme code | Suggested controls |
 |---|---|---|---|
-| [Index](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.index) `index` | [![Index in Studio](images/looks/studio-index.webp)](images/looks/studio-index.webp) | `HT-PRME-NDEX` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.index) |
-| [Porcelain](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.porcelain) `porcelain` | [![Porcelain in Studio](images/looks/studio-porcelain.webp)](images/looks/studio-porcelain.webp) | `HT-PRME-PRCL` | [Grid](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.porcelain) |
-| [Whisper](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.whisper) `whisper` | [![Whisper in Studio](images/looks/studio-whisper.webp)](images/looks/studio-whisper.webp) | `HT-PRME-WHSP` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.whisper) |
-| [Sidecar](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.sidecar) `sidecar` | [![Sidecar in Studio](images/looks/studio-sidecar.webp)](images/looks/studio-sidecar.webp) | `HT-SSET-SDCR` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.sidecar) |
-| [Cove](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.cove) `cove` | [![Cove in Studio](images/looks/studio-cove.webp)](images/looks/studio-cove.webp) | `HT-SSET-CVEE` | [Grid](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.cove) |
-| [Thread](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.thread) `thread` | [![Thread in Studio](images/looks/studio-thread.webp)](images/looks/studio-thread.webp) | `HT-SSET-THRD` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.thread) |
-| [Mist](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.mist) `mist` | [![Mist in Studio](images/looks/studio-mist.webp)](images/looks/studio-mist.webp) | `HT-SSET-MYST` | [Grid](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.mist) |
-| [Proof](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.proof) `proof` | [![Proof in Studio](images/looks/studio-proof.webp)](images/looks/studio-proof.webp) | `HT-SSET-PRUF` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.proof) |
-| [Bookmark](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.bookmark) `bookmark` | [![Bookmark in Studio](images/looks/studio-bookmark.webp)](images/looks/studio-bookmark.webp) | `HT-SSET-BKMR` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.bookmark) |
+| [Index](https://herald.tbrkr.co/editor?ref=ha_docs#look.index) `index` | [![Index in Studio](images/looks/studio-index.webp)](images/looks/studio-index.webp) | `HT-PRME-NDEX` | [List](https://herald.tbrkr.co/editor?ref=ha_docs#controls.index) |
+| [Porcelain](https://herald.tbrkr.co/editor?ref=ha_docs#look.porcelain) `porcelain` | [![Porcelain in Studio](images/looks/studio-porcelain.webp)](images/looks/studio-porcelain.webp) | `HT-PRME-PRCL` | [Grid](https://herald.tbrkr.co/editor?ref=ha_docs#controls.porcelain) |
+| [Whisper](https://herald.tbrkr.co/editor?ref=ha_docs#look.whisper) `whisper` | [![Whisper in Studio](images/looks/studio-whisper.webp)](images/looks/studio-whisper.webp) | `HT-PRME-WHSP` | [List](https://herald.tbrkr.co/editor?ref=ha_docs#controls.whisper) |
+| [Sidecar](https://herald.tbrkr.co/editor?ref=ha_docs#look.sidecar) `sidecar` | [![Sidecar in Studio](images/looks/studio-sidecar.webp)](images/looks/studio-sidecar.webp) | `HT-SSET-SDCR` | [List](https://herald.tbrkr.co/editor?ref=ha_docs#controls.sidecar) |
+| [Cove](https://herald.tbrkr.co/editor?ref=ha_docs#look.cove) `cove` | [![Cove in Studio](images/looks/studio-cove.webp)](images/looks/studio-cove.webp) | `HT-SSET-CVEE` | [Grid](https://herald.tbrkr.co/editor?ref=ha_docs#controls.cove) |
+| [Thread](https://herald.tbrkr.co/editor?ref=ha_docs#look.thread) `thread` | [![Thread in Studio](images/looks/studio-thread.webp)](images/looks/studio-thread.webp) | `HT-SSET-THRD` | [List](https://herald.tbrkr.co/editor?ref=ha_docs#controls.thread) |
+| [Mist](https://herald.tbrkr.co/editor?ref=ha_docs#look.mist) `mist` | [![Mist in Studio](images/looks/studio-mist.webp)](images/looks/studio-mist.webp) | `HT-SSET-MYST` | [Grid](https://herald.tbrkr.co/editor?ref=ha_docs#controls.mist) |
+| [Proof](https://herald.tbrkr.co/editor?ref=ha_docs#look.proof) `proof` | [![Proof in Studio](images/looks/studio-proof.webp)](images/looks/studio-proof.webp) | `HT-SSET-PRUF` | [List](https://herald.tbrkr.co/editor?ref=ha_docs#controls.proof) |
+| [Bookmark](https://herald.tbrkr.co/editor?ref=ha_docs#look.bookmark) `bookmark` | [![Bookmark in Studio](images/looks/studio-bookmark.webp)](images/looks/studio-bookmark.webp) | `HT-SSET-BKMR` | [List](https://herald.tbrkr.co/editor?ref=ha_docs#controls.bookmark) |
 
 #### Print and color · Pro
 
 | Look | Studio preview | Theme code | Suggested controls |
 |---|---|---|---|
-| [Satsuma](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.satsuma) `satsuma` | [![Satsuma in Studio](images/looks/studio-satsuma.webp)](images/looks/studio-satsuma.webp) | `HT-SSET-SATS` | [Grid](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.satsuma) |
-| [Bonbon](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.bonbon) `bonbon` | [![Bonbon in Studio](images/looks/studio-bonbon.webp)](images/looks/studio-bonbon.webp) | `HT-PRME-BNBN` | [Grid](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.bonbon) |
-| [Form Club](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.form-club) `form-club` | [![Form Club in Studio](images/looks/studio-form-club.webp)](images/looks/studio-form-club.webp) | `HT-PRME-FRMC` | [Row](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.form-club) |
-| [Cutout](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.cutout) `cutout` | [![Cutout in Studio](images/looks/studio-cutout.webp)](images/looks/studio-cutout.webp) | `HT-PRME-CTUT` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.cutout) |
-| [Cobalt](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.cobalt) `cobalt` | [![Cobalt in Studio](images/looks/studio-cobalt.webp)](images/looks/studio-cobalt.webp) | `HT-SSET-CBLT` | [Grid](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.cobalt) |
-| [Halftone](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.halftone) `halftone` | [![Halftone in Studio](images/looks/studio-halftone.webp)](images/looks/studio-halftone.webp) | `HT-SSET-HLFT` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.halftone) |
-| [Sprint](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.sprint) `sprint` | [![Sprint in Studio](images/looks/studio-sprint.webp)](images/looks/studio-sprint.webp) | `HT-SSET-SPRT` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.sprint) |
-| [Fanfare](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.fanfare) `fanfare` | [![Fanfare in Studio](images/looks/studio-fanfare.webp)](images/looks/studio-fanfare.webp) | `HT-PRME-FNFR` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.fanfare) |
-| [Fringe](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.fringe) `fringe` | [![Fringe in Studio](images/looks/studio-fringe.webp)](images/looks/studio-fringe.webp) | `HT-SSET-FRNG` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.fringe) |
+| [Satsuma](https://herald.tbrkr.co/editor?ref=ha_docs#look.satsuma) `satsuma` | [![Satsuma in Studio](images/looks/studio-satsuma.webp)](images/looks/studio-satsuma.webp) | `HT-SSET-SATS` | [Grid](https://herald.tbrkr.co/editor?ref=ha_docs#controls.satsuma) |
+| [Bonbon](https://herald.tbrkr.co/editor?ref=ha_docs#look.bonbon) `bonbon` | [![Bonbon in Studio](images/looks/studio-bonbon.webp)](images/looks/studio-bonbon.webp) | `HT-PRME-BNBN` | [Grid](https://herald.tbrkr.co/editor?ref=ha_docs#controls.bonbon) |
+| [Form Club](https://herald.tbrkr.co/editor?ref=ha_docs#look.form-club) `form-club` | [![Form Club in Studio](images/looks/studio-form-club.webp)](images/looks/studio-form-club.webp) | `HT-PRME-FRMC` | [Row](https://herald.tbrkr.co/editor?ref=ha_docs#controls.form-club) |
+| [Cutout](https://herald.tbrkr.co/editor?ref=ha_docs#look.cutout) `cutout` | [![Cutout in Studio](images/looks/studio-cutout.webp)](images/looks/studio-cutout.webp) | `HT-PRME-CTUT` | [List](https://herald.tbrkr.co/editor?ref=ha_docs#controls.cutout) |
+| [Cobalt](https://herald.tbrkr.co/editor?ref=ha_docs#look.cobalt) `cobalt` | [![Cobalt in Studio](images/looks/studio-cobalt.webp)](images/looks/studio-cobalt.webp) | `HT-SSET-CBLT` | [Grid](https://herald.tbrkr.co/editor?ref=ha_docs#controls.cobalt) |
+| [Halftone](https://herald.tbrkr.co/editor?ref=ha_docs#look.halftone) `halftone` | [![Halftone in Studio](images/looks/studio-halftone.webp)](images/looks/studio-halftone.webp) | `HT-SSET-HLFT` | [List](https://herald.tbrkr.co/editor?ref=ha_docs#controls.halftone) |
+| [Sprint](https://herald.tbrkr.co/editor?ref=ha_docs#look.sprint) `sprint` | [![Sprint in Studio](images/looks/studio-sprint.webp)](images/looks/studio-sprint.webp) | `HT-SSET-SPRT` | [List](https://herald.tbrkr.co/editor?ref=ha_docs#controls.sprint) |
+| [Fanfare](https://herald.tbrkr.co/editor?ref=ha_docs#look.fanfare) `fanfare` | [![Fanfare in Studio](images/looks/studio-fanfare.webp)](images/looks/studio-fanfare.webp) | `HT-PRME-FNFR` | [List](https://herald.tbrkr.co/editor?ref=ha_docs#controls.fanfare) |
+| [Fringe](https://herald.tbrkr.co/editor?ref=ha_docs#look.fringe) `fringe` | [![Fringe in Studio](images/looks/studio-fringe.webp)](images/looks/studio-fringe.webp) | `HT-SSET-FRNG` | [List](https://herald.tbrkr.co/editor?ref=ha_docs#controls.fringe) |
 
 #### Materials and craft · Pro
 
 | Look | Studio preview | Theme code | Suggested controls |
 |---|---|---|---|
-| [Odeon](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.odeon) `odeon` | [![Odeon in Studio](images/looks/studio-odeon.webp)](images/looks/studio-odeon.webp) | `HT-PRME-DECN` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.odeon) |
-| [Koi](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.koi) `koi` | [![Koi in Studio](images/looks/studio-koi.webp)](images/looks/studio-koi.webp) | `HT-PRME-KARP` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.koi) |
-| [Canopy](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.canopy) `canopy` | [![Canopy in Studio](images/looks/studio-canopy.webp)](images/looks/studio-canopy.webp) | `HT-PRME-CNPY` | [Grid](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.canopy) |
-| [Terrazzo](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.terrazzo) `terrazzo` | [![Terrazzo in Studio](images/looks/studio-terrazzo.webp)](images/looks/studio-terrazzo.webp) | `HT-SSET-TRZZ` | [Grid](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.terrazzo) |
-| [Reserve](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.reserve) `reserve` | [![Reserve in Studio](images/looks/studio-reserve.webp)](images/looks/studio-reserve.webp) | `HT-SSET-RSRV` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.reserve) |
-| [Selvedge](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.selvedge) `selvedge` | [![Selvedge in Studio](images/looks/studio-selvedge.webp)](images/looks/studio-selvedge.webp) | `HT-SSET-SLVG` | [Grid](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.selvedge) |
+| [Odeon](https://herald.tbrkr.co/editor?ref=ha_docs#look.odeon) `odeon` | [![Odeon in Studio](images/looks/studio-odeon.webp)](images/looks/studio-odeon.webp) | `HT-PRME-DECN` | [List](https://herald.tbrkr.co/editor?ref=ha_docs#controls.odeon) |
+| [Koi](https://herald.tbrkr.co/editor?ref=ha_docs#look.koi) `koi` | [![Koi in Studio](images/looks/studio-koi.webp)](images/looks/studio-koi.webp) | `HT-PRME-KARP` | [List](https://herald.tbrkr.co/editor?ref=ha_docs#controls.koi) |
+| [Canopy](https://herald.tbrkr.co/editor?ref=ha_docs#look.canopy) `canopy` | [![Canopy in Studio](images/looks/studio-canopy.webp)](images/looks/studio-canopy.webp) | `HT-PRME-CNPY` | [Grid](https://herald.tbrkr.co/editor?ref=ha_docs#controls.canopy) |
+| [Terrazzo](https://herald.tbrkr.co/editor?ref=ha_docs#look.terrazzo) `terrazzo` | [![Terrazzo in Studio](images/looks/studio-terrazzo.webp)](images/looks/studio-terrazzo.webp) | `HT-SSET-TRZZ` | [Grid](https://herald.tbrkr.co/editor?ref=ha_docs#controls.terrazzo) |
+| [Reserve](https://herald.tbrkr.co/editor?ref=ha_docs#look.reserve) `reserve` | [![Reserve in Studio](images/looks/studio-reserve.webp)](images/looks/studio-reserve.webp) | `HT-SSET-RSRV` | [List](https://herald.tbrkr.co/editor?ref=ha_docs#controls.reserve) |
+| [Selvedge](https://herald.tbrkr.co/editor?ref=ha_docs#look.selvedge) `selvedge` | [![Selvedge in Studio](images/looks/studio-selvedge.webp)](images/looks/studio-selvedge.webp) | `HT-SSET-SLVG` | [Grid](https://herald.tbrkr.co/editor?ref=ha_docs#controls.selvedge) |
 
 ### Pattern Looks
 
@@ -163,10 +163,10 @@ Choose `still` for `motif_motion` to stop decorative movement. Choose **Panel �
 
 | Look | Studio preview | Theme code |
 |---|---|---|
-| [Pit Lane](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.pit-lane) `pit-lane` | [![Pit Lane](images/looks/studio-pit-lane.webp)](images/looks/studio-pit-lane.webp) | `HT-PRME-PYTL` |
-| [Pink Press](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.pink-press) `pink-press` | [![Pink Press](images/looks/studio-pink-press.webp)](images/looks/studio-pink-press.webp) | `HT-PRME-PNKR` |
-| [Lunar Tide](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.lunar-tide) `lunar-tide` | [![Lunar Tide](images/looks/studio-lunar-tide.webp)](images/looks/studio-lunar-tide.webp) | `HT-PRME-LUNA` |
-| [Mint Grid](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.mint-grid) `mint-grid` | [![Mint Grid](images/looks/studio-mint-grid.webp)](images/looks/studio-mint-grid.webp) | `HT-PRME-MYNT` |
+| [Pit Lane](https://herald.tbrkr.co/editor?ref=ha_docs#look.pit-lane) `pit-lane` | [![Pit Lane](images/looks/studio-pit-lane.webp)](images/looks/studio-pit-lane.webp) | `HT-PRME-PYTL` |
+| [Pink Press](https://herald.tbrkr.co/editor?ref=ha_docs#look.pink-press) `pink-press` | [![Pink Press](images/looks/studio-pink-press.webp)](images/looks/studio-pink-press.webp) | `HT-PRME-PNKR` |
+| [Lunar Tide](https://herald.tbrkr.co/editor?ref=ha_docs#look.lunar-tide) `lunar-tide` | [![Lunar Tide](images/looks/studio-lunar-tide.webp)](images/looks/studio-lunar-tide.webp) | `HT-PRME-LUNA` |
+| [Mint Grid](https://herald.tbrkr.co/editor?ref=ha_docs#look.mint-grid) `mint-grid` | [![Mint Grid](images/looks/studio-mint-grid.webp)](images/looks/studio-mint-grid.webp) | `HT-PRME-MYNT` |
 
 ### TV classics · Pro
 
@@ -174,20 +174,20 @@ All 14 classics have Studio presets. A named Pro Look requires Pro on the TV. So
 
 | Look | Studio preview | Theme code |
 |---|---|---|
-| [Hi-Fi VFD](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.vfd) `vfd` | [![Hi-Fi VFD in Studio](images/looks/studio-vfd.webp)](images/looks/studio-vfd.webp) | `HT-PRME-HFVD` |
-| [Terminal](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.terminal) `terminal` | [![Terminal in Studio](images/looks/studio-terminal.webp)](images/looks/studio-terminal.webp) | `HT-PRME-TERM` |
-| [Blueprint](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.blueprint) `blueprint` | [![Blueprint in Studio](images/looks/studio-blueprint.webp)](images/looks/studio-blueprint.webp) | `HT-PRME-BLUE` |
-| [Transit](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.swiss) `swiss` | [![Transit in Studio](images/looks/studio-swiss.webp)](images/looks/studio-swiss.webp) | `HT-PRME-TRNS` |
-| [Daylight](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.daylight) `daylight` | [![Daylight in Studio](images/looks/studio-daylight.webp)](images/looks/studio-daylight.webp) | `HT-PRME-DAYL` |
-| [Broadcast](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.chyron) `chyron` | [![Broadcast in Studio](images/looks/studio-chyron.webp)](images/looks/studio-chyron.webp) | `HT-PRME-BRDC` |
-| [Subtitle](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.subtitle) `subtitle` | [![Subtitle in Studio](images/looks/studio-subtitle.webp)](images/looks/studio-subtitle.webp) | `HT-PRME-SUBT` |
-| [Spotlight](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.spotlight) `spotlight` | [![Spotlight in Studio](images/looks/studio-spotlight.webp)](images/looks/studio-spotlight.webp) | `HT-PRME-SPTL` |
-| [Edge Glow](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.ambient-glow) `ambient-glow` | [![Edge Glow in Studio](images/looks/studio-ambient-glow.webp)](images/looks/studio-ambient-glow.webp) | `HT-PRME-EDGE` |
-| [Ember](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.ember) `ember` | [![Ember in Studio](images/looks/studio-ember.webp)](images/looks/studio-ember.webp) | `HT-PRME-EMBR` |
-| [Terracotta](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.terracotta) `terracotta` | [![Terracotta in Studio](images/looks/studio-terracotta.webp)](images/looks/studio-terracotta.webp) | `HT-PRME-TERA` |
-| [Broadsheet](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.editorial) `editorial` | [![Broadsheet in Studio](images/looks/studio-editorial.webp)](images/looks/studio-editorial.webp) | `HT-PRME-BRDS` |
-| [Now Playing](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.turntable) `turntable` | [![Now Playing in Studio](images/looks/studio-turntable.webp)](images/looks/studio-turntable.webp) | `HT-PRME-TRNT` |
-| [Quick Controls](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.quick-controls) `quick-controls` | [![Quick Controls in Studio](images/looks/studio-quick-controls.webp)](images/looks/studio-quick-controls.webp) | `HT-PRME-QCTL` |
+| [Hi-Fi VFD](https://herald.tbrkr.co/editor?ref=ha_docs#look.vfd) `vfd` | [![Hi-Fi VFD in Studio](images/looks/studio-vfd.webp)](images/looks/studio-vfd.webp) | `HT-PRME-HFVD` |
+| [Terminal](https://herald.tbrkr.co/editor?ref=ha_docs#look.terminal) `terminal` | [![Terminal in Studio](images/looks/studio-terminal.webp)](images/looks/studio-terminal.webp) | `HT-PRME-TERM` |
+| [Blueprint](https://herald.tbrkr.co/editor?ref=ha_docs#look.blueprint) `blueprint` | [![Blueprint in Studio](images/looks/studio-blueprint.webp)](images/looks/studio-blueprint.webp) | `HT-PRME-BLUE` |
+| [Transit](https://herald.tbrkr.co/editor?ref=ha_docs#look.swiss) `swiss` | [![Transit in Studio](images/looks/studio-swiss.webp)](images/looks/studio-swiss.webp) | `HT-PRME-TRNS` |
+| [Daylight](https://herald.tbrkr.co/editor?ref=ha_docs#look.daylight) `daylight` | [![Daylight in Studio](images/looks/studio-daylight.webp)](images/looks/studio-daylight.webp) | `HT-PRME-DAYL` |
+| [Broadcast](https://herald.tbrkr.co/editor?ref=ha_docs#look.chyron) `chyron` | [![Broadcast in Studio](images/looks/studio-chyron.webp)](images/looks/studio-chyron.webp) | `HT-PRME-BRDC` |
+| [Subtitle](https://herald.tbrkr.co/editor?ref=ha_docs#look.subtitle) `subtitle` | [![Subtitle in Studio](images/looks/studio-subtitle.webp)](images/looks/studio-subtitle.webp) | `HT-PRME-SUBT` |
+| [Spotlight](https://herald.tbrkr.co/editor?ref=ha_docs#look.spotlight) `spotlight` | [![Spotlight in Studio](images/looks/studio-spotlight.webp)](images/looks/studio-spotlight.webp) | `HT-PRME-SPTL` |
+| [Edge Glow](https://herald.tbrkr.co/editor?ref=ha_docs#look.ambient-glow) `ambient-glow` | [![Edge Glow in Studio](images/looks/studio-ambient-glow.webp)](images/looks/studio-ambient-glow.webp) | `HT-PRME-EDGE` |
+| [Ember](https://herald.tbrkr.co/editor?ref=ha_docs#look.ember) `ember` | [![Ember in Studio](images/looks/studio-ember.webp)](images/looks/studio-ember.webp) | `HT-PRME-EMBR` |
+| [Terracotta](https://herald.tbrkr.co/editor?ref=ha_docs#look.terracotta) `terracotta` | [![Terracotta in Studio](images/looks/studio-terracotta.webp)](images/looks/studio-terracotta.webp) | `HT-PRME-TERA` |
+| [Broadsheet](https://herald.tbrkr.co/editor?ref=ha_docs#look.editorial) `editorial` | [![Broadsheet in Studio](images/looks/studio-editorial.webp)](images/looks/studio-editorial.webp) | `HT-PRME-BRDS` |
+| [Now Playing](https://herald.tbrkr.co/editor?ref=ha_docs#look.turntable) `turntable` | [![Now Playing in Studio](images/looks/studio-turntable.webp)](images/looks/studio-turntable.webp) | `HT-PRME-TRNT` |
+| [Quick Controls](https://herald.tbrkr.co/editor?ref=ha_docs#look.quick-controls) `quick-controls` | [![Quick Controls in Studio](images/looks/studio-quick-controls.webp)](images/looks/studio-quick-controls.webp) | `HT-PRME-QCTL` |
 
 ### Full TV examples
 
@@ -210,79 +210,20 @@ General, announcement, reminder and system use Glass; doorbell and camera Classi
 | reminder | Reminder | bell | #90A4AE | 12 | queue | dim at night |
 | system | System | tv | #B0BEC5 | 30 | replace | |
 
-Colors are `#RRGGBB` or, from TV app 0.7.4, `#AARRGGBB` (alpha first: `00` transparent, `FF` solid). On `background`, `backdrop_color` and `chip_tooltip_background`, alpha sets the matching opacity on save, rounded to 5% (backdrop capped at 60%).
+The fields people change most:
 
-| Field | Values and effect | Default |
-|---|---|---|
-| placement | top_left, top, top_right, left, center, right, bottom_left, bottom, bottom_right, fullscreen | top_right |
-| size | small (24% of screen width), medium (32%), large (44%), full (screen width). Fullscreen uses the screen bounds. | medium |
-| width | `auto` (follows `size`), 20-100 (% of the screen) or `384px`-`1920px` (counted on a 1920-wide screen, so it looks the same on every TV). For the `card` and `text` layouts. [Exact width](#exact-width) | auto |
-| text_size | small, medium, large, xlarge (title/body 2.4/1.8, 3.0/2.2, 3.8/2.8, 4.6/3.4% of height) | medium |
-| accent | #RRGGBB bar, facing the screen center on side and corner cards, else on the left | Category accent |
-| background | #RRGGBB. An #AARRGGBB alpha sets `opacity`. | #000000 |
-| opacity | 0-100 in steps of 5; content stays visible at 0. Android 12+ caps pass-through overlays near 80% (seen on onn 4K Pro and the Android TV 16 emulator). | 90 |
-| icon | none, info, bell, door, camera, alarm, warning, home, media, megaphone, person, package, tv, timer, check, `mdi:<name>` (offline), `emoji:<text>` (1-8 code points, no whitespace or ISO controls), `image:<key>` (cached). A missing picture draws no icon. | Category icon |
-| duration | Seconds 3-3600, or 0 until cleared or capped | Category duration |
-| stacking | replace, queue, stack | Category stacking |
-| sound, sound_volume | none, chime, clip:<key> through the announcement queue on arrival (night rules apply; speak-and-show suppresses it), and 0-100 | none, 60 |
-| video_sound | on, off. An explicit video.muted wins. | off |
-| audio_focus | none, duck (`AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`), pause (`AUDIOFOCUS_GAIN_TRANSIENT`) for chimes, spoken cards (unless `announce.duck` / `announce.audio_focus` is set) and audible camera video | none |
-| focus_while_shown | true, false. Holds the `audio_focus` request while the card shows, so most players stay paused or ducked (0.7.5+). | false |
-| show_here, over_playback, night, focus | true or false; show or skip; normal, dim or hide; auto or never | true, show, normal, auto |
-| transition_in, transition_out | none, fade, slide_auto, slide_left, slide_right, slide_top, slide_bottom, grow, shrink; append `_fade` to any slide, grow or shrink | slide_auto in, fade out |
-| transition_expand, transition_minimize | morph, morph_fade, fade, none | morph |
-| transition_stream | slide, fade, none (camera switches in a multi-camera monitor) | slide |
-| attention_animation | none, pulse, double_pulse, glow, nudge | none |
-| text_animation, ticker_speed | none or ticker (scrolls overflowing text only); slow, normal or fast (1.2, 1.8, 2.7 em/s) | none, normal |
-| edge_margin | Whole percent per anchored axis, 0-10. Full-width cards fill horizontally. | 3 |
-| animation | Legacy entrance alias: slide, fade, none. transition_in wins. | slide |
-| layout | card, text, strip, pill, edge_glow (only a breathing accent edge glow, no card box) | card |
-| blur | none, soft, strong. A frosted sheen and inner rim; with Android 12+ cross-window blur, a centered card or `backdrop_opacity` above zero can blur the screen behind. | none |
-| surface | flat, tinted (accent wash), gradient (3-stop overhead light), sweep (3-stop left to right), radial (off-center vignette) | flat |
-| gradient_stops | Preset or [three custom stops](#gradient-stops) (Pro) | auto |
-| background_effect | none, aurora, chase, prism, rain, bokeh, landscape, equalizer, contours, orbit, weave, aurora_glass, ripples, fluted, bloom, liquid, layers. [Background light](#background-light) (Pro) | none |
-| effect_color, effect_highlight_color | Main and secondary effect colors: `auto` (original hues), `#RRGGBB` or `#AARRGGBB` | auto |
-| effect_motion, effect_strength | still, slow, normal; 20-100 in steps of 10 | still, 80 |
-| effect_x, effect_y | Center, 0 (left or top) to 100; -1 is the original position | -1 |
-| effect_scale | Size of any of the 16 effects, 40-600% in steps of 10 | 100 |
-| pattern | none, dots, grid, diagonal, rings, custom. [Patterns and stripes](#patterns-and-stripes) (Pro) | none |
-| pattern_tile | auto (Kite) or a [custom pattern](#draw-or-import-a-pattern) | auto |
-| pattern_spacing | fine, normal, wide | normal |
-| pattern_mode | `repeat` tiles the surface, `single` draws one motif | repeat |
-| pattern_x, pattern_y | Motif center 0-100, or -1 for Auto | -1 |
-| pattern_scale | 40-600% of the spacing, steps of 10 | 100 |
-| pattern_color, pattern_opacity | auto, #RRGGBB or #AARRGGBB; 5-35% in steps of 5 | auto, 15 |
-| stripe, stripe_width, stripe_color | none, left, right, top or bottom (Pro); fine, normal, bold or double; auto, #RRGGBB or #AARRGGBB | none, normal, auto |
-| frame_accent | none, brackets (HUD corner L-brackets on the frame) | none |
-| edge_glow | none, top, edges (left and right), frame (all four TV edges): a breathing accent bezel glow | none |
-| corner | none, small, medium, large, pill | small |
-| border, border_color | none, thin, medium, thick; #RRGGBB | none, #FFFFFF |
-| shadow, glow | none, soft, strong; none, accent, border | none, none |
-| accent_style | bar, badge, dot, underline, none | bar |
-| icon_color | `auto` (contextual tint) or #RRGGBB for vector, MDI or cached header icons. Emoji keep their colors. | auto |
-| chip_shape | auto, pill, rounded, rectangle, circle (chips using this Look) | auto |
-| backdrop_color, backdrop_opacity | Color behind a visible card (#RRGGBB) and 0-60 in steps of 5. An #AARRGGBB alpha sets `backdrop_opacity`. | #000000, 0 |
-| title_color, text_color, title_weight | #RRGGBB for title and body; bold or normal | #FFFFFF, bold |
-| font, font_weight | Card, notification and chip font (clock font values) and weight thin to black. Bold stays at least bold unless the font pins a weight or you set an [individual weight](#individual-typography). | sans, normal |
-| button_style, button_shape, button_spacing | solid, outline, underline, raised (Pro adds glass, neon, cut, keycap, ticket); square, rounded, pill; compact, normal, roomy | solid, rounded, normal |
-| button_background, button_text_color | #RRGGBB fill and label of an unselected action | #303A46, #DCE3EA |
-| button_focus_background, button_focus_text_color | #RRGGBB fill and label of the selected action | #526579, #F3F6F8 |
-| button_border | none, thin, medium, thick line inside each action (2, 4 or 6 px at 1080p). Replaces the line of `button_style: outline`. | none |
-| button_border_color, button_focus_border_color | `auto`, #RRGGBB or #AARRGGBB of an unselected and the selected action. Auto uses the text color at 60% and keeps the usual focus ring. | auto |
-| focus_ring | `normal`, `strong`, `large`: thicker double-contrast ring and slight lift on card and chip buttons (0.7.5+) | normal |
-| label, padding | none or category (uppercase name); compact, normal or roomy inner spacing | none, normal |
-| image_position | bottom, left, right (still images below or beside copy on non-camera cards) | bottom |
-| max_lines | 0-10 message lines with ellipsis (0 = unlimited) | 0 |
-| text_align | start, center for header, title, message and sender. With `camera_header: overlay` or `brief`, the icon stays beside a centered title. | start |
-| progress_bar | none, bottom (thin accent countdown on timed cards) | none |
-| camera_header | bar (above video), overlay (translucent scrim), brief (overlay fading after 3 s on arrival and switch), none (no top bar; focused monitors float a compact hint pill while browsing) | bar |
-| live_badge, live_badge_color | show (`Live`), dot, dot_live (`● Live`), hide (an otherwise empty video header collapses); `auto` (text color, `#FF5252` for a dot) or `#RRGGBB` | show, auto |
-| camera_buttons | `always` (bar below video), `on_focus` (over the picture on focus), `floating` (icon-only over the picture even without focus, 0.8.0). A text label or explicit `bar` keeps the bar. | always |
-| camera_icon_buttons | `bottom_end`, `bottom_start`, `top_end`, `bar`. Corners need icon-only buttons with `on_focus` or `floating`; start and end follow reading direction. [All three layouts](CAMERAS.md#floating-camera-icons) | bottom_end |
-| camera_icon_opacity | 0-100 background of unselected corner buttons (icon stays visible at 0); the selected one uses `button_focus_background` | 65 |
-| wall_labels | show (bottom-left of each cell), top (top-left, stamps move bottom-left), hide | show |
-| media_fit | fit (full frame with bars), crop (center-crop to fill) | fit |
-| chip_size, chip_padding, chip_gap | Chip size (`small`, `medium`, `large`), padding and bar gap (`compact`, `normal`, `roomy`; gap read from `display.chip_look`) | medium, normal, normal |
+| Field | Values |
+|---|---|
+| `placement` | Nine positions from `top_left` to `bottom_right`, or `fullscreen` |
+| `size`, `width` | `small` to `full`, or an [exact width](#exact-width) |
+| `text_size` | `small`, `medium`, `large` or `xlarge` |
+| `background`, `opacity` | `#RRGGBB` or `#AARRGGBB`, and 0 to 100 |
+| `border`, `border_color` | `none`, `thin`, `medium` or `thick`, and a color |
+| `title_color`, `text_color` | A color |
+| `duration` | 3 to 3600 seconds, or 0 until you clear it |
+| `sound`, `audio_focus` | `chime` or a saved clip, and `duck` or `pause` for what is playing |
+
+[All style fields, values and defaults](API.md#style-fields)
 
 ### Background light
 

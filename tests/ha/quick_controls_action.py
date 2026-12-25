@@ -51,12 +51,12 @@ async def exercise(hass, a, b, root):
 
     # (2) Every field at once, normalized like the options screen.
     reply = (await call(east_id, dock="none", layout="row", title=" Movie night ", show_clock=True, look="pit-lane",
-                        on_color="Amber", dock_color="#112233", dock_opacity=42, transition="fade", position="bottom"))[east_id]
-    assert reply["ok"] and len(reply["changed"]) == 10, reply
+                        on_color="Amber", dock_color="#112233", dock_opacity=42, transition="fade", grid_rows="even", position="bottom"))[east_id]
+    assert reply["ok"] and len(reply["changed"]) == 11, reply
     stored = {key[len("quick_controls_"):]: value for key, value in east.options.items() if key != "quick_controls"}
     assert stored == {"appearance": "square", "position": "bottom", "layout": "row", "dock": "none", "title": "Movie night",
                       "show_clock": True, "look": "pit-lane", "on_color": "amber", "dock_color": "#112233",
-                      "dock_opacity": 40, "transition": "fade"}, stored
+                      "dock_opacity": 40, "transition": "fade", "grid_rows": "even"}, stored
     assert east.options["quick_controls"] == LIGHTS
     assert [a.chips[i]["position"] for i in ids] == ["bottom", "bottom"], a.chips
     assert (await call(east_id, dock_opacity="88", on_color="#80ff0000"))[east_id]["ok"]
@@ -120,7 +120,7 @@ async def exercise(hass, a, b, root):
         reply = (await call(east_id, **fields))[east_id]
         assert not reply["ok"] and reply["stage"] == "prepare" and text in reply["error"], reply
     for fields in ({"appearance": "round"}, {"position": "middle"}, {"layout": "pile"}, {"dock": "glass"},
-                   {"transition": "spin"}, {"title": "x" * 41}, {"dock_opacity": 101}, {"show_clock": "yes"}):
+                   {"transition": "spin"}, {"grid_rows": "odd"}, {"title": "x" * 41}, {"dock_opacity": 101}, {"show_clock": "yes"}):
         try:
             await call(east_id, **fields)
         except (vol.Invalid, ServiceValidationError):
@@ -129,6 +129,24 @@ async def exercise(hass, a, b, root):
             raise AssertionError(fields)
     assert dict(east.options) == kept
     print("PASS an empty call and invalid values are refused without a change")
+
+    # A TV app that doesn't know the rows of a grid never gets them, and does once it is updated.
+    def rows():
+        return [body["display"]["chip_grid_rows"] for body in b.seen("PUT", "settings") if "chip_grid_rows" in body.get("display", {})]
+
+    b.flags["chip_grid_rows_v1"] = False
+    await west.runtime_data.async_refresh()
+    reply = (await call(west_id, grid_rows="even"))[west_id]
+    assert reply["ok"] and west.options["quick_controls_grid_rows"] == "even" and not rows(), (reply, rows())
+    refused = await action(hass, "set_display", device_id=west_id, chip_grid_rows={"top": "even"})
+    assert not refused[west_id]["ok"] and "update the TV app" in refused[west_id]["error"], refused
+    b.flags["chip_grid_rows_v1"] = True
+    await west.runtime_data.async_refresh()
+    await west.runtime_data.quick_controls.async_sync_all(force=True)
+    assert rows() == [{"bottom_left": "even"}], rows()
+    assert (await call(west_id, grid_rows="staggered"))[west_id]["ok"]
+    assert "bottom_left" not in b.settings["display"]["chip_grid_rows"], b.settings["display"]
+    print("PASS grid rows reach only a TV app that knows them, and staggered clears them")
 
     # (7) Pro only.
     a.flags["pro"] = False

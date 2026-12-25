@@ -2,27 +2,21 @@
 
 Show the front door over a movie. Choose **Expand** and **Dismiss**, or add quick replies such as **Coming** and **Leave it** with the TV remote (2 buttons total on New Free, 4 on Original Free, up to 6 with Pro). Home Assistant can play a sentence on a speaker, turn on a light or run an existing script. The visitor hears a reply only if you set up a speaker or an action that can play it outside.
 
-[Open the Studio YAML editor](https://herald.tbrkr.co/editor.html?mode=yaml) · [Install Herald](HOME_ASSISTANT.md#install) · [Test a camera](HOME_ASSISTANT.md#test-a-camera-on-one-tv) · [LG playback settings](HOME_ASSISTANT.md#camera-playback-on-lg-webos) · [Google Home, Apple Home & local bridges](GOOGLE_APPLE_HOME.md)
+[Open the Studio YAML editor](https://herald.tbrkr.co/editor?mode=yaml) · [Install Herald](HOME_ASSISTANT.md#install) · [Test a camera](HOME_ASSISTANT.md#test-a-camera-on-one-tv) · [LG playback settings](HOME_ASSISTANT.md#camera-playback-on-lg-webos) · [Google Home, Apple Home & local bridges](GOOGLE_APPLE_HOME.md)
 
 Prefer a regular automation? [Copy a doorbell trigger and a reply](../examples/automations.md#doorbell-and-a-reply) or [show both cameras](../examples/automations.md#doorbell-camera-wall). If a local go2rtc feed takes a while to appear, [check WebRTC startup](HOME_ASSISTANT.md#local-webrtc-startup).
 
 In [Herald TV Companion](COMPANION.md#share-a-camera-on-the-tv), you can also save a source on the TV and open it from a household phone without Home Assistant. That view offers Expand and Dismiss. The speaker actions below use Home Assistant.
 
-## Show the porch while someone is there
-
-In Frigate, configure a porch zone and track people. Enable MQTT and the Frigate integration in Home Assistant. Confirm the zone’s person occupancy binary sensor switches from off to on when someone steps inside the zone. Check that the camera plays on the TV. Paste [this automation](../examples/frigate-porch.yaml) into a new automation’s YAML editor. Replace the binary sensor, camera and **both** notification targets with your entity IDs.
-
-The first occupant opens a silent card in Free. A second person changes the count without reopening the card. When occupancy returns to off, Home Assistant clears just that card. An unavailable sensor sends no clear. The 60-second limit also closes the picture if someone stays longer or a clear is lost. Give each zone its own card ID. For a zone spanning several cameras, this example still shows only the selected camera. [More camera walkthroughs](https://herald.tbrkr.co/camera-guide)
-
 ## Set up one camera
 
-1. Update the TV app and the Home Assistant integration to the same [current release](https://github.com/iwinties/herald/releases/latest). Restart Home Assistant after the integration update. Reimport the [doorbell or motion camera blueprint](../blueprints/automation/herald/doorbell_camera_pip.yaml) and review your existing automation.
+1. [Test the camera on your TV](HOME_ASSISTANT.md#test-a-camera-on-one-tv). Then import the [**Doorbell or motion camera** blueprint](HOME_ASSISTANT.md#blueprints) and create an automation from it. Already using it? Update the TV app and the integration, then re-import it.
 2. Choose a doorbell or motion sensor, the camera and one paired TV for your first test. Leaving the TV list empty sends the card to all paired TVs.
 3. For a binary sensor, the card can stay open until motion clears. Set **Longest time on screen** to `0` for that behavior, subject to the TV’s sticky limit. An `event` entity fires on a fresh timestamp. Set **Event type** to a specific value such as `ding` if the same entity reports several events. A zero timeout becomes 30 seconds for events and shortcuts.
 4. Optionally choose a snapshot camera with a timestamp from the past two minutes. A still can fill the gap while live video starts. A missing, stale or inaccessible still does not establish whether the live stream works.
 5. Leave the reply sections blank for Expand and Dismiss alone. To try a reply safely, set the first label to **Coming**, select an action such as **Create a persistent notification** and leave speech blank. Press the button and check the automation trace and your HA notifications.
 
-Each automation has its own card ID. Presses are matched to the TV, current card and button. Two automations watching the same camera can run different actions. Each deliberate new press can run the action again. On 0.8.0, the blue arrow means the TV registered a press on a button that stays open. A green check means Home Assistant reached the [confirmation step](HA_ACTIONS.md#confirm-a-button-press). Older TVs use a check for the local press. Verify speech at the speaker.
+Each automation has its own card ID. Presses are matched to the TV, current card and button. Two automations watching the same camera can run different actions. Each deliberate new press can run the action again. The blue arrow means the TV registered a press on a button that stays open. A green check means Home Assistant reached the [confirmation step](HA_ACTIONS.md#confirm-a-button-press). Older TVs use a check for the local press. Verify speech at the speaker.
 
 Another ring can reopen the camera while an earlier reply finishes. Clearing the view leaves that reply running. If a script must finish before speech starts, call the script directly. Use `script.turn_on` only when the next step can run immediately.
 
@@ -54,7 +48,7 @@ That integration is optional and third-party. It requires a different bridge wit
 
 ## One reply across TVs
 
-If the doorbell rings in two rooms, let the first person who answers handle it. [Try both remotes](https://herald.tbrkr.co/recipes.html#reply) in Studio. The sample is silent.
+If the doorbell rings in two rooms, let the first person who answers handle it. [Try both remotes](https://herald.tbrkr.co/recipes#reply) in Studio. The sample is silent.
 
 1. Update the integration and each participating TV to 0.8.0 or later. Both TVs need Pro. Import the current single-camera or camera wall blueprint again.
 2. Choose a doorbell event or sensor, select at least two different **Herald TVs** and set up a reply. Turn on **One reply across TVs**. Leave it off to keep independent replies or a remote toggle.
@@ -62,7 +56,7 @@ If the doorbell rings in two rooms, let the first person who answers handle it. 
 
 The first valid press Home Assistant receives runs the configured actions and speech once. The other screens show **Living room is replying…**, then **Living room answered**. Without an area, they show **Another TV**. A check or **Reply handled** confirms the HA steps finished. Only someone at the door can confirm they heard the audio.
 
-After 15 seconds without confirmation, the TV shows **Reply unconfirmed**. The action may still run. Check the automation trace before trying again. There’s no automatic retry. The result closes after a few seconds. The original timeout or a sensor clear can close it sooner. The shared view waits up to 90 seconds for an answer. Each new ring starts a fresh visit. An offline screen can miss the result.
+After 15 seconds without confirmation, the TV shows **Reply unconfirmed**. The action may still run. Check the automation trace before trying again. There’s no automatic retry. The result closes after a few seconds. The original timeout or a sensor clear can close it sooner. The shared view waits up to 90 seconds for an answer. Each new ring starts a fresh visit. A TV that is off misses the visit, and the others still show it. A screen that goes offline later can miss the result.
 
 ## Choose a button layout
 
@@ -76,6 +70,12 @@ After 15 seconds without confirmation, the TV shows **Reply unconfirmed**. The a
 The blueprints put navigation before the replies so the first OK press is a navigation action. Both Expand and Dismiss count. On New Free, the first reply replaces the generated Expand button. A second camera reply would require three buttons including Dismiss. Herald asks you to edit the layout and keeps all requested actions intact. Custom button lists keep the layout you chose. Four buttons use two rows of two. Five use three above two. Six use three above three. Use the arrows to move between buttons and OK to press one. On a monitor, press Down to enter the actions. The [monitor guide](HOME_ASSISTANT.md#camera-monitors) explains navigation and focus.
 
 Use the [doorbell camera wall blueprint](../blueprints/automation/herald/doorbell_camera_wall.yaml) for two to four cameras. Choose a binary sensor or event, then match the settings for **Camera 1**, **Camera 2** and so on to your selected order. Add a short label and an HA action for each button you want. **Camera wall** uses one shared row or grid of buttons. **Browse one at a time** shows the current feed’s own button when configured, which requires Pro. Framing and snapshots are independent for each camera.
+
+## Show the porch while someone is there
+
+In Frigate, configure a porch zone and track people. Enable MQTT and the Frigate integration in Home Assistant. Confirm the zone’s person occupancy binary sensor switches from off to on when someone steps inside the zone. Check that the camera plays on the TV. Paste [this automation](../examples/frigate-porch.yaml) into a new automation’s YAML editor. Replace the binary sensor, camera and **both** notification targets with your entity IDs.
+
+A person in the zone opens a silent card, which works in Free. When the zone is empty again, Home Assistant clears just that card. An unavailable sensor sends no clear. The 60-second limit also closes the picture if someone stays longer or a clear is lost. Give each zone its own card ID. For a zone spanning several cameras, this example still shows only the selected camera. [More camera walkthroughs](https://herald.tbrkr.co/camera-guide)
 
 ## Saved camera tours
 
@@ -141,7 +141,7 @@ On a TV without `camera_crop_v1`, omit `crop`. On a new Free TV the example show
 
 ## Floating camera icons
 
-[Open the four-button example for Original Free or Pro](https://herald.tbrkr.co/editor.html?mode=yaml&buttons=floating&ref=ha_docs). Under **HA YAML → Buttons & replies**, choose a layout for a camera card, single or rotating monitor, or camera wall.
+[Open the four-button example for Original Free or Pro](https://herald.tbrkr.co/editor?mode=yaml&buttons=floating&ref=ha_docs). Under **HA YAML → Buttons & replies**, choose a layout for a camera card, single or rotating monitor, or camera wall.
 
 | Layout | On TV |
 |---|---|
@@ -180,7 +180,7 @@ The 0.8.0 integration uses `on_focus` when an earlier TV supports corner icons b
 
 ## Generate the YAML
 
-[Open the sample front door](https://herald.tbrkr.co/editor.html?mode=yaml&ref=ha_docs). Start here if you want to build the automation yourself. The [doorbell blueprint](#set-up-one-camera) already handles button presses, so you don’t need a second automation for its buttons.
+[Open the sample front door](https://herald.tbrkr.co/editor?mode=yaml&ref=ha_docs). Start here if you want to build the automation yourself. The [doorbell blueprint](#set-up-one-camera) already handles button presses, so you don’t need a second automation for its buttons.
 
 1. In **Content**, replace **TV notify entity** and **Live entity** with one paired TV and a camera that already works in Home Assistant. Set a distinct card ID for each independent view.
 2. Open **Buttons & replies**. Select **Coming** and keep **When pressed → Notify in HA** for a quiet test. Use **Close-up** for detail or **TV scale** to check placement. The 1080p preview uses a sample image. Font substitutions, device settings and the real camera can change the result.

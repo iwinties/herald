@@ -5,6 +5,7 @@ import errno
 import json
 import socket
 import re
+from contextlib import suppress
 from contextvars import ContextVar
 
 import aiohttp
@@ -198,6 +199,27 @@ class CallToAll:
 # How long a call to every TV waits for one that Home Assistant already lists as unavailable. An awake
 # TV on the network connects well within this. Calls that name the TV and status checks wait longer.
 OFFLINE_CONNECT_SECONDS = 1
+# How long the events long poll waits for a connection, TLS included. A TV without power never answers, and
+# without this limit the poll would wait its full 35 s for it.
+EVENTS_CONNECT_SECONDS = 5
+
+
+# A TV that lost power closes no connection. Back on the network it answers a probe with a reset, so a quiet
+# connection is probed: after 5 s, then every 5 s. No answer at all never ends a request before its own deadline.
+KEEPALIVE = {"TCP_KEEPIDLE": 5, "TCP_KEEPINTVL": 5, "TCP_KEEPCNT": 12}
+
+
+class PinnedTv(aiohttp.Fingerprint):
+    """Checks the certificate of each new connection to a TV and turns on its probes."""
+
+    def check(self, transport):
+        super().check(transport)
+        sock = transport.get_extra_info("socket")
+        # Only a faster notice depends on this, and not every system has each option.
+        with suppress(OSError, AttributeError):
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            for name, value in KEEPALIVE.items():
+                sock.setsockopt(socket.IPPROTO_TCP, getattr(socket, name), value)
 
 
 class HeraldClient:
@@ -212,7 +234,7 @@ class HeraldClient:
         if pin is not None and not valid_pin(pin):
             raise ApiError()
         self.fingerprint = (
-            aiohttp.Fingerprint(bytes.fromhex(pin)) if pin is not None else None
+            PinnedTv(bytes.fromhex(pin)) if pin is not None else None
         )
         self.token = token
 
@@ -245,6 +267,13 @@ class HeraldClient:
             if path == "diagnostics/probe"
             else 10
         )
+        connect = (
+            OFFLINE_CONNECT_SECONDS
+            if self.offline and CallToAll.running()
+            else EVENTS_CONNECT_SECONDS
+            if path == "events"
+            else None
+        )
         try:
             async with self.session.request(
                 method,
@@ -253,10 +282,7 @@ class HeraldClient:
                 headers=headers,
                 ssl=self.fingerprint or False,
                 allow_redirects=False,
-                timeout=aiohttp.ClientTimeout(
-                    total=deadline,
-                    sock_connect=OFFLINE_CONNECT_SECONDS if self.offline and CallToAll.running() else None,
-                ),
+                timeout=aiohttp.ClientTimeout(total=deadline, sock_connect=connect),
                 **kwargs,
             ) as response:
                 if path in ("diagnostics", "diagnostics/probe"):

@@ -13,7 +13,7 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers import selector, translation
 from homeassistant.loader import async_get_integration
 
-from . import adb_remote, adb_updater, allowances, camera_test, const, layout_import, lg_wake, monitor_setup, pages, pro, studio, tv_power, usage, webos_playback
+from . import adb_remote, adb_updater, allowances, camera_test, const, herald_actions, layout_import, lg_wake, monitor_setup, pages, pro, remote_actions, studio, tile_media, tv_power, usage, webos_playback
 from .client import ApiError, HeraldClient, valid_pin
 from .const import DOMAIN, PORT, SPEAKERS
 from .coordinator import offline_warnings_enabled
@@ -32,9 +32,14 @@ from .quick_controls import (
     MAX_QUICK_CONTROLS,
     ON_COLOR_PRESETS,
     QUICK_CONTROL_DOMAINS,
+    READONLY_DOMAINS,
+    STEP_DOMAINS,
     VALID_APPEARANCES,
     VALID_DOCKS,
+    VALID_ICON_ANIMATIONS,
     VALID_LAYOUTS,
+    VALID_TILE_SIZES,
+    VALID_GRID_ROWS,
     VALID_TRANSITIONS,
     _valid_color,
     find_unknown_override_keys,
@@ -44,6 +49,91 @@ from .quick_controls import (
     normalize_style,
     resolve_on_color,
 )
+
+
+# Configure → Edit a tile (PLAN-20261224-quick-controls-more): what each kind of tile can change.
+_TILE_NO_ON_OFF = frozenset({
+    "sensor", "camera", "scene", "script", "button", "input_button", "number", "input_number",
+    "select", "input_select", "person",
+})
+_TILE_ACTIONS = [
+    selector.SelectOptionDict(value="default", label="What the tile does"),
+    selector.SelectOptionDict(value="entity", label="Run a Home Assistant action"),
+    selector.SelectOptionDict(value="herald", label="Herald action"),
+]
+_TILE_CUSTOM = selector.SelectOptionDict(value="custom", label="Keep the custom action from YAML")
+_TILE_CONFIRM = [
+    selector.SelectOptionDict(value="default", label="Default for this kind of tile"),
+    selector.SelectOptionDict(value="always", label="Always ask for a second OK"),
+    selector.SelectOptionDict(value="never", label="Never ask"),
+]
+
+
+_TILE_PICTURE_FITS = [
+    selector.SelectOptionDict(value="icon", label="In place of the icon"),
+    selector.SelectOptionDict(value="background", label="Tile background"),
+]
+_TILE_PICTURE_SHAPES = [
+    selector.SelectOptionDict(value="auto", label="Automatic"),
+    selector.SelectOptionDict(value="circle", label="Circle"),
+    selector.SelectOptionDict(value="rounded", label="Rounded"),
+    selector.SelectOptionDict(value="square", label="Square"),
+]
+_TILE_SIZES = [
+    selector.SelectOptionDict(value="auto", label="Automatic"),
+    selector.SelectOptionDict(value="compact", label="Compact"),
+    selector.SelectOptionDict(value="medium", label="Medium"),
+    selector.SelectOptionDict(value="tall", label="Tall"),
+]
+_TILE_ANIMATIONS = [
+    selector.SelectOptionDict(value="auto", label="Automatic"),
+    selector.SelectOptionDict(value="none", label="None"),
+    selector.SelectOptionDict(value="spin", label="Spin"),
+    selector.SelectOptionDict(value="pulse", label="Pulse"),
+]
+_TILE_GRAPHS = {"1h": "1 hour", "6h": "6 hours", "24h": "24 hours", "7d": "7 days"}
+
+
+def tile_form_fields(domain):
+    """The fields Configure → Edit a tile shows for one kind of tile, in form order."""
+    fields = ["name", "icon"]
+    if domain not in _TILE_NO_ON_OFF:
+        fields += ["icon_on", "icon_off"]
+    fields += ["color"]
+    if domain not in _TILE_NO_ON_OFF:
+        fields.append("on_color")
+    fields += ["tile_size", "icon_animation", "picture", "picture_fit", "picture_shape"]
+    if domain == "sensor":
+        fields.append("graph")
+    if domain not in READONLY_DOMAINS:
+        fields.append("confirm")
+    if domain in STEP_DOMAINS:
+        fields.append("step")
+    fields += ["ok_action", "tap_label"]
+    return tuple(fields)
+
+
+def _tile_action_kind(override):
+    """How a tile's OK is set today: default, entity, herald or custom (a YAML action the form keeps)."""
+    if herald_actions.value_of(override):
+        return "herald"
+    service, target = override.get("tap_service"), override.get("tap_target")
+    if not service and not target:
+        return "default"
+    call = remote_actions.ACTION_SERVICES.get(str(target or "").split(".", 1)[0])
+    if target and call and service == ".".join(call) and not override.get("tap_data"):
+        return "entity"
+    return "custom"
+
+
+def _hex_rgb(value):
+    text = str(value or "").lstrip("#")
+    if len(text) == 8:
+        text = text[2:]
+    try:
+        return [int(text[i:i + 2], 16) for i in (0, 2, 4)] if len(text) == 6 else None
+    except ValueError:
+        return None
 
 
 def form_error(exc):
@@ -167,6 +257,8 @@ class HeraldFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     },
                     data={"entry_id": entry.entry_id, **self.address},
                 )
+            else:
+                ir.async_delete_issue(self.hass, DOMAIN, f"address_{entry.entry_id}")
             return self.async_abort(reason="already_configured")
         self.pair_title(discovery_info.name.removesuffix("." + discovery_info.type))
         return await self.async_step_confirm()
@@ -331,6 +423,7 @@ _QC_PANEL_KEYS = (
     "quick_controls_dock_color",
     "quick_controls_dock_opacity",
     "quick_controls_transition",
+    "quick_controls_grid_rows",
 )
 _QC_BEHAVIOR_KEYS = (
     "quick_controls_auto_close",
@@ -369,7 +462,17 @@ _REMOTE_KEY_ACTIONS = [
     selector.SelectOptionDict(value="none", label="None"),
     selector.SelectOptionDict(value="hud", label="Open HUD"),
     selector.SelectOptionDict(value="monitor", label="Focus monitor"),
-    selector.SelectOptionDict(value="event", label="Home Assistant"),
+    selector.SelectOptionDict(value="event", label="Home Assistant event"),
+    selector.SelectOptionDict(value="tile", label="Quick Controls tile"),
+    selector.SelectOptionDict(value="action", label="Home Assistant action"),
+    selector.SelectOptionDict(value="herald", label="Herald action"),
+]
+# ADB remote buttons only report Press and Hold, and run nothing on the TV themselves.
+_ADB_BUTTON_ACTIONS = [
+    selector.SelectOptionDict(value="none", label="Nothing"),
+    selector.SelectOptionDict(value="tile", label="Quick Controls tile"),
+    selector.SelectOptionDict(value="action", label="Home Assistant action"),
+    selector.SelectOptionDict(value="herald", label="Herald action"),
 ]
 
 
@@ -488,6 +591,7 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
             menu = ["connection_test", "camera_test", "quick_controls"]
             if self.config_entry.options.get("quick_controls"):
                 menu.append("quick_controls_labels")
+                menu.append("quick_controls_tiles")
             if self._panel_manager() is not None:
                 menu.append("quick_controls_panels")
             if self._tour_manager() is not None:
@@ -901,6 +1005,7 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
 
     async def async_step_remote_keys(self, user_input=None):
         self._rk_edit_id = None
+        self._rk_pending = None
         box = getattr(self.config_entry, "runtime_data", None)
         if box is not None and box.remote_keys is None:
             await box.async_refresh_remote_keys()
@@ -982,17 +1087,27 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
                     "double": user_input.get("double", "none"),
                     "keep_normal": bool(user_input.get("keep_normal", False)) and _keeps_normal_action(box),
                 }
-                try:
-                    await box.request(
-                        "PUT",
-                        "remote_keys",
-                        {"revision": doc.get("revision", 0), "keys": [*current_keys, mapping]},
+                kinds = self._rk_kinds(user_input)
+                if "tile" in kinds.values() and not remote_actions.tile_choices(self.hass, self.config_entry.options):
+                    errors["base"] = "no_tiles"
+                elif kinds:
+                    return await self._rk_choose_targets(
+                        doc.get("revision", 0), [*current_keys, mapping], mapping, kinds, {}
                     )
-                except ApiError as exc:
-                    errors["base"] = _remote_keys_put_error(exc)
                 else:
-                    await box.async_refresh_remote_keys()
-                    return self.async_create_entry(data=dict(self.config_entry.options))
+                    try:
+                        await box.request(
+                            "PUT",
+                            "remote_keys",
+                            {"revision": doc.get("revision", 0), "keys": [*current_keys, mapping]},
+                        )
+                    except ApiError as exc:
+                        errors["base"] = _remote_keys_put_error(exc)
+                    else:
+                        await box.async_refresh_remote_keys()
+                        return self.async_create_entry(
+                            data=remote_actions.updated(self.config_entry.options, mapping["id"], None)
+                        )
         defaults = (
             dict(user_input)
             if user_input is not None
@@ -1071,6 +1186,9 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
             self._rk_edit_id = None
             return await self.async_step_remote_keys()
         has_device = bool(existing.get("device"))
+        binding = remote_actions.bindings(self.config_entry.options).get(edit_id)
+        if not remote_actions.matches(binding, existing):
+            binding = None
         if user_input is not None:
             if box is None:
                 errors["base"] = "tv_unreachable"
@@ -1094,28 +1212,155 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
                     updated if isinstance(item, dict) and item.get("id") == edit_id else item
                     for item in current_keys
                 ]
-                try:
-                    await box.request(
-                        "PUT",
-                        "remote_keys",
-                        {"revision": doc.get("revision", 0), "keys": new_keys},
-                    )
-                except ApiError as exc:
-                    errors["base"] = _remote_keys_put_error(exc)
+                kinds = self._rk_kinds(user_input)
+                if "tile" in kinds.values() and not remote_actions.tile_choices(self.hass, self.config_entry.options):
+                    errors["base"] = "no_tiles"
+                elif kinds:
+                    targets = {
+                        slot: remote_actions.slot_value(binding[slot])
+                        for slot, kind in kinds.items()
+                        if binding and slot in binding and binding[slot]["type"] == kind
+                    }
+                    return await self._rk_choose_targets(doc.get("revision", 0), new_keys, updated, kinds, targets)
                 else:
-                    self._rk_edit_id = None
-                    await box.async_refresh_remote_keys()
-                    return self.async_create_entry(data=dict(self.config_entry.options))
-        defaults = (
-            dict(user_input)
-            if user_input is not None
-            else {**existing, "only_this_remote": has_device}
-        )
+                    try:
+                        await box.request(
+                            "PUT",
+                            "remote_keys",
+                            {"revision": doc.get("revision", 0), "keys": new_keys},
+                        )
+                    except ApiError as exc:
+                        errors["base"] = _remote_keys_put_error(exc)
+                    else:
+                        self._rk_edit_id = None
+                        await box.async_refresh_remote_keys()
+                        return self.async_create_entry(
+                            data=remote_actions.updated(self.config_entry.options, edit_id, None)
+                        )
+        if user_input is not None:
+            defaults = dict(user_input)
+        else:
+            defaults = {**existing, "only_this_remote": has_device}
+            for slot in remote_actions.SLOTS:
+                if existing.get(slot) == "event" and binding and slot in binding:
+                    defaults[slot] = binding[slot]["type"]
         return self.async_show_form(
             step_id="remote_keys_edit",
             data_schema=_remote_key_form_schema(
                 defaults, has_device=has_device, can_keep=_keeps_normal_action(box)
             ),
+            errors=errors,
+        )
+
+    @staticmethod
+    def _rk_kinds(user_input):
+        """Gestures set to a Quick Controls tile or a Home Assistant action (PLAN-20261224-remote-key-actions)."""
+        return {
+            slot: user_input[slot]
+            for slot in remote_actions.SLOTS
+            if user_input.get(slot) in remote_actions.KINDS
+        }
+
+    async def _rk_choose_targets(self, revision, keys, mapping, kinds, targets):
+        # The TV sends these gestures to Home Assistant, which runs the chosen tile or action.
+        for slot in kinds:
+            mapping[slot] = "event"
+        self._rk_pending = {
+            "revision": revision,
+            "keys": keys,
+            "mapping": mapping,
+            "kinds": kinds,
+            "targets": targets,
+        }
+        return await self.async_step_remote_keys_actions()
+
+    def _slot_offers(self, kinds, saved):
+        """Per gesture, the tiles or Herald actions it can run now, with a saved app or tour the TV doesn't list."""
+        box = getattr(self.config_entry, "runtime_data", None)
+        offers = {}
+        for slot, kind in kinds.items():
+            if kind == "tile":
+                offers[slot] = remote_actions.tile_choices(self.hass, self.config_entry.options)
+            elif kind == "herald" and box is not None:
+                offers[slot] = herald_actions.choices(box, saved.get(slot))
+            else:
+                offers[slot] = []
+        return offers
+
+    @staticmethod
+    def _slot_ok(kind, value, offers):
+        if not isinstance(value, str):
+            return False
+        if kind == "action":
+            return value.split(".", 1)[0] in remote_actions.ACTION_SERVICES
+        return value in {option for option, _label in offers}
+
+    @staticmethod
+    def _slot_selector(kind, offers):
+        if kind == "action":
+            return selector.EntitySelector(selector.EntitySelectorConfig(domain=remote_actions.ACTION_DOMAINS))
+        return selector.SelectSelector(selector.SelectSelectorConfig(
+            options=[selector.SelectOptionDict(value=value, label=label) for value, label in offers],
+            mode=selector.SelectSelectorMode.DROPDOWN,
+        ))
+
+    async def async_step_remote_keys_actions(self, user_input=None):
+        pending = getattr(self, "_rk_pending", None)
+        if pending is None:
+            return await self.async_step_remote_keys()
+        kinds = pending["kinds"]
+        offers = self._slot_offers(kinds, pending["targets"])
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            valid = all(
+                self._slot_ok(kind, user_input.get(slot), offers[slot]) for slot, kind in kinds.items()
+            )
+            box = getattr(self.config_entry, "runtime_data", None)
+            if not valid:
+                errors["base"] = "bad_target"
+            elif box is None:
+                errors["base"] = "tv_unreachable"
+            else:
+                try:
+                    await box.request(
+                        "PUT",
+                        "remote_keys",
+                        {"revision": pending["revision"], "keys": pending["keys"]},
+                    )
+                except ApiError as exc:
+                    errors["base"] = _remote_keys_put_error(exc)
+                else:
+                    await box.async_refresh_remote_keys()
+                    mapping = pending["mapping"]
+                    binding = {
+                        "key_code": mapping["key_code"],
+                        "device": mapping["device"],
+                        **{
+                            slot: remote_actions.slot_target(kind, user_input[slot])
+                            for slot, kind in kinds.items()
+                        },
+                    }
+                    self._rk_pending = None
+                    self._rk_edit_id = None
+                    return self.async_create_entry(
+                        data=remote_actions.updated(self.config_entry.options, mapping["id"], binding)
+                    )
+        chosen = dict(pending["targets"])
+        if user_input is not None:
+            chosen.update({slot: value for slot, value in user_input.items() if isinstance(value, str)})
+        fields: dict = {}
+        for slot in remote_actions.SLOTS:
+            kind = kinds.get(slot)
+            if kind is None:
+                continue
+            field_selector = self._slot_selector(kind, offers[slot])
+            if slot in chosen and self._slot_ok(kind, chosen[slot], offers[slot]):
+                fields[vol.Required(slot, default=chosen[slot])] = field_selector
+            else:
+                fields[vol.Required(slot)] = field_selector
+        return self.async_show_form(
+            step_id="remote_keys_actions",
+            data_schema=vol.Schema(fields),
             errors=errors,
         )
 
@@ -1150,7 +1395,9 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
                     errors["base"] = _remote_keys_put_error(exc)
                 else:
                     await box.async_refresh_remote_keys()
-                    return self.async_create_entry(data=dict(self.config_entry.options))
+                    return self.async_create_entry(
+                        data=remote_actions.updated(self.config_entry.options, chosen, None)
+                    )
         options = [
             selector.SelectOptionDict(
                 value=item["id"], label=item.get("name") or item["id"]
@@ -1612,6 +1859,7 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
             menu = [
                 "adb_remote_detect",
                 "adb_remote_remove",
+                "adb_remote_actions",
                 "adb_remote_manual",
                 "adb_remote_setup",
                 "tv_settings",
@@ -1825,6 +2073,8 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
                     options[adb_remote.OPTION] = adb_remote.serialize_config(
                         cfg.host, cfg.port, remaining
                     )
+                for key in selected:
+                    options = remote_actions.adb_updated(options, adb_remote.key_slug(key), None)
                 return self.async_create_entry(title="", data=options)
         key_order = list(adb_remote.KEY_LABELS)
         key_options = [
@@ -1972,6 +2222,115 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
             errors=errors,
         )
 
+    def _adb_buttons(self):
+        """Monitored ADB buttons as (slug, label), in the order of the key list."""
+        box = getattr(self.config_entry, "runtime_data", None)
+        cfg = adb_remote.configured(box) if box is not None else None
+        keys = set()
+        for binding in (cfg.bindings if cfg is not None else ()):
+            keys |= set(binding.keys)
+        return [(adb_remote.key_slug(k), adb_remote.KEY_LABELS[k]) for k in adb_remote.KEY_LABELS if k in keys]
+
+    async def async_step_adb_remote_actions(self, user_input=None):
+        """Remote buttons (ADB) → Button actions: pick a button (PLAN-20261224-quick-controls-more)."""
+        buttons = self._adb_buttons()
+        if not buttons:
+            return await self.async_step_adb_remote_menu()
+        if user_input is not None and user_input.get("button") in dict(buttons):
+            self._adb_action_slug = user_input["button"]
+            return await self.async_step_adb_remote_actions_kinds()
+        saved = remote_actions.adb_bindings(self.config_entry.options)
+        options = []
+        for slug, label in buttons:
+            bound = saved.get(slug)
+            suffix = " ✓" if bound else ""
+            options.append(selector.SelectOptionDict(value=slug, label=f"{label}{suffix}"))
+        return self.async_show_form(
+            step_id="adb_remote_actions",
+            data_schema=vol.Schema({
+                vol.Required("button"): selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=options, mode=selector.SelectSelectorMode.DROPDOWN)
+                )
+            }),
+        )
+
+    async def async_step_adb_remote_actions_kinds(self, user_input=None):
+        slug = getattr(self, "_adb_action_slug", None)
+        buttons = dict(self._adb_buttons())
+        if slug not in buttons:
+            return await self.async_step_adb_remote_actions()
+        saved = remote_actions.adb_bindings(self.config_entry.options).get(slug, {})
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            kinds = {
+                slot: user_input[slot] for slot in remote_actions.ADB_SLOTS
+                if user_input.get(slot) in remote_actions.KINDS
+            }
+            if not kinds:
+                self._adb_action_slug = None
+                return self.async_create_entry(
+                    data=remote_actions.adb_updated(self.config_entry.options, slug, None)
+                )
+            if "tile" in kinds.values() and not remote_actions.tile_choices(self.hass, self.config_entry.options):
+                errors["base"] = "no_tiles"
+            else:
+                self._adb_action_kinds = kinds
+                return await self.async_step_adb_remote_actions_targets()
+        defaults = {slot: saved[slot]["type"] if slot in saved else "none" for slot in remote_actions.ADB_SLOTS}
+        if user_input is not None:
+            defaults.update({k: v for k, v in user_input.items() if k in remote_actions.ADB_SLOTS})
+        field = selector.SelectSelector(selector.SelectSelectorConfig(
+            options=_ADB_BUTTON_ACTIONS, mode=selector.SelectSelectorMode.DROPDOWN,
+        ))
+        return self.async_show_form(
+            step_id="adb_remote_actions_kinds",
+            data_schema=vol.Schema({
+                vol.Required(slot, default=defaults[slot]): field for slot in remote_actions.ADB_SLOTS
+            }),
+            errors=errors,
+            description_placeholders={"button": buttons[slug]},
+        )
+
+    async def async_step_adb_remote_actions_targets(self, user_input=None):
+        slug = getattr(self, "_adb_action_slug", None)
+        kinds = getattr(self, "_adb_action_kinds", None)
+        buttons = dict(self._adb_buttons())
+        if slug not in buttons or not kinds:
+            return await self.async_step_adb_remote_actions()
+        saved = remote_actions.adb_bindings(self.config_entry.options).get(slug, {})
+        current = {
+            slot: remote_actions.slot_value(saved[slot])
+            for slot, kind in kinds.items() if slot in saved and saved[slot]["type"] == kind
+        }
+        offers = self._slot_offers(kinds, current)
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if all(self._slot_ok(kind, user_input.get(slot), offers[slot]) for slot, kind in kinds.items()):
+                binding = {
+                    slot: remote_actions.slot_target(kind, user_input[slot]) for slot, kind in kinds.items()
+                }
+                self._adb_action_slug = None
+                self._adb_action_kinds = None
+                return self.async_create_entry(
+                    data=remote_actions.adb_updated(self.config_entry.options, slug, binding)
+                )
+            errors["base"] = "bad_target"
+        fields: dict = {}
+        for slot in remote_actions.ADB_SLOTS:
+            kind = kinds.get(slot)
+            if kind is None:
+                continue
+            chosen = (user_input or {}).get(slot) or current.get(slot)
+            marker = (vol.Required(slot, default=chosen) if self._slot_ok(kind, chosen, offers[slot])
+                      else vol.Required(slot))
+            fields[marker] = self._slot_selector(kind, offers[slot])
+        return self.async_show_form(
+            step_id="adb_remote_actions_targets",
+            data_schema=vol.Schema(fields),
+            errors=errors,
+            description_placeholders={"button": buttons[slug]},
+        )
+
     async def async_step_adb_updates(self, user_input=None):
         old = self.config_entry.options or {}
         box = getattr(self.config_entry, "runtime_data", None)
@@ -2014,7 +2373,8 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
                         self.hass, key_path_input or None
                     )
                     host = (self.config_entry.data or {}).get("host", "")
-                    await adb_updater.test_adb_connection(self.hass, host, port, key_path)
+                    async with adb_remote.paused(box):
+                        await adb_updater.test_adb_connection(self.hass, host, port, key_path)
                 except adb_updater.AdbUpdateError as exc:
                     errors["base"] = exc.code
             if not errors:
@@ -2099,7 +2459,8 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
                         self.hass, key_path_input or None
                     )
                     host = (self.config_entry.data or {}).get("host", "")
-                    await adb_updater.test_adb_connection(self.hass, host, port, key_path)
+                    async with adb_remote.paused(getattr(self.config_entry, "runtime_data", None)):
+                        await adb_updater.test_adb_connection(self.hass, host, port, key_path)
                 except adb_updater.AdbUpdateError as exc:
                     errors["base"] = exc.code
             if not errors:
@@ -2394,10 +2755,10 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
         return self.async_show_form(
             step_id="import_design", errors=errors,
             description_placeholders={"editor_url": _EDITOR_URL},
-            data_schema=vol.Schema({
+            data_schema=self.add_suggested_values_to_schema(vol.Schema({
                 vol.Required("design"): selector.TextSelector({"multiline": True}),
                 vol.Optional("report_outcome", default=False): selector.BooleanSelector(),
-            }),
+            }), user_input or {}),
         )
 
     async def async_step_import_limit(self, user_input=None, *, status=""):
@@ -2548,7 +2909,8 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
                 errors["base"] = "design_unavailable"
         summary += "\n\n" + offer
         return self.async_show_form(
-            step_id="review_design", errors=errors, data_schema=vol.Schema(fields),
+            step_id="review_design", errors=errors,
+            data_schema=self.add_suggested_values_to_schema(vol.Schema(fields), user_input or {}),
             description_placeholders={"tv": entry.title, "name": design["name"], "summary": summary},
         )
 
@@ -2619,6 +2981,9 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
             transition = flat_input.get("quick_controls_transition", "auto")
             if transition not in VALID_TRANSITIONS:
                 transition = "auto"
+            grid_rows = flat_input.get("quick_controls_grid_rows")
+            if grid_rows not in VALID_GRID_ROWS:
+                grid_rows = "staggered"
             raw_ac = flat_input.get("quick_controls_auto_close")
             auto_close = None
             if raw_ac not in (None, "", "unchanged"):
@@ -2649,6 +3014,7 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
                     "quick_controls_on_color": on_col,
                     "quick_controls_dock_color": dock_col,
                     "quick_controls_transition": transition,
+                    "quick_controls_grid_rows": grid_rows,
                     "quick_controls_auto_close_domains": ac_domains,
                     "quick_controls_look": look,
                     "quick_controls_style": style,
@@ -2743,6 +3109,17 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
                             {"value": "slide", "label": "Slide from the edge and fade (Pro)"},
                             {"value": "fade", "label": "Fade in and out"},
                             {"value": "none", "label": "Instant"},
+                        ]
+                    }
+                ),
+                vol.Optional(
+                    "quick_controls_grid_rows",
+                    default=old.get("quick_controls_grid_rows", "staggered"),
+                ): selector.SelectSelector(
+                    {
+                        "options": [
+                            {"value": "staggered", "label": "Staggered columns"},
+                            {"value": "even", "label": "Even rows (same height)"},
                         ]
                     }
                 ),
@@ -2968,7 +3345,7 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
             try:
                 options = await layout_import.async_apply_controls(
                     self.config_entry,
-                    self._merge_options({**qc_patch, "quick_controls_overrides": normalize_overrides(overrides)},
+                    self._merge_options({**qc_patch, "quick_controls_overrides": normalize_overrides(overrides, custom_looks)},
                                         remove=qc_remove),
                     getattr(self, "_qc_revision", None),
                 )
@@ -2996,6 +3373,327 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
             description_placeholders={"entities": names_hint},
             data_schema=self.add_suggested_values_to_schema(schema, suggested),
         )
+
+    def _tile_overrides(self):
+        box = getattr(self.config_entry, "runtime_data", None)
+        custom_looks = getattr(box, "custom_look_ids", frozenset())
+        raw = self.config_entry.options.get("quick_controls_overrides")
+        return {k: dict(v) for k, v in normalize_overrides(raw, custom_looks).items()}, custom_looks
+
+    async def async_step_quick_controls_tiles(self, user_input=None):
+        """Configure → Edit a tile: pick one of the current tiles (PLAN-20261224-quick-controls-more)."""
+        entities = list(dict.fromkeys(self.config_entry.options.get("quick_controls") or []))[:MAX_QUICK_CONTROLS]
+        if not entities:
+            return self.async_create_entry(data=dict(self.config_entry.options))
+        if user_input is not None and user_input.get("tile") in entities:
+            self._tile_entity = user_input["tile"]
+            self._tile_draft = None
+            return await self.async_step_quick_controls_tile()
+        self._qc_revision = layout_import.panel_revision(self.config_entry)
+        options = []
+        for entity in entities:
+            state = self.hass.states.get(entity)
+            name = state.attributes.get("friendly_name") if state is not None else None
+            options.append(selector.SelectOptionDict(value=entity, label=f"{name or entity} ({entity})"))
+        return self.async_show_form(
+            step_id="quick_controls_tiles",
+            data_schema=vol.Schema({
+                vol.Required("tile"): selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=options, mode=selector.SelectSelectorMode.DROPDOWN)
+                )
+            }),
+        )
+
+    async def async_step_quick_controls_tile(self, user_input=None):
+        entity = getattr(self, "_tile_entity", None)
+        if not entity:
+            return await self.async_step_quick_controls_tiles()
+        domain = entity.split(".", 1)[0]
+        shown = tile_form_fields(domain)
+        overrides, _custom = self._tile_overrides()
+        old = overrides.get(entity, {})
+        kind = _tile_action_kind(old)
+        errors = {}
+        if user_input is not None:
+            new = dict(old)
+            for key in ("name", "icon", "icon_on", "icon_off", "tap_label"):
+                if key in shown:
+                    value = user_input.get(key)
+                    if isinstance(value, str) and value.strip():
+                        new[key] = value.strip()
+                    else:
+                        new.pop(key, None)
+            if "color" in shown:
+                rgb = user_input.get("color")
+                # The color picker can't be emptied.
+                if user_input.get("reset_color") is True:
+                    new.pop("color", None)
+                elif isinstance(rgb, (list, tuple)) and len(rgb) == 3:
+                    if list(rgb) != _hex_rgb(old.get("color")):
+                        new["color"] = "#{:02X}{:02X}{:02X}".format(*(max(0, min(255, int(c))) for c in rgb))
+                else:
+                    new.pop("color", None)
+            if "on_color" in shown:
+                typed = str(user_input.get("on_color") or "").strip()
+                value = resolve_on_color(typed)
+                if value:
+                    new["on_color"] = value
+                elif typed and typed.lower() != "auto":
+                    errors["on_color"] = "invalid_color"
+                else:
+                    new.pop("on_color", None)
+            for key, valid in (("tile_size", VALID_TILE_SIZES), ("icon_animation", VALID_ICON_ANIMATIONS)):
+                value = user_input.get(key)
+                if value in valid and value != "auto":
+                    new[key] = value
+                else:
+                    new.pop(key, None)
+            if "confirm" in shown:
+                choice = user_input.get("confirm", "default")
+                if choice == "always":
+                    new["confirm"] = True
+                elif choice == "never":
+                    new["confirm"] = False
+                else:
+                    new.pop("confirm", None)
+            if "step" in shown:
+                step = user_input.get("step")
+                if step is None or step == "":
+                    if old.get("step") != "source":
+                        new.pop("step", None)
+                elif float(step) == 0:
+                    new["step"] = False
+                else:
+                    new["step"] = step
+            action = user_input.get("ok_action", kind)
+            if action == "default":
+                for key in ("tap_service", "tap_data", "tap_target"):
+                    new.pop(key, None)
+            source = user_input.get("picture", "none")
+            if source in tile_media.PICTURE_SOURCES:
+                picture = {"source": source, "fit": user_input.get("picture_fit", "icon")}
+                if user_input.get("picture_shape", "auto") != "auto":
+                    picture["shape"] = user_input["picture_shape"]
+                new["picture"] = picture
+            else:
+                new.pop("picture", None)
+            if "graph" in shown:
+                period = tile_media.normalize_graph(user_input.get("graph"))
+                if period:
+                    new["graph"] = period
+                else:
+                    new.pop("graph", None)
+            if errors:
+                pass  # The form comes back with what was typed.
+            elif action not in ("default", "custom", "entity", "herald"):
+                errors["base"] = "tile_action_invalid"
+            elif source in ("camera", "url"):
+                self._tile_draft = (new, action)
+                return await (self.async_step_quick_controls_tile_camera() if source == "camera"
+                              else self.async_step_quick_controls_tile_url())
+            elif (done := await self._finish_tile(entity, new, action, errors)) is not None:
+                return done
+        fields = {}
+        if "name" in shown:
+            fields[vol.Optional("name")] = selector.TextSelector()
+        for key in ("icon", "icon_on", "icon_off"):
+            if key in shown:
+                fields[vol.Optional(key)] = selector.IconSelector()
+        if "color" in shown:
+            fields[vol.Optional("color")] = selector.ColorRGBSelector()
+            if _hex_rgb(old.get("color")):
+                fields[vol.Optional("reset_color", default=False)] = selector.BooleanSelector()
+        if "on_color" in shown:
+            fields[vol.Optional("on_color")] = selector.SelectSelector(selector.SelectSelectorConfig(
+                options=list(ON_COLOR_PRESETS), custom_value=True, mode=selector.SelectSelectorMode.DROPDOWN,
+            ))
+        fields[vol.Optional("tile_size")] = selector.SelectSelector(selector.SelectSelectorConfig(
+            options=_TILE_SIZES, mode=selector.SelectSelectorMode.DROPDOWN,
+        ))
+        fields[vol.Optional("icon_animation")] = selector.SelectSelector(selector.SelectSelectorConfig(
+            options=_TILE_ANIMATIONS, mode=selector.SelectSelectorMode.DROPDOWN,
+        ))
+        note = self._tile_pro_note(tile_media.PICTURE_FLAG)
+        own = {"media_player": "Media artwork", "camera": "This camera"}.get(domain, "Entity picture")
+        for key, choices in (
+            ("picture", [
+                selector.SelectOptionDict(value="none", label="None"),
+                selector.SelectOptionDict(value="entity", label=own + note),
+                selector.SelectOptionDict(value="camera", label="Camera snapshot" + note),
+                selector.SelectOptionDict(value="url", label="Image from a URL" + note),
+            ]),
+            ("picture_fit", _TILE_PICTURE_FITS),
+            ("picture_shape", _TILE_PICTURE_SHAPES),
+        ):
+            fields[vol.Optional(key)] = selector.SelectSelector(selector.SelectSelectorConfig(
+                options=choices, mode=selector.SelectSelectorMode.DROPDOWN,
+            ))
+        if "graph" in shown:
+            note = self._tile_pro_note(tile_media.GRAPH_FLAG)
+            fields[vol.Optional("graph")] = selector.SelectSelector(selector.SelectSelectorConfig(
+                options=[selector.SelectOptionDict(value="off", label="Off"),
+                         *(selector.SelectOptionDict(value=value, label=label + note)
+                           for value, label in _TILE_GRAPHS.items())],
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            ))
+        if "confirm" in shown:
+            fields[vol.Optional("confirm")] = selector.SelectSelector(selector.SelectSelectorConfig(
+                options=_TILE_CONFIRM, mode=selector.SelectSelectorMode.DROPDOWN,
+            ))
+        if "step" in shown:
+            fields[vol.Optional("step")] = selector.NumberSelector(selector.NumberSelectorConfig(
+                min=0, max=50, step=0.1, mode=selector.NumberSelectorMode.BOX,
+            ))
+        actions = list(_TILE_ACTIONS) + ([_TILE_CUSTOM] if kind == "custom" else [])
+        fields[vol.Optional("ok_action")] = selector.SelectSelector(selector.SelectSelectorConfig(
+            options=actions, mode=selector.SelectSelectorMode.DROPDOWN,
+        ))
+        fields[vol.Optional("tap_label")] = selector.TextSelector()
+        suggested = {k: old[k] for k in ("name", "icon", "icon_on", "icon_off", "tap_label") if old.get(k)}
+        rgb = _hex_rgb(old.get("color"))
+        if rgb:
+            suggested["color"] = rgb
+        if old.get("on_color"):
+            presets = {v: k for k, v in ON_COLOR_PRESETS.items() if v}
+            suggested["on_color"] = presets.get(old["on_color"], old["on_color"])
+        for key in ("tile_size", "icon_animation"):
+            suggested[key] = old.get(key) or "auto"
+        picture = old.get("picture") or {}
+        suggested["picture"] = picture.get("source", "none")
+        suggested["picture_fit"] = picture.get("fit", "icon")
+        suggested["picture_shape"] = picture.get("shape", "auto")
+        suggested["graph"] = old.get("graph", "off")
+        suggested["confirm"] = {True: "always", False: "never"}.get(old.get("confirm"), "default")
+        if isinstance(old.get("step"), bool) and old["step"] is False:
+            suggested["step"] = 0
+        elif isinstance(old.get("step"), (int, float)) and not isinstance(old.get("step"), bool):
+            suggested["step"] = old["step"]
+        suggested["ok_action"] = kind
+        if user_input is not None:
+            # An error keeps what was typed.
+            suggested = user_input
+        state = self.hass.states.get(entity)
+        name = (state.attributes.get("friendly_name") if state is not None else None) or entity
+        return self.async_show_form(
+            step_id="quick_controls_tile",
+            data_schema=self.add_suggested_values_to_schema(vol.Schema(fields), suggested),
+            errors=errors,
+            description_placeholders={"tile": str(name)},
+        )
+
+    def _tile_pro_note(self, flag):
+        """What a Pro choice says after its name, for this TV's license and app."""
+        box = getattr(self.config_entry, "runtime_data", None)
+        data = getattr(box, "data", None) or {}
+        notes = [] if data.get("pro") is True else ["Pro"]
+        if data and data.get(flag) is not True:
+            notes.append("needs a TV app update")
+        return f" ({', '.join(notes)})" if notes else ""
+
+    async def _finish_tile(self, entity, new, action, errors):
+        """Ask what OK runs when that was chosen, else save. None with errors["base"] set when saving failed."""
+        if action in ("entity", "herald"):
+            self._tile_draft = (new, action)
+            return await self.async_step_quick_controls_tile_action()
+        return await self._save_tile(entity, new, errors)
+
+    async def _tile_picture_step(self, key, field, user_input):
+        """Ask for the camera or web address of a tile's picture, then go on with the tile."""
+        entity = getattr(self, "_tile_entity", None)
+        draft = getattr(self, "_tile_draft", None)
+        if not entity or draft is None:
+            return await self.async_step_quick_controls_tiles()
+        new, action = draft
+        errors = {}
+        if user_input is not None:
+            value = str(user_input.get(key) or "").strip()
+            picture = tile_media.normalize_picture({**new["picture"], key: value})
+            if picture is None:
+                errors["base"] = "starter_camera" if key == "camera" else "picture_url_invalid"
+            elif (done := await self._finish_tile(entity, {**new, "picture": picture}, action, errors)) is not None:
+                return done
+        else:
+            overrides, _custom = self._tile_overrides()
+            value = (overrides.get(entity, {}).get("picture") or {}).get(key)
+        schema = vol.Schema({vol.Required(key): field})
+        if value:
+            schema = self.add_suggested_values_to_schema(schema, {key: value})
+        return self.async_show_form(step_id=f"quick_controls_tile_{key}", data_schema=schema, errors=errors)
+
+    async def async_step_quick_controls_tile_camera(self, user_input=None):
+        return await self._tile_picture_step(
+            "camera", selector.EntitySelector(selector.EntitySelectorConfig(domain="camera")), user_input
+        )
+
+    async def async_step_quick_controls_tile_url(self, user_input=None):
+        return await self._tile_picture_step(
+            "url", selector.TextSelector(selector.TextSelectorConfig(type=selector.TextSelectorType.URL)), user_input
+        )
+
+    async def async_step_quick_controls_tile_action(self, user_input=None):
+        entity = getattr(self, "_tile_entity", None)
+        draft = getattr(self, "_tile_draft", None)
+        if not entity or draft is None:
+            return await self.async_step_quick_controls_tiles()
+        new, action = draft
+        box = getattr(self.config_entry, "runtime_data", None)
+        overrides, _custom = self._tile_overrides()
+        old = overrides.get(entity, {})
+        errors = {}
+        offered = herald_actions.choices(box, herald_actions.value_of(old)) if action == "herald" and box is not None else []
+        if user_input is not None:
+            target = user_input.get("target")
+            if action == "entity":
+                call = remote_actions.ACTION_SERVICES.get(str(target or "").split(".", 1)[0])
+                if isinstance(target, str) and valid_entity_id(target) and call:
+                    new = {**new, "tap_service": ".".join(call), "tap_target": target}
+                    new.pop("tap_data", None)
+                    if (saved := await self._save_tile(entity, new, errors)) is not None:
+                        return saved
+            elif target in {value for value, _ in offered}:
+                label = new.get("tap_label")
+                if label == old.get("tap_label") and target != herald_actions.value_of(old):
+                    label = None  # It named the previous action.
+                new = {k: v for k, v in new.items() if k != "tap_target"}
+                new.update(herald_actions.tap_override(box, target, label or None))
+                if (saved := await self._save_tile(entity, new, errors)) is not None:
+                    return saved
+            if not errors:
+                errors["base"] = "tile_action_invalid"
+        if action == "entity":
+            field = selector.EntitySelector(selector.EntitySelectorConfig(domain=remote_actions.ACTION_DOMAINS))
+            current = old.get("tap_target") if _tile_action_kind(old) == "entity" else None
+        else:
+            field = selector.SelectSelector(selector.SelectSelectorConfig(
+                options=[selector.SelectOptionDict(value=v, label=label) for v, label in offered],
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            ))
+            current = herald_actions.value_of(old)
+        current = (user_input or {}).get("target") or current
+        schema = vol.Schema({vol.Required("target"): field})
+        if current:
+            schema = self.add_suggested_values_to_schema(schema, {"target": current})
+        return self.async_show_form(step_id="quick_controls_tile_action", data_schema=schema, errors=errors)
+
+    async def _save_tile(self, entity, new, errors):
+        """Merge one tile's overrides and save; None with errors["base"] set when the panel changed meanwhile."""
+        overrides, custom_looks = self._tile_overrides()
+        if new:
+            overrides[entity] = new
+        else:
+            overrides.pop(entity, None)
+        try:
+            options = await layout_import.async_apply_controls(
+                self.config_entry,
+                self._merge_options({"quick_controls_overrides": normalize_overrides(overrides, custom_looks)}),
+                getattr(self, "_qc_revision", None),
+            )
+        except PanelError as exc:
+            errors["base"] = panel_error_key(exc)
+            return None
+        self._tile_entity = None
+        self._tile_draft = None
+        return self.async_create_entry(data=options)
 
     async def async_step_voice(self, user_input=None):
         old = self.config_entry.options
@@ -3034,10 +3732,16 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
             for s in self.hass.states.async_all("media_player")
             if s.attributes.get("supported_features", 0) & features == features
         ]
+        # A chosen speaker that is off reports no features. It stays selected.
+        saved = [e for e in self.config_entry.options.get("speakers", []) if e not in eligible]
+        eligible += saved
         if user_input is not None and all(
             e in eligible for e in user_input["speakers"]
         ):
             self.selected = list(dict.fromkeys(user_input["speakers"]))
+            if not self.selected:
+                self.volumes = {}
+                return await self.async_step_night()
             return await self.async_step_volumes()
         errors = {"base": "unsupported_speaker"} if user_input is not None else {}
         picker = selector.EntitySelector(
@@ -3049,7 +3753,7 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
                 {
                     vol.Required(
                         "speakers",
-                        default=self.config_entry.options.get("speakers", []),
+                        default=(user_input or self.config_entry.options).get("speakers", []),
                     ): picker
                 }
             ),

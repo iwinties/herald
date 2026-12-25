@@ -21,6 +21,8 @@ final class Auth {
     private static final int MAX_BOOTSTRAP_TTL = 600;
     private static final int DEFAULT_INVITE_TTL = 300;
     private static final long LOCKOUT_MS = 60000L;
+    // A save replaces the whole preferences file. last_used is exact in memory and up to an hour old in storage.
+    private static final long SAVE_USED_S = 3600L;
     private final Backend backend;
     private final EventLog events;
     private final SecureRandom random;
@@ -93,7 +95,7 @@ final class Auth {
         }
     }
     private long expires, lockedUntil;
-    private boolean expired, closed;
+    private boolean expired, closed, unsaved;
     private int wrong;
     private String pairedName;
     private long confirmationUntil;
@@ -103,14 +105,14 @@ final class Auth {
         final String name;
         final Role role;
         final long created;
-        private long lastUsed;
+        private long lastUsed, savedUsed;
 
         Client(byte[] hash, String name, long created, long lastUsed, Role role) {
             this.role = role;
             this.hash = hash;
             this.name = name;
             this.created = created;
-            this.lastUsed = lastUsed;
+            this.lastUsed = savedUsed = lastUsed;
         }
 
         Map<String, Object> fields() {
@@ -283,7 +285,7 @@ final class Auth {
         Client entry = new Client(hash(token, role), name, seconds, seconds, role);
         clients.add(entry);
         try {
-            backend.persistAuth(toJson());
+            persist();
         } catch (RuntimeException e) {
             clients.remove(entry);
             throw e;
@@ -451,7 +453,7 @@ final class Auth {
             clearBootstrap();
             bootstrapExpired = false;
             try {
-                backend.persistAuth(toJson());
+                persist();
             } catch (RuntimeException e) {
                 clients.remove(entry);
                 consumedBootstrapNonces.clear();
@@ -503,7 +505,7 @@ final class Auth {
         Client entry = new Client(hash(token, matched.role), name, seconds, seconds, matched.role);
         clients.add(entry);
         try {
-            backend.persistAuth(toJson());
+            persist();
         } catch (RuntimeException e) {
             clients.remove(entry);
             invites.add(matchedIndex, matched);
@@ -606,7 +608,15 @@ final class Auth {
         inviteExpired = false;
         wrong = 0;
         lockedUntil = clock.getAsLong() + LOCKOUT_MS;
+        persist();
+    }
+
+    /** Pairing, revocation and lockout: in storage before the caller gets an answer, or it fails. */
+    private void persist() {
+        // The preferences keep a change in memory when its write fails. The next request saves what is true again.
+        unsaved = true;
         backend.persistAuth(toJson());
+        unsaved = false;
     }
 
     private void checkCapacity() {
@@ -687,15 +697,11 @@ final class Auth {
                 if (hashes[index] == null) hashes[index] = hash(token, entry.role);
                 if (MessageDigest.isEqual(entry.hash, hashes[index])) {
                     long now = clock.getAsLong() / 1000;
-                    if (now - entry.lastUsed >= 60) {
-                        long previous = entry.lastUsed;
-                        entry.lastUsed = now;
-                        try {
-                            backend.persistAuth(toJson());
-                        } catch (RuntimeException e) {
-                            entry.lastUsed = previous;
-                            throw e;
-                        }
+                    if (now > entry.lastUsed) entry.lastUsed = now;
+                    if (unsaved || entry.lastUsed - entry.savedUsed >= SAVE_USED_S) {
+                        backend.persistAuthLater(toJson());
+                        for (Client each : clients) each.savedUsed = each.lastUsed;
+                        unsaved = false;
                     }
                     return entry;
                 }
@@ -741,7 +747,7 @@ final class Auth {
         if (index < 0) return;
         clients.remove(index);
         try {
-            backend.persistAuth(toJson());
+            persist();
         } catch (RuntimeException e) {
             clients.add(index, entry);
             throw e;

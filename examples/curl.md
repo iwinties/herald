@@ -30,7 +30,7 @@ Inspect that card with `GET /v1/cards/update`. To dismiss it from the sender, us
 
 ## Try a camera button
 
-**Original Free or Pro.** This four-button example checks for a compatible TV. On a new Free TV, use the [two-button camera example](../docs/CAMERAS.md#floating-camera-icons). On 0.8.0, a paired handler can [confirm a kept press](../docs/API.md#post-v1buttonsconfirm). Replace the sample RTSP URL with a reachable camera. The card stays open for 30 seconds. Press **Coming** or **Leave it**. The loop prints the selected ID without running a device action. **Expand** and **Dismiss** are handled on the TV.
+**Original Free or Pro.** This four-button example checks for a compatible TV. On a New Free TV, use the [two-button camera example](../docs/CAMERAS.md#floating-camera-icons). A paired handler can [confirm a kept press](../docs/API.md#post-v1buttonsconfirm). Replace the sample RTSP URL with a reachable camera. The card stays open for 30 seconds. Press **Coming** or **Leave it**. The loop prints the selected ID without running a device action. **Expand** and **Dismiss** are handled on the TV.
 
 ```bash
 (

@@ -9,7 +9,7 @@ name: Herald CI
 
 permissions:
   contents: read
-  # Lets pro-worker/test/smoke-needed.py find the newest green run of this workflow.
+  # Lets pro-worker/test/{smoke,suites}-needed.py find the newest green run of this workflow.
   actions: read
 
 # A pull request keeps one live run: a newer push to it cancels the run it supersedes.
@@ -47,33 +47,64 @@ jobs:
           gitleaks detect --no-git --source . --redact --exit-code 1
           bash tests/release/editions.sh
           node --test tests/camera/webrtc_html.mjs
+      - name: Check that the emulator runner runs the scenes it is asked for
+        run: tests/tools/emulator_scenes.sh
       - name: Check that the ADB helper creates its own out directory
         run: tests/tools/adb_start.sh
       - name: Check that the build fits a small machine
         run: tests/tools/build_limits.sh
-      - name: Build APK and run JVM and packaging checks
-        run: HERALD_KEYS="$RUNNER_TEMP/keys" DOCKER=docker tools/build.sh
-      - name: Run offline Home Assistant tests on the minimum and current versions
+      # The APK build and the Home Assistant tests are skipped when no file they can read differs
+      # from the newest green run on this branch. The script holds the rule and answers `run`
+      # whenever it cannot tell; without the script both always run.
+      - name: Check whether this push needs the APK build and the Home Assistant tests
+        id: suites
+        if: ${{ hashFiles('pro-worker/test/suites-needed.py') != '' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
-          # Four modules at a time: one at a time took 16 of the job's 45 minutes.
+          answers=$(python3 pro-worker/test/suites-needed.py | grep -x -E '(apk|ha)=(run|skip)') || true
+          echo "$answers" | tee -a "$GITHUB_OUTPUT"
+      - name: Build APK and run JVM and packaging checks
+        if: ${{ steps.suites.outputs.apk != 'skip' }}
+        run: |
+          # tools/build.sh sets no limit under rootless Docker, and the compilers then start a thread for
+          # every CPU of a large machine: a build took a median 438 CPU seconds that way and 243 with six
+          # CPUs (161 builds). Docker refuses more CPUs than the machine has, so a small one gets no limit.
+          if [ "$(nproc)" -gt 8 ]; then export HERALD_BUILD_LIMITS='--cpus 6'; fi
+          HERALD_KEYS="$RUNNER_TEMP/keys" DOCKER=docker tools/build.sh
+      # They start after the build, because tests/ha/update_adb.py checks the updater against the APKs
+      # in out/ and passes without them when they are missing. They run beside the steps below, which
+      # leave their files alone, and "Home Assistant results" waits for them. One after the other,
+      # these tests and the browser suites were 16 of the job's 20 minutes (2026-12-23).
+      - name: Start the offline Home Assistant tests on the minimum and current versions
+        if: ${{ steps.suites.outputs.ha != 'skip' }}
+        run: |
+          cat >"$RUNNER_TEMP/ha.sh" <<'EOF'
+          code=0
           for version in 2026.10.1 2026.12.2; do
             echo "Home Assistant $version"
-            DOCKER=docker HERALD_HA_JOBS=4 HERALD_HA_VERSION="$version" tests/ha/run.sh
+            DOCKER=docker HERALD_HA_JOBS=4 HERALD_HA_VERSION="$version" tests/ha/run.sh || code=1
           done
+          echo "$code" >"$RUNNER_TEMP/ha.exit"
+          EOF
+          rm -f -- "$RUNNER_TEMP/ha.exit"
+          nohup bash "$RUNNER_TEMP/ha.sh" >"$RUNNER_TEMP/ha.log" 2>&1 </dev/null &
+          echo "$!" >"$RUNNER_TEMP/ha.pid"
       - name: Run Herald Worker and Studio tests
         if: ${{ hashFiles('pro-worker/test/worker.test.mjs') != '' }}
         run: node --test pro-worker/test/*.test.mjs
-      - name: Run LG webOS receiver and installer tests
+      - name: Run LG webOS receiver tests
         if: ${{ hashFiles('webos/receiver/tests/check_node12_compat.js') != '' }}
         run: |
           node webos/receiver/tests/check_node12_compat.js
           node webos/receiver/ui/build-look-engine.mjs
           node --test webos/receiver/tests/*.test.js
           rm -rf webos/receiver/ui/dist
-          bash webos/installer/build.sh
-      # The LG receiver's web cards, with local sites standing in for the web. A step of its own: the
-      # Studio browser suites below are skipped when only a receiver changed.
-      - name: Check LG web cards in a browser
+      - name: Run LG installer tests
+        run: bash webos/installer/build.sh
+      # The LG receiver's web cards and cameras, with local sites and cameras standing in for the real ones.
+      # A step of its own: the Studio browser suites below are skipped when only a receiver changed.
+      - name: Check LG web cards and cameras in a browser
         if: ${{ hashFiles('webos/receiver/tests/verify_web_cards.py') != '' }}
         shell: bash
         run: |
@@ -85,16 +116,16 @@ jobs:
           python -m pip install --only-binary=:all: playwright==1.66.0
           python -m playwright install chromium
           node webos/receiver/ui/build-look-engine.mjs
-          python webos/receiver/tests/verify_web_cards.py
-      - name: Run Samsung Tizen receiver core tests
-        if: ${{ hashFiles('tizen/receiver/tests/Herald.Receiver.Tests.csproj') != '' }}
+          python webos/receiver/tests/verify_web_cards.py --jobs 3
+          python webos/receiver/tests/verify_cameras.py
+      - name: Run Samsung receiver and installer tests
         run: |
-          export PATH="$HOME/.local/bin:$PATH"
-          if command -v dotnet >/dev/null 2>&1; then
-            dotnet run --project tizen/receiver/tests/Herald.Receiver.Tests.csproj
-          else
-            echo "dotnet SDK not present on runner; skipping Tizen core test suite"
+          # Without the .NET SDK, tests/tools/dotnet runs it in a container.
+          command -v dotnet >/dev/null 2>&1 || export PATH="$PWD/tests/tools:$PATH"
+          if [ -d tizen/receiver/tests ]; then
+            dotnet run -c Release --project tizen/receiver/tests/Herald.Receiver.Tests.csproj
           fi
+          bash tizen/installer/build.sh
       # The browser suites take longer than everything else together. They are skipped when no
       # file they can read differs from the newest green run on this branch; the script holds
       # the rule and answers `run` whenever it cannot tell.
@@ -117,10 +148,15 @@ jobs:
           export PATH="$venv/bin:$PATH"
           python -m pip install --only-binary=:all: playwright==1.66.0 Pillow==13.0.0 zxing-cpp==3.2.2
           python -m playwright install chromium firefox webkit
-          # Three suites at a time, one engine after the other: one suite at a time took 25
-          # minutes. Three engines at once hit the suites' 8.5 s page waits on a busy runner,
-          # so the script runs a suite again alone before it counts a failure.
-          HERALD_SMOKE_JOBS=3 pro-worker/test/run-smoke.sh chromium firefox webkit
+          # Four suites at a time: one at a time took 25 minutes.
+          HERALD_SMOKE_JOBS=4 pro-worker/test/run-smoke.sh chromium firefox webkit
+      - name: Home Assistant results
+        if: ${{ !cancelled() && steps.suites.outputs.ha != 'skip' }}
+        run: |
+          [ -e "$RUNNER_TEMP/ha.pid" ] || { echo "The Home Assistant tests never started"; exit 1; }
+          while [ ! -e "$RUNNER_TEMP/ha.exit" ] && kill -0 "$(cat "$RUNNER_TEMP/ha.pid")" 2>/dev/null; do sleep 2; done
+          cat "$RUNNER_TEMP/ha.log"
+          [ "$(cat "$RUNNER_TEMP/ha.exit" 2>/dev/null)" = 0 ]
       - name: Remove temporary signing material
         if: always()
         run: rm -rf -- "$RUNNER_TEMP/keys"

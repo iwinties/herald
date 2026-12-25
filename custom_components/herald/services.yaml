@@ -44,7 +44,7 @@ confirm_button:
 
 run_camera_tour:
   name: Run a camera tour
-  description: Choose one or more TVs explicitly. Start uses fresh camera connections. Stop and manual steps remain available after Pro expires.
+  description: Choose the TVs explicitly. Start a saved tour with fresh camera connections, or step through the active tour. Stop and manual steps remain available after Pro expires.
   fields:
     device_id: {name: TVs, selector: {device: {integration: herald, multiple: true}}}
     entity_id: {name: TV entities, selector: {entity: {domain: [notify, media_player], integration: herald, multiple: true}}}
@@ -62,8 +62,8 @@ run_camera_tour:
       required: true
       selector: {select: {options: [start, pause, resume, previous, next, stop]}}
 select_quick_controls_panel:
-  name: Choose a Quick Controls panel
-  description: Choose a saved Pro panel on each selected TV. Manual selection lasts until the viewing mode changes.
+  name: Select Quick Controls panel
+  description: Switch the active Quick Controls panel on the selected TVs with Herald Pro. Explicit TV targets and a saved panel ID are required. The choice lasts until the viewing mode changes.
   fields:
     device_id: {name: TVs, selector: {device: {integration: herald, multiple: true}}}
     entity_id: {name: TV entities, selector: {entity: {domain: [notify, media_player], integration: herald, multiple: true}}}
@@ -133,7 +133,7 @@ set_viewing_context:
       selector: {boolean: {}}
     withdraw: {name: Withdraw current snapshot, selector: {boolean: {}}}
     mapping:
-      name: Map one player input
+      name: Map a player input
       collapsed: true
       fields:
         source_match: {name: Exact player source, selector: {text: {}}}
@@ -183,7 +183,7 @@ show_card:
       fields:
         video:
           name: Video
-          description: "Use url, camera, whep, mjpeg or snapshot. You can set transport (auto, stream, webrtc, hls, push, mjpeg, snapshot), decoder (auto, hardware, software), buffer_ms (100–10000) preview_camera and crop (x/y 0–100, zoom 100–300). Expand shows the full frame. Direct mjpeg and snapshot URLs accept a headers map. For rtsps, verify_ssl: false turns off certificate checks."
+          description: "Use url, camera, whep, mjpeg or snapshot. You can set transport (auto, stream, webrtc, hls, push, mjpeg, snapshot), decoder (auto, hardware, software), buffer_ms (100–10000), preview_camera and crop (x/y 0–100, zoom 100–300). Expand shows the full frame. Direct mjpeg and snapshot URLs accept a headers map. For rtsps, verify_ssl: false turns off certificate checks."
           selector:
             object: {}
         image:
@@ -649,7 +649,7 @@ show_card:
             boolean: {}
           description: For a custom TV chime, use clip:<key> in YAML.
         volume:
-          name: TV announcement volume
+          name: Announcement volume
           selector:
             number:
               min: 0
@@ -952,7 +952,7 @@ set_chip:
                 id: {label: Action ID, required: true, selector: {text: {}}}
                 label: {label: Tooltip, required: true, selector: {text: {}}}
                 keep: {label: Keep chip after pressing OK, selector: {boolean: {}}}
-                step: {label: Adjust with remote arrows (requires keep), selector: {boolean: {}}}
+                step: {label: "Adjust with remote arrows (Pro, requires keep)", selector: {boolean: {}}}
                 step_hint: {label: "Step hint (e.g. Brightness, Volume)", selector: {text: {}}}
                 alt: {label: "Second pair of arrows while held (Pro, requires keep)", selector: {boolean: {}}}
                 alt_hint: {label: "Second arrows hint (e.g. Track, Mode)", selector: {text: {}}}
@@ -1010,7 +1010,7 @@ set_chip:
               - {label: Chip, value: chip}
               - {label: Control tile, value: tile}
               - {label: Square tile, value: square}
-              - {label: Quick Controls card, value: quick_control}
+              - {label: Quick Controls card (Pro), value: quick_control}
               - {label: Icon only, value: icon}
               - {label: Compact, value: compact}
         tile_size:
@@ -1160,7 +1160,7 @@ announce:
             boolean: {}
           description: For a custom TV chime, use clip:<key> in YAML.
         volume:
-          name: TV announcement volume
+          name: Announcement volume
           selector:
             number:
               min: 0
@@ -1254,7 +1254,7 @@ play_sound:
       collapsed: true
       fields:
         volume:
-          name: TV announcement volume
+          name: Announcement volume
           selector:
             number:
               min: 0
@@ -1511,8 +1511,8 @@ delete_look:
         text: {}
 
 set_quick_controls:
-  name: Change Quick Controls panel
-  description: Change how Quick Controls look on the selected TVs with Herald Pro. Saves the same settings as Configure → Quick Controls. Leave targets empty for all paired TVs.
+  name: Change current Quick Controls panel
+  description: Change how the current Quick Controls panel looks on the selected TVs with Herald Pro. Saves the same settings as Configure → Quick Controls for the active panel only. Leave targets empty for all paired TVs.
   fields:
     device_id: {name: TVs, selector: {device: {integration: herald, multiple: true}}}
     entity_id: {name: TV entities, selector: {entity: {domain: [notify, media_player], integration: herald, multiple: true}}}
@@ -1565,10 +1565,12 @@ set_quick_controls:
       fields:
         look:
           name: Look
-          description: Enter a Look’s ID or exact name, or inherit to match the TV’s status chips.
+          description: Choose a Look or enter a saved Look’s exact name or ID. Enter inherit to match the TV’s status chips.
           example: quick-controls
           selector:
-            text: {}
+            select:
+              options: *herald_looks
+              custom_value: true
         title:
           name: Panel title
           description: Enter up to 40 characters on one line. Leave empty in YAML to hide the title.
@@ -1604,9 +1606,17 @@ set_quick_controls:
               - {label: Slide from the edge and fade, value: slide}
               - {label: Fade in and out, value: fade}
               - {label: None, value: none}
+        grid_rows:
+          name: Grid rows
+          description: For a two-column grid with only Quick Controls cards. Older TV apps ignore it.
+          selector:
+            select:
+              options:
+              - {label: Staggered columns, value: staggered}
+              - {label: Even rows, value: even}
 
 set_hud:
-  name: TV status overlay
+  name: Open or close HUD
   description: Open or close the HUD on the selected TVs. Leave targets empty for all paired TVs.
   fields:
     device_id: {name: TVs, selector: {device: {integration: herald, multiple: true}}}
@@ -1675,7 +1685,7 @@ set_display:
               - {label: Keep open, value: keep}
               - {label: Close HUD, value: close}
         hud_idle_timeout:
-          name: HUD idle auto-close
+          name: HUD idle auto-close (Pro)
           description: Close the HUD after this many idle seconds. Use 0 to keep it open.
           selector: {number: {min: 0, max: 600, step: 5, unit_of_measurement: s, mode: box}}
         hud_close_visibility:
@@ -1711,13 +1721,13 @@ set_display:
               options:
               - {label: Horizontal row, value: row}
               - {label: Vertical column, value: column}
-              - {label: Multi-row / 2-column grid, value: grid}
-              - {label: Look navigation, value: look}
-              - {label: Radial compass, value: radial}
-              - {label: Paged groups, value: paged}
+              - {label: Multi-row / 2-column grid (Pro), value: grid}
+              - {label: Look navigation (Pro), value: look}
+              - {label: Radial compass (Pro), value: radial}
+              - {label: Paged groups (Pro), value: paged}
         chip_layouts:
           name: Chip layout by position
-          description: Choose row, column, grid, look, radial or paged for each position. For example, use grid at bottom_left and row at top_right. Set a position to null in YAML to clear it.
+          description: Choose row, column, or with Pro grid, look, radial or paged, for each position. For example, use grid at bottom_left and row at top_right. Set a position to null in YAML to clear it.
           selector:
             object:
               fields:
@@ -1733,7 +1743,7 @@ set_display:
       fields:
         chip_docks:
           name: Dock background by position
-          description: Choose none, scrim or panel for each bar. Set a position to null in YAML to clear it.
+          description: Choose none, scrim or, with Pro, panel for each bar. Set a position to null in YAML to clear it.
           selector:
             object:
               fields:
@@ -1744,7 +1754,7 @@ set_display:
                 bottom: {label: Bottom, selector: {select: {options: [none, scrim, panel]}}}
                 bottom_right: {label: Bottom right, selector: {select: {options: [none, scrim, panel]}}}
         chip_dock_titles:
-          name: Panel title by position
+          name: Panel title by position (Pro)
           description: Enter up to 40 characters. Set a position to null in YAML to clear it.
           selector:
             object:
@@ -1756,7 +1766,7 @@ set_display:
                 bottom: {label: Bottom, selector: {text: {}}}
                 bottom_right: {label: Bottom right, selector: {text: {}}}
         chip_dock_clocks:
-          name: Panel clock by position
+          name: Panel clock by position (Pro)
           description: Show a clock at the top right of the panel. Set a position to null in YAML to clear it.
           selector:
             object:
@@ -1768,7 +1778,7 @@ set_display:
                 bottom: {label: Bottom, selector: {boolean: {}}}
                 bottom_right: {label: Bottom right, selector: {boolean: {}}}
         chip_dock_colors:
-          name: Per-position panel color
+          name: Panel color by position (Pro)
           description: "Use #RRGGBB or #AARRGGBB with alpha first. The defaults are #0F1416 for Quick Controls, #0E131D for standard panels and #0A0E16 for scrims. Set a position to null in YAML to clear it."
           selector:
             object:
@@ -1780,7 +1790,7 @@ set_display:
                 bottom: {label: Bottom, selector: {text: {}}}
                 bottom_right: {label: Bottom right, selector: {text: {}}}
         chip_dock_opacities:
-          name: Panel opacity by position
+          name: Panel opacity by position (Pro)
           description: Choose 0–100% in steps of 5. Set a position to null in YAML to clear it.
           selector:
             object:
@@ -1793,7 +1803,7 @@ set_display:
                 bottom_right: {label: Bottom right, selector: {number: {min: 0, max: 100, step: 5, mode: box}}}
         chip_dock_transitions:
           name: Panel animation by position
-          description: Choose none, slide or fade for each bar. Set a position to null in YAML to clear it.
+          description: Choose none, fade or, with Pro, slide for each bar. Set a position to null in YAML to clear it.
           selector:
             object:
               fields:
@@ -1803,6 +1813,18 @@ set_display:
                 bottom_left: {label: Bottom left, selector: {select: {options: [none, slide, fade]}}}
                 bottom: {label: Bottom, selector: {select: {options: [none, slide, fade]}}}
                 bottom_right: {label: Bottom right, selector: {select: {options: [none, slide, fade]}}}
+        chip_grid_rows:
+          name: Grid rows by position
+          description: Choose staggered or even for a two-column grid with only Quick Controls cards. Set a position to null in YAML to clear it.
+          selector:
+            object:
+              fields:
+                top_left: {label: Top left, selector: {select: {options: [staggered, even]}}}
+                top: {label: Top, selector: {select: {options: [staggered, even]}}}
+                top_right: {label: Top right, selector: {select: {options: [staggered, even]}}}
+                bottom_left: {label: Bottom left, selector: {select: {options: [staggered, even]}}}
+                bottom: {label: Bottom, selector: {select: {options: [staggered, even]}}}
+                bottom_right: {label: Bottom right, selector: {select: {options: [staggered, even]}}}
     night:
       name: Night hours and screen tint
       collapsed: true
@@ -1815,7 +1837,7 @@ set_display:
           name: Night ends
           description: Enter local TV time in HH:MM (default 07:00). To turn off night mode, set both times to the same value, such as 00:00.
           selector: {time: {}}
-        dnd: {name: Do not disturb (Movie mode), selector: {boolean: {}}}
+        dnd: {name: Do Not Disturb (Movie mode), selector: {boolean: {}}}
         tint_color: {name: Screen tint color, selector: {text: {}}}
         tint_opacity: {name: Screen tint strength, selector: {number: {min: 0, max: 60, step: 5}}}
     playback:
@@ -1860,7 +1882,7 @@ show_monitor:
       name: Streams
       description: Choose cameras in viewing order. For direct URLs in the visual editor,
         use Stream URLs below to avoid an unknown entity warning. YAML also accepts URLs
-        and named sources. Use auto, stream or webrtc for camera entities, or direct mjpeg,
+        and named sources. Use auto, stream, webrtc or push for camera entities, or direct mjpeg,
         snapshot or whep. You can set headers for mjpeg and snapshot, plus decoder,
         buffer_ms, preview_camera and crop. Pro adds per-camera buttons in single or rotate mode. Setting verify_ssl to false skips rtsps certificate checks.
       selector:
@@ -2256,7 +2278,7 @@ collect_diagnostics:
   fields:
     device_id:
       name: TVs
-      description: Leave both TV fields empty to collect diagnostics from all loaded TVs (required when run_probe is enabled).
+      description: Leave both TV fields empty to collect diagnostics from all loaded TVs. Choose a TV to run the self-test.
       selector:
         device:
           integration: herald

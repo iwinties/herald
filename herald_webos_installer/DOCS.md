@@ -39,13 +39,13 @@ Open Homebrew Channel once to initialize startup and check any failsafe warning 
 
 ## Automatic TV updates
 
-**Automatic TV updates are on by default in installer 0.1.1 and later.** Leave the installer running to check for newer compatible TV packages daily, including **published prereleases**. You can close the browser tab. The installer can pick up existing installations automatically. It never installs Herald on a TV for the first time.
+**Automatic TV updates are on by default.** Leave the installer running to check for newer compatible TV packages daily, including **published prereleases**. You can close the browser tab. The installer can pick up existing installations automatically. It never installs Herald on a TV for the first time.
 
 The installer checks saved TVs using their verified SSH host keys and looks for the installed Herald app. Keep Developer Mode or your existing Homebrew connection available. Developer Mode renewal is separate. If LG removes Herald after a session expires, restore access and reinstall Herald manually.
 
 For manual updates, clear **Keep Herald updated daily** in step 3 or choose **Turn off** beside the TV under **Automatic TV updates**. The installer remembers this choice even if the TV is offline or the installer restarts. A local package, a custom repository or a pinned release in the wizard also pauses automatic updates. To resume, select the TV and choose **Enable for selected TV**.
 
-Checks begin about a minute after startup. The installer retries unavailable TVs after an hour. An update waits while Herald shows a card, camera, HUD or pairing code or plays a sound. It looks again every 10 minutes and installs after 24 hours at the latest. Choose **Refresh status** for the last result and next check. The installer verifies TV identity, version, compatibility and the package checksum. Updates may interrupt Herald without bringing it to the foreground. You may need to reopen it. An installation already sent to the TV may finish.
+Checks start about a minute after startup and then run daily. A TV that can’t be reached is tried again after an hour. The installer checks the TV and the package before it installs anything. While Herald shows a card, camera, HUD or pairing code or plays a sound, an update waits up to 24 hours. An update restarts Herald, and you may need to open it again. Choose **Refresh status** for the last result and the next check.
 
 **Developer Mode startup recovery.** With automatic updates enabled, the running installer also checks the saved receiver port about once a minute. If Herald is offline it waits for Developer Mode SSH, verifies the saved TV and installed version, and asks Luna to start only the background service. It confirms the receiver over HTTPS. If the service still does not answer and the TV runs Herald `0.2.5` or later, the installer opens Herald quietly instead. That starts the receiver the same way opening Herald does, shows nothing and closes after a few seconds. Recovery never installs a missing app or launches Settings.
 
@@ -53,7 +53,7 @@ A local or pinned wizard install pauses automatic updates and recovery even if l
 
 Choose **Refresh status** under **Automatic TV updates** to see the receiver result. The installer makes five startup checks over about eight minutes while SSH is available, then waits 30 minutes before trying again. Turning the TV off and on starts a new round at once. Turning off automatic updates also stops recovery. Developer Mode timer renewal runs separately.
 
-Both Home Assistant installer apps default to **Start on boot**. If you upgraded an existing app, check that it is running and that **Start on boot** is enabled. HACS updates the Home Assistant integration separately.
+Both Home Assistant installer apps default to **Start on boot**. If you upgraded an existing app, check that it is running and that **Start on boot** is enabled. Home Assistant Marketplace or HACS updates the integration separately.
 
 Set `log_level` to `debug` to see installation stages without command output or credentials. The default Supervisor peer address suits standard Home Assistant installations. Set `supervisor_ip` only for a custom Supervisor network. Use the single IP of the trusted proxy.
 
@@ -64,6 +64,7 @@ Set `log_level` to `debug` to see installation stages without command output or 
 | `log_level` | `info` | Log verbosity (`debug`, `info`, `warning`, `error`). |
 | `release_repo` | `iwinties/herald` | GitHub repository (`<owner>/<repo>`) queried for SHA-256 verified `.ipk` releases. |
 | `devmode_renew_interval_hours` | `24` | Interval in hours (`1`–`168`) for automated LG Developer Mode session timer renewal. |
+| `supervisor_ip` | not set | The one address of the Supervisor proxy on a custom network. Leave it unset otherwise. |
 
 ## Security & Privacy
 

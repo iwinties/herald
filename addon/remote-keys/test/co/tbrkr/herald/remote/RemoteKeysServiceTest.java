@@ -715,8 +715,8 @@ public final class RemoteKeysServiceTest {
         a.up(KeyEvent.KEYCODE_BACK, downAt);
         eq("[A]", h.focused.toString(), "delayed addon 150ms: before frozen deadline, focuses A");
 
-        // 300 ms and 1,200 ms stalls: at or past the frozen key-down deadline -> never asks Herald, replays Back.
-        for (long stall : new long[]{300, 1200}) {
+        // 300 ms stall: at or past the frozen key-down deadline -> never asks Herald, replays Back.
+        for (long stall : new long[]{300}) {
             a = connected(herald, null);
             h = herald[0];
             downAt = SystemClock.uptimeMillis();

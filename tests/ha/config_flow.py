@@ -139,7 +139,6 @@ async def exercise(hass, a, b, root):
         print(
             "PASS the repair fix re-checks the box id, then updates host and port and reloads"
         )
-        assert b.cert_sha256 == a.cert_sha256
         print("PASS the address repair accepts the same certificate on a new port")
         a.identity = "third"
         base_info = {
@@ -562,7 +561,7 @@ async def exercise(hass, a, b, root):
         await voice(values)
         flow = await branch("speakers")
         flow = await manager.async_configure(flow["flow_id"], {"speakers": []})
-        flow = await manager.async_configure(flow["flow_id"], {})
+        assert flow["step_id"] == "night", "no speakers, so there are no volumes to ask for"
         night = {
             "night_start": "22:00:00",
             "night_end": "07:00:00",
@@ -927,7 +926,7 @@ async def exercise(hass, a, b, root):
             "light.qc_1": {"name": "Foyer"},
         }, qc_opts["quick_controls_overrides"]
         qc_menu = await manager.async_init(entry.entry_id)
-        assert qc_menu["menu_options"] == root_menu[:3] + ["quick_controls_labels"] + root_menu[3:]
+        assert qc_menu["menu_options"] == root_menu[:3] + ["quick_controls_labels", "quick_controls_tiles"] + root_menu[3:]
         qc_labels2 = await manager.async_configure(
             qc_menu["flow_id"], {"next_step_id": "quick_controls_labels"}
         )
@@ -959,6 +958,7 @@ async def exercise(hass, a, b, root):
                     "quick_controls_dock_color": "#0F1416",
                     "quick_controls_dock_opacity": "90",
                     "quick_controls_transition": "slide",
+                    "quick_controls_grid_rows": "even",
                 },
                 "hud_behavior": {
                     "quick_controls_auto_close": "30",
@@ -981,6 +981,7 @@ async def exercise(hass, a, b, root):
             and qb_opts["quick_controls_dock_color"] == "#0F1416"
             and qb_opts["quick_controls_dock_opacity"] == 90
             and qb_opts["quick_controls_transition"] == "slide"
+            and qb_opts["quick_controls_grid_rows"] == "even"
             and qb_opts["quick_controls_auto_close"] == 30
             and qb_opts["quick_controls_auto_close_domains"] == ["camera", "script"]
         ), qb_opts

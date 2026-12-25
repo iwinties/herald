@@ -3241,7 +3241,8 @@ public final class SettingsActivity extends Activity {
         labels[0] = "Add key";
         labels[1] = "Test a button";
         proFlags[0] = !keys.isEmpty() && !activeEntitlements().isPro();
-        for (int i = 0; i < keys.size(); i++) labels[i + 2] = keys.get(i).name + " · " + remoteKeySummary(keys.get(i));
+        Map<String, Map<String, String>> named = herald.storedRemoteKeyLabels();
+        for (int i = 0; i < keys.size(); i++) labels[i + 2] = keys.get(i).name + " · " + remoteKeySummary(keys.get(i), named);
         showStyledListDialog("Remote keys", labels, proFlags, 0, item -> {
             if (item == 0 && RemoteShortcutHost.paused(this)) {
                 feedback(RemoteKeys.RESUME_HINT);
@@ -3324,11 +3325,18 @@ public final class SettingsActivity extends Activity {
         }
     }
 
-    private static String remoteKeySummary(RemoteKeys.Mapping m) {
+    /** The action's name, or what Home Assistant runs for this gesture when it has said so. */
+    private static String remoteActionLabel(String action, String id, String gesture,
+                                            Map<String, Map<String, String>> named) {
+        String label = action.equals("event") ? RemoteKeyLabels.of(named, id, gesture) : null;
+        return label == null ? remoteActionLabel(action) : label;
+    }
+
+    private static String remoteKeySummary(RemoteKeys.Mapping m, Map<String, Map<String, String>> named) {
         List<String> parts = new ArrayList<>();
-        if (!m.press.equals("none")) parts.add("Press: " + remoteActionLabel(m.press));
-        if (!m.hold.equals("none")) parts.add("Hold: " + remoteActionLabel(m.hold));
-        if (!m.dbl.equals("none")) parts.add("Double: " + remoteActionLabel(m.dbl));
+        if (!m.press.equals("none")) parts.add("Press: " + RemoteKeyLabels.shorten(remoteActionLabel(m.press, m.id, "press", named)));
+        if (!m.hold.equals("none")) parts.add("Hold: " + RemoteKeyLabels.shorten(remoteActionLabel(m.hold, m.id, "hold", named)));
+        if (!m.dbl.equals("none")) parts.add("Double: " + RemoteKeyLabels.shorten(remoteActionLabel(m.dbl, m.id, "double", named)));
         return String.join(", ", parts);
     }
 
@@ -3443,7 +3451,9 @@ public final class SettingsActivity extends Activity {
         String[][] gestures = {{"press", "Press", m.press}, {"hold", "Hold", m.hold}, {"double", "Double press", m.dbl}};
         View first = null;
         for (String[] g : gestures) {
-            View row = editorRow(list, holder, g[1], remoteActionLabel(g[2]),
+            String label = g[2].equals("event") ? RemoteKeyLabels.of(herald.storedRemoteKeyLabels(), id, g[0]) : null;
+            View row = editorRow(list, holder, g[1],
+                    label == null ? remoteActionLabel(g[2]) : remoteActionLabel(g[2]) + ": " + label,
                     () -> pickRemoteKeyAction(id, learnedDevice, g[0], g[1], g[2]));
             if (first == null) first = row;
         }
@@ -3498,6 +3508,9 @@ public final class SettingsActivity extends Activity {
             styleText(current);
             current.setText(value);
             current.setTextColor(0xffb5d8eb);
+            current.setPadding(sh(.02f), 0, 0, 0);
+            // A long Home Assistant label is cut before it can push the row's name out.
+            current.setMaxWidth(sh(.56f));
             row.addView(current, new LinearLayout.LayoutParams(-2, -2));
         }
         row.setContentDescription(value == null ? title : title + ", " + value);

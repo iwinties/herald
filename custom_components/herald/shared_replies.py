@@ -13,7 +13,7 @@ from homeassistant.core import SupportsResponse
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import area_registry as ar, device_registry as dr
 
-from . import camera_actions
+from . import allowances, camera_actions
 from .client import ApiError
 from .const import DOMAIN
 
@@ -70,21 +70,29 @@ class SharedReplies:
             if visit.expires <= now:
                 self._remove(session)
 
+    @staticmethod
+    def check(box, data, monitor):
+        """Refuse a TV that can't take part."""
+        status = box.data or {}
+        if (status.get("pro") is not True or status.get("shared_replies_v1") is not True
+                or status.get("button_receipts_v1") is not True):
+            raise ServiceValidationError("One reply across TVs needs Herald Pro 0.8.0 or later on every selected TV")
+        try:
+            camera_actions.prepare(data, status, monitor=monitor)
+        except ValueError as exc:
+            raise ServiceValidationError(str(exc)) from None
+
     def start(self, data, boxes, explicit, monitor):
+        """Open a visit for all selected TVs. One that never answers gets no card, so it can't press or hold up a reply."""
         if not explicit or len(boxes) < 2:
             raise ServiceValidationError("For one reply, select at least two different Herald TVs")
         if (not data.get("id") or not data.get("camera_controls") or data.get("camera_toggle")
                 or data.get("visibility") == "hud" or data.get("announce")):
             raise ServiceValidationError("Use a named camera or independent monitor with at least one camera control")
         for box in boxes.values():
-            status = box.data or {}
-            if (status.get("pro") is not True or status.get("shared_replies_v1") is not True
-                    or status.get("button_receipts_v1") is not True):
-                raise ServiceValidationError("One reply across TVs needs Herald Pro 0.8.0 or later on every selected TV")
-            try:
-                camera_actions.prepare(data, status, monitor=monitor)
-            except ValueError as exc:
-                raise ServiceValidationError(str(exc)) from None
+            # What a TV that is off can do is not known now. It is checked when it answers.
+            if allowances.usable(box):
+                self.check(box, data, monitor)
         self._expire()
         # Retire the whole earlier visit, including any TV missing from this delivery.
         for session, old in list(self.visits.items()):

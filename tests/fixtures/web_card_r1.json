@@ -61,17 +61,28 @@
       [300, 2.0, 1080, 320, 600], [500, 2.0, 1080, 320, 778], [20, 2.0, 1080, 320, 120], [10, 2.0, 1080, 320, 320],
       [162, 2.0, 1080, 320, 320], [163, 2.0, 1080, 320, 326], [159.7, 2.0, 1080, 400, 320], [160, 1.3333, 720, 213, 213]
     ],
-    "script": "(function(){var b=document.body,e=document.documentElement;if(!b||!e)return 0;var h=Math.max(b.scrollHeight,e.scrollHeight);var c=b.lastElementChild;if(c){var r=c.getBoundingClientRect();var pb=parseFloat(getComputedStyle(b).paddingBottom)||0;if(r.bottom>0){var content=Math.ceil(r.bottom+pb);h=(h<=window.innerHeight+2)?content:Math.max(h,content);}}return Math.ceil(h);})()"
+    "script": "(function(){var b=document.body,e=document.documentElement;if(!b||!e)return 0;var h=Math.max(b.scrollHeight,e.scrollHeight);var g=document.createRange();g.selectNodeContents(b);var m=g.getBoundingClientRect().bottom;if(m>0){var p=function(x,k){return parseFloat(getComputedStyle(x)[k])||0},s=p(b,'paddingBottom')+p(b,'borderBottomWidth')+p(b,'marginBottom'),c=b;while(c){c=c.lastElementChild;while(c&&!c.getClientRects().length)c=c.previousElementSibling;if(c)s+=Math.max(0,p(c,'marginBottom'))}var t=Math.ceil(Math.max(m,Math.min(e.getBoundingClientRect().bottom,m+s)));h=(h<=window.innerHeight+2)?t:Math.max(h,t);}return Math.ceil(h);})()"
   },
   "live": {
-    "rule": "One page is live at a time: the web card that arrived last. The others say so and come back when it leaves.",
+    "rule": "The web cards that arrived last are live, newest first, up to the limit of the TV. The others say so and come back when one leaves.",
     "cases": [
-      [[["a", 1]], "a"],
-      [[["a", 1], ["b", 2]], "b"],
-      [[["b", 2], ["a", 1]], "b"],
-      [[["a", 5], ["b", 2]], "a"],
-      [[], null]
+      [[["a", 1]], 3, ["a"]],
+      [[["a", 1], ["b", 2]], 1, ["b"]],
+      [[["a", 1], ["b", 2]], 3, ["b", "a"]],
+      [[["b", 2], ["a", 1]], 3, ["b", "a"]],
+      [[["a", 5], ["b", 2], ["c", 3], ["d", 4]], 3, ["a", "d", "c"]],
+      [[["a", 5], ["b", 2], ["c", 3], ["d", 4]], 1, ["a"]],
+      [[], 3, []]
     ]
+  },
+  "limit": {
+    "rule": "How many pages a TV keeps live, from the memory its system reports in MB. 0 means unknown.",
+    "cases": [[0, 1], [1024, 1], [1599, 1], [1600, 3], [3900, 3]]
+  },
+  "stopped": {
+    "rule": "A page that stops while others are live lowers the limit to one until Herald restarts, and the newest page loads again once. LG can not tell that a page stopped.",
+    "fields": ["live", "limit", "new_limit"],
+    "cases": [[1, 3, 3], [2, 3, 1], [3, 3, 1], [1, 1, 1]]
   },
   "reload": {
     "rule": "A card that changes keeps its page unless url, height mode, zoom or interactive changes. Moving between buttons, expanding, stacking, window moves and font or Look changes never load it again.",
@@ -85,18 +96,32 @@
     ]
   },
   "header": {
-    "rule": "Without a title, message, sender, metrics or buttons the page starts at the top of the card.",
-    "fields": ["message_only", "label", "title", "message", "from", "metrics", "buttons", "hidden"],
+    "rule": "Without a title, message, sender or metrics the page starts at the top of the card. Its buttons go below it.",
+    "fields": ["message_only", "label", "title", "message", "from", "metrics", "hidden"],
     "cases": [
-      [false, "none", "", "", "", false, false, true],
-      [false, "none", " ", " ", " ", false, false, true],
-      [false, "category", "", "", "", false, false, false],
-      [true, "category", "", "", "", false, false, true],
-      [false, "none", "Weather", "", "", false, false, false],
-      [false, "none", "", "Rain at 5", "", false, false, false],
-      [false, "none", "", "", "Home Assistant", false, false, false],
-      [false, "none", "", "", "", true, false, false],
-      [false, "none", "", "", "", false, true, false]
+      [false, "none", "", "", "", false, true],
+      [false, "none", " ", " ", " ", false, true],
+      [false, "category", "", "", "", false, false],
+      [true, "category", "", "", "", false, true],
+      [false, "none", "Weather", "", "", false, false],
+      [false, "none", "", "Rain at 5", "", false, false],
+      [false, "none", "", "", "Home Assistant", false, false],
+      [false, "none", "", "", "", true, false]
+    ]
+  },
+  "floating": {
+    "rule": "A card with nothing but a page and buttons floats when its page asks to be see-through: it has no face of its own. It stays a card while a line is shown, while it is expanded, and when the request names a Look or a face field.",
+    "script": "(function(){try{var d=document,e=[d.documentElement,d.body],i,j,k,r,s,t=function(c){return /^transparent$|^rgba\\(.*,\\s*0\\)$/.test(c)};if(!e[1])return 0;for(i=0;i<2;i++){s=getComputedStyle(e[i]);if(!t(s.backgroundColor)||s.backgroundImage!=='none')return 0}for(i=0;i<2;i++)if(t(e[i].style.backgroundColor))return 1;for(j=0;j<d.styleSheets.length;j++){try{r=d.styleSheets[j].cssRules}catch(x){continue}for(k=0;r&&k<r.length;k++){s=r[k];if(s.type===1&&t(s.style.backgroundColor)&&/(^|,)\\s*(:root|html|body)\\s*(,|$)/i.test(s.selectorText))return 1}}return 0}catch(x){return 0}})()",
+    "style": {"opacity": 0, "border": "none", "shadow": "none", "glow": "none", "accent_style": "none", "surface": "flat", "blur": "none", "motif": "none", "frame_accent": "none", "background_effect": "none", "pattern": "none", "stripe": "none"},
+    "asks": ["background", "border_color", "opacity", "border", "shadow", "glow", "accent_style", "surface", "blur", "motif", "frame_accent", "background_effect", "pattern", "stripe"],
+    "fields": ["bare", "shown", "see_through", "expanded", "asked", "floats"],
+    "cases": [
+      [true, true, true, false, false, true],
+      [false, true, true, false, false, false],
+      [true, false, true, false, false, false],
+      [true, true, false, false, false, false],
+      [true, true, true, true, false, false],
+      [true, true, true, false, true, false]
     ]
   },
   "messages": {

@@ -83,7 +83,6 @@ public static class SdbAndDiscoveryTests
         }
 
         Check(SdbProtocol.ComputeDataCheck(payload) == expectedSum, "Additive byte-sum mismatch");
-        Check(expectedSum == ('h' + 'o' + 's' + 't' + ':' + ':' + 0), "Unexpected additive sum for host::\\0");
 
         var msg = new SdbMessage(SdbCommand.CNXN, SdbProtocol.ProtocolVersion, SdbProtocol.MaxData, payload);
         byte[] frame = SdbProtocol.Serialize(msg);

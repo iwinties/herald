@@ -522,7 +522,7 @@ async def exercise(hass, east, west, root):
         menu_flow = await open_options()
         assert menu_flow["step_id"] == "adb_remote_menu"
         assert menu_flow["menu_options"] == [
-            "adb_remote_detect", "adb_remote_remove", "adb_remote_manual", "adb_remote_setup", "tv_settings"
+            "adb_remote_detect", "adb_remote_remove", "adb_remote_actions", "adb_remote_manual", "adb_remote_setup", "tv_settings"
         ]
         status_text = menu_flow["description_placeholders"]["status"]
         status_lines = status_text.splitlines()

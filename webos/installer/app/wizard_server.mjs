@@ -764,9 +764,9 @@ export class WebWizardServer {
     this.ingress = ingress === true;
     this.wwwrootDir = path.resolve(wwwrootDir);
     this.allowedIngressIps = Array.from(allowedIngressIps);
-    const ingressPeer = process.env.HERALD_WEBOS_INGRESS_IP;
+    const ingressPeer = (process.env.HERALD_WEBOS_INGRESS_IP ?? "").trim();
     if (this.ingress && ingressPeer && allowedIngressIps === DEFAULT_ALLOWED_INGRESS_IPS) {
-      if (!net.isIP(ingressPeer)) throw createHttpError(400, "INVALID_ARGUMENT", "Expected one Supervisor IP address.");
+      if (!net.isIP(ingressPeer) || ["0.0.0.0", "::"].includes(ingressPeer)) throw createHttpError(400, "INVALID_ARGUMENT", "Expected one Supervisor IP address.");
       this.allowedIngressIps = [ingressPeer, "127.0.0.1", "::1"];
     }
     this.debug = process.env.HERALD_WEBOS_LOG_LEVEL === "debug";
@@ -1278,7 +1278,7 @@ export class WebWizardServer {
         }
         this._sendJson(res, 200, {
           ok: true,
-          version: "0.1.9",
+          version: "0.1.10",
           mode: this.ingress ? "ingress" : "standalone",
           ingress: this.ingress,
           defaultRepo: this.workflow.defaultRepo,

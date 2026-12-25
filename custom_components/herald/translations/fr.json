@@ -106,7 +106,7 @@
         },
         "dnd": {
           "name": "Ne pas déranger",
-          "description": "Rend silencieux les cartes et annonces non urgentes sur le téléviseur."
+          "description": "Rend silencieuses les cartes et annonces non urgentes sur le téléviseur."
         },
         "volume_speaker": {
           "name": "Volume des annonces sur le haut-parleur",
@@ -125,7 +125,7 @@
     },
     "set_viewing_context": {
       "name": "Actualiser le contexte de visionnage",
-      "description": "Sélectionnez des téléviseurs et envoyez un instantané temporaire complet. Les champs omis expirent aussitôt. Liez une seule fois avant d’utiliser le blueprint de visionnage.",
+      "description": "Sélectionnez des téléviseurs et envoyez un instantané temporaire complet. Les champs omis expirent aussitôt. Liez une seule fois avant d’utiliser le modèle de visionnage.",
       "fields": {
         "device_id": {
           "name": "Téléviseurs"
@@ -208,7 +208,7 @@
     },
     "run_camera_tour": {
       "name": "Piloter une ronde de caméras",
-      "description": "Sélectionnez les téléviseurs. Démarrez une ronde enregistrée avec de nouvelles connexions aux caméras ou changez de vue manuellement. Vous pouvez toujours arrêter la ronde et changer de vue après expiration de Pro.",
+      "description": "Sélectionnez explicitement les téléviseurs. Démarrez une ronde enregistrée avec de nouvelles connexions aux caméras ou changez de vue manuellement. Vous pouvez toujours arrêter la ronde et changer de vue après l’expiration de Pro.",
       "fields": {
         "device_id": {
           "name": "Téléviseurs"
@@ -221,7 +221,7 @@
           "description": "Utilisez l’identifiant exact de la collection choisie sur chaque téléviseur."
         },
         "source": {
-          "name": "Enregistrement dans"
+          "name": "Enregistrée dans"
         },
         "action": {
           "name": "Action"
@@ -230,7 +230,7 @@
     },
     "select_quick_controls_panel": {
       "name": "Sélectionner un panneau Quick Controls",
-      "description": "Change le panneau Quick Controls actif sur les téléviseurs sélectionnés. Des cibles TV explicites et un identifiant de panneau enregistré sont requis.",
+      "description": "Change le panneau Quick Controls actif sur les téléviseurs sélectionnés avec Herald Pro. Des cibles TV explicites et un identifiant de panneau enregistré sont requis. Le choix reste actif jusqu’au prochain changement de mode de visionnage.",
       "fields": {
         "device_id": {
           "name": "Téléviseurs"
@@ -284,25 +284,25 @@
       "message": "Un autre changement de panneau est déjà en cours sur ce téléviseur. Patientez un instant et réessayez."
     },
     "tour_invalid": {
-      "message": "Vérifiez les réglages de la visite vidéo. Un identifiant contient de 1 à 64 lettres, chiffres, tirets bas, tirets ou points et ne peut pas commencer par un point. Un nom contient de 1 à 40 caractères simples sans lien, balise ni secret. Choisissez de 1 à 16 entités caméra, un intervalle de 5 à 600 secondes, ainsi que le préchargement À la demande et une taille de 1 à 9 pour un mur."
+      "message": "Vérifiez les réglages de la ronde de caméras. Un identifiant contient de 1 à 64 lettres, chiffres, tirets bas, tirets ou points et ne peut pas commencer par un point. Un nom contient de 1 à 40 caractères simples sans lien, balise ni secret. Choisissez de 1 à 16 entités caméra, un intervalle de 5 à 600 secondes, ainsi que le préchargement À la demande et une taille de 1 à 9 pour un mur."
     },
     "tour_missing": {
-      "message": "Cette visite vidéo ou l’une de ses caméras est introuvable. Rouvrez Visites vidéo, vérifiez vos caméras et réessayez."
+      "message": "Cette ronde de caméras ou l’une de ses caméras est introuvable. Rouvrez Rondes de caméras, vérifiez vos caméras et réessayez."
     },
     "tour_unavailable": {
-      "message": "Les visites vidéo ne sont pas disponibles sur ce téléviseur pour le moment. Vérifiez qu’il prend en charge les visites vidéo et qu’il est en ligne, puis réessayez."
+      "message": "Les rondes de caméras ne sont pas disponibles sur ce téléviseur pour le moment. Vérifiez qu’il prend en charge les rondes de caméras et qu’il est en ligne, puis réessayez."
     },
     "tour_conflict": {
-      "message": "Cette modification entre en conflit avec les visites vidéo enregistrées sur ce téléviseur. Elles ont peut-être changé ailleurs, l’identifiant existe déjà ou les 8 emplacements sont occupés. Rouvrez Visites vidéo pour vérifier la liste actuelle avant d’enregistrer à nouveau."
+      "message": "Cette modification entre en conflit avec les rondes de caméras enregistrées sur ce téléviseur. Elles ont peut-être changé ailleurs, l’identifiant existe déjà ou les 8 emplacements sont occupés. Rouvrez Rondes de caméras pour vérifier la liste actuelle avant d’enregistrer à nouveau."
     },
     "tour_locked": {
-      "message": "Les visites vidéo nommées nécessitent Herald Pro sur ce téléviseur."
+      "message": "Les rondes de caméras nommées nécessitent Herald Pro sur ce téléviseur."
     },
     "tour_denied": {
       "message": "Cette modification n’a pas été autorisée sur ce téléviseur. Vérifiez le mode Invité, l’accès d’association et les autorisations, puis réessayez."
     },
     "tour_busy": {
-      "message": "Une autre mise à jour des visites vidéo est déjà en cours sur ce téléviseur. Patientez un instant et réessayez."
+      "message": "Une autre mise à jour des rondes de caméras est déjà en cours sur ce téléviseur. Patientez un instant et réessayez."
     },
     "pages_unavailable": {
       "message": "Cette télé ne peut pas afficher de pages web pour le moment."
@@ -317,7 +317,7 @@
     "pro_empty": "Aucune télé associée pour le moment.",
     "pro_play": "Sur votre télé, ouvrez Herald et sélectionnez Herald Pro pour acheter ou restaurer l’achat via Google Play. Home Assistant partage la licence hors ligne de votre foyer avec les télés associées.",
     "pro_purchase": "[Acheter Herald Supporter (19,99 $ US, Herald Complete sur mobile inclus) ou TV Pro (5,99 $ US) en un seul paiement]({url})",
-    "pro_web": "{purchase}, puis collez ci-dessous la licence du foyer (HRLD1). Avec la version GitHub, vous pouvez aussi choisir « Herald Pro → Activer par téléphone » sur la télé. Home Assistant partage la licence avec les télés associées. Elle fonctionne hors ligne.",
+    "pro_web": "{purchase}, puis collez ci-dessous la licence du foyer (HRLD1). Avec la version GitHub, vous pouvez aussi choisir « Herald Pro → Activer par téléphone » sur la télé. Home Assistant partage la licence avec les télés associées. Elle fonctionne hors ligne.",
     "pro_import_play": "Activez Herald Pro sur la télé, puis choisissez **Revérifier cette télé**.",
     "pro_import_web": "{purchase}, puis choisissez **Herald Pro** ci-dessous pour coller la licence du foyer (HRLD1).",
     "pro_offline": "Télé inaccessible. Vérifiez la connexion et réessayez.",
@@ -367,10 +367,10 @@
     "tour_action_next": "Caméra suivante",
     "tour_action_stop": "Arrêter",
     "tour_starter_name": "Surveillance trois caméras",
-    "tour_status_offline": "État · Ce téléviseur est injoignable pour le moment. Les visites enregistrées restent dans Home Assistant jusqu’au lancement.",
-    "tour_list_heading": "Visites vidéo enregistrées ({count} sur {limit})",
-    "tour_empty": "Aucune visite vidéo enregistrée pour le moment. Créez une visite ou partez du modèle Surveillance trois caméras.",
-    "tour_limit_reached": "Les {limit} emplacements de visites enregistrées sont utilisés. Supprimez une visite pour en ajouter une autre.",
+    "tour_status_offline": "État · Ce téléviseur est injoignable pour le moment. Les rondes enregistrées restent dans Home Assistant jusqu’au lancement.",
+    "tour_list_heading": "Rondes de caméras enregistrées ({count} sur {limit})",
+    "tour_empty": "Aucune ronde de caméras enregistrée pour le moment. Créez une ronde ou partez du modèle Surveillance trois caméras.",
+    "tour_limit_reached": "Les {limit} emplacements de rondes enregistrées sont utilisés. Supprimez une ronde pour en ajouter une autre.",
     "tour_camera_one": "1 caméra",
     "tour_camera_many": "{count} caméras",
     "tour_wall_size": "Mur (jusqu’à {max})",
@@ -378,17 +378,17 @@
     "tour_missing_cameras": "Indisponible dans Home Assistant · {cameras}",
     "tour_unavailable_tag": "Indisponible",
     "tour_edit_hint": "Modifiez le nom affiché, les caméras sélectionnées ou les options de lecture. L’identifiant d’automatisation reste identique. Aucune caméra n’est ouverte ni lue sur le téléviseur pendant l’édition.",
-    "tour_automation_hint": "Utilisez un identifiant de visite avec l’action herald.run_camera_tour dans vos automatisations.",
-    "tour_free_current": "Les visites vidéo nommées nécessitent Herald Pro sur ce téléviseur. Vos moniteurs vidéo gratuits et commandes manuelles restent inchangés.",
-    "tour_free_existing": "Vous conservez vos limites gratuites d’origine sur ce téléviseur. Les visites vidéo nommées nécessitent Herald Pro sur chaque téléviseur.",
-    "tour_free_preview": "Aperçu · Surveillance trois caméras (watch_three) : fait tourner les caméras sélectionnées toutes les 15 secondes, précharge la suivante, démarre en mode réduit et se pilote avec herald.run_camera_tour (start, pause, resume, previous, next, stop).",
-    "tour_free_expired": "{count} visites vidéo enregistrées restent conservées en lecture seule sur ce téléviseur. Restaurez Herald Pro pour les modifier ou les lancer, ou supprimez celles dont vous n’avez plus besoin.",
+    "tour_automation_hint": "Utilisez un identifiant de ronde avec l’action herald.run_camera_tour dans vos automatisations.",
+    "tour_free_current": "Les rondes de caméras nommées nécessitent Herald Pro sur ce téléviseur. Vos moniteurs vidéo gratuits et commandes manuelles restent inchangés.",
+    "tour_free_existing": "Vous conservez vos limites gratuites d’origine sur ce téléviseur. Les rondes de caméras nommées nécessitent Herald Pro sur chaque téléviseur.",
+    "tour_free_preview": "Aperçu · Surveillance trois caméras (watch_three) : fait tourner les caméras sélectionnées toutes les 15 secondes, précharge la suivante, démarre en mode réduit et se pilote avec herald.run_camera_tour (start, pause, resume, previous, next, stop).",
+    "tour_free_expired": "{count} rondes de caméras enregistrées restent conservées en lecture seule sur ce téléviseur. Restaurez Herald Pro pour les modifier ou les lancer, ou supprimez celles dont vous n’avez plus besoin.",
     "tour_yaml_target_missing": "Cible d’appareil indisponible pour ce téléviseur pour le moment. Dans Outils de développement → Actions, choisissez herald.run_camera_tour, sélectionnez ce téléviseur comme appareil cible et réglez tour_id sur {tour_id}.",
-    "tour_notice_created": "La nouvelle visite vidéo a été enregistrée.",
-    "tour_notice_updated": "La visite vidéo a été mise à jour.",
-    "tour_notice_duplicated": "Une copie de la visite vidéo a été enregistrée.",
+    "tour_notice_created": "La nouvelle ronde de caméras a été enregistrée.",
+    "tour_notice_updated": "La ronde de caméras a été mise à jour.",
+    "tour_notice_duplicated": "Une copie de la ronde de caméras a été enregistrée.",
     "tour_notice_reordered": "L’ordre des caméras a été mis à jour.",
-    "tour_notice_deleted": "La visite vidéo a été supprimée."
+    "tour_notice_deleted": "La ronde de caméras a été supprimée."
   },
   "config": {
     "step": {
@@ -444,14 +444,14 @@
       },
       "code": {
         "title": "Saisir le code du téléviseur",
-        "description": "**{name}** affiche maintenant un code à six chiffres.\n\n1. Vérifiez que le téléviseur affiche la même empreinte : **{fingerprint}**\n2. Saisissez les six chiffres.",
+        "description": "**{name}** affiche maintenant un code à six chiffres.\n\n1. Vérifiez que le téléviseur affiche la même empreinte : **{fingerprint}**\n2. Saisissez les six chiffres.",
         "data": {
           "code": "Code à six chiffres"
         }
       },
       "code_shown": {
         "title": "Utilisez le code déjà affiché sur le téléviseur",
-        "description": "**{name}** affichait déjà un code. Il n’en faut pas d’autre.\n\n1. Vérifiez que le téléviseur affiche la même empreinte : **{fingerprint}**\n2. Si vous avez lancé l’association pour Home Assistant sur le téléviseur, saisissez les six chiffres.\n\nLe code est destiné à l’appli du téléphone ? Terminez d’abord l’association du téléphone, puis recommencez ici.",
+        "description": "**{name}** affichait déjà un code. Il n’en faut pas d’autre.\n\n1. Vérifiez que le téléviseur affiche la même empreinte : **{fingerprint}**\n2. Si vous avez lancé l’association pour Home Assistant sur le téléviseur, saisissez les six chiffres.\n\nLe code est destiné à l’appli du téléphone ? Terminez d’abord l’association du téléphone, puis recommencez ici.",
         "data": {
           "code": "Code à six chiffres"
         }
@@ -462,7 +462,7 @@
       "invalid_code_format": "Saisissez les six chiffres affichés sur la télé, y compris les zéros au début.",
       "wrong_code": "Ce n’est pas le code attendu par le téléviseur. Vérifiez les chiffres affichés et réessayez. Un code destiné à l’appli du téléphone ne fonctionne pas ici.",
       "pairing_disabled": "L’association est désactivée sur ce téléviseur. Autorisez-la dans Herald sur le téléviseur, puis réessayez.",
-      "too_many_clients": "La liste est pleine. Supprimez un client inutilisé dans « Association » sur la télé.",
+      "too_many_clients": "La liste est pleine. Supprimez un client inutilisé dans « Association » sur la télé.",
       "expired": "Ce code ou ce secret n’est plus valable. Sélectionnez Suivant pour afficher un nouveau code sur le téléviseur.",
       "cannot_connect": "Herald est inaccessible. Vérifiez que le téléviseur est allumé et que l’adresse et le port correspondent à ceux affichés par Herald.",
       "other_app": "Une autre appli a répondu sans HTTPS. PiPup utilise aussi le port 7979. Sur la télé, ouvrez Herald → Configuration → Utiliser le port et saisissez le nouveau port ici.",
@@ -470,7 +470,7 @@
       "pairing_locked": "Trop de codes erronés. Attendez une minute, puis sélectionnez Suivant pour afficher un nouveau code sur le téléviseur.",
       "wrong_secret": "Le téléviseur n’a pas accepté ce secret d’association. Il fonctionne une fois et expire après quelques minutes. Pour utiliser un code à six chiffres, videz le champ et sélectionnez Suivant.",
       "already_paired": "Ce secret ne fonctionne que sur un téléviseur pas encore associé. Videz le champ et sélectionnez Suivant pour utiliser un code à six chiffres.",
-      "remote_pairing_unsupported": "Mettez à jour Herald sur ce téléviseur pour utiliser les secrets d’appairage à distance.",
+      "remote_pairing_unsupported": "Mettez à jour Herald sur ce téléviseur pour utiliser les secrets d’association à distance.",
       "code_here": "Les six chiffres se saisissent ici, pas dans le champ du secret d’association. Vérifiez l’empreinte, puis saisissez le code affiché maintenant sur le téléviseur.",
       "tv_storage": "Le téléviseur n’a pas pu enregistrer l’association. Redémarrez-le et réessayez."
     },
@@ -499,8 +499,9 @@
           "camera_test": "Tester une caméra",
           "quick_controls": "Quick Controls",
           "quick_controls_labels": "Libellés de Quick Controls",
+          "quick_controls_tiles": "Modifier une tuile",
           "quick_controls_panels": "Panneaux enregistrés",
-          "camera_tours": "Visites vidéo",
+          "camera_tours": "Rondes de caméras",
           "studio": "Design Studio",
           "tv_settings": "Réglages TV",
           "pro": "Herald Pro",
@@ -513,8 +514,9 @@
           "camera_test": "Aperçu de 12 secondes sans son.",
           "quick_controls": "Choisir les commandes et leur disposition.",
           "quick_controls_labels": "Renommer les commandes sur cette télé uniquement.",
+          "quick_controls_tiles": "Modifier une tuile : nom, icônes, image, graphique, couleurs, confirmation et action d’OK.",
           "quick_controls_panels": "Enregistrer, changer et lier des panneaux Quick Controls.",
-          "camera_tours": "Créer et gérer les visites vidéo enregistrées.",
+          "camera_tours": "Créer et gérer les rondes de caméras enregistrées.",
           "studio": "Copier le YAML ou importer un modèle.",
           "tv_settings": "Gérer les commandes de cette télé.",
           "pro": "Gérer la licence du foyer.",
@@ -542,7 +544,7 @@
           "tv_control": "Autoriser le contrôle par Home Assistant.",
           "adb_updates": "Configurer les mises à jour et la récupération.",
           "adb_recovery": "Réactiver les touches via ADB.",
-          "adb_remote": "Lancer des automatisations en plus de l’action habituelle.",
+          "adb_remote": "Lancer des tuiles, des actions ou des automatisations en plus de l’action habituelle.",
           "webos_playback": "Choisir Automatique, Protéger la lecture en cours ou Préférer la qualité vidéo.",
           "pages": "Garder une page web à l’écran (Pro).",
           "tv_power": "Allumer la télé pour une carte, puis l’éteindre.",
@@ -602,7 +604,7 @@
       },
       "monitor_yaml": {
         "title": "YAML du moniteur",
-        "description": "TV · `{target}`\n\nCopiez « Show » ou « Clear » dans **Outils de développement → Actions → Mode YAML**. Vérifiez l’identifiant avant l’exécution. [Guide]({guide})\n\n{examples}",
+        "description": "TV · `{target}`\n\nCopiez « Show » ou « Clear » dans **Outils de développement → Actions → Mode YAML**. Vérifiez l’identifiant avant l’exécution. [Guide]({guide})\n\n{examples}",
         "submit": "Retour au moniteur vidéo"
       },
       "starter_yaml": {
@@ -656,7 +658,7 @@
       "camera_test": {
         "title": "Tester une caméra",
         "submit": "Lancer le test caméra",
-        "description": "Affichez une carte muette 12 secondes sur **{tv}**. Commencez en mode automatique. Répétez le test pendant la lecture pour comparer les modes sans modifier les réglages. En direct, l’URL de la caméra doit être accessible à la télé. La carte reste jusqu’à la fin du délai.",
+        "description": "Essayez Automatique pour un aperçu muet de 12 secondes sur **{tv}**. Si « Compare supported routes » s’affiche, il teste chaque option pendant six secondes, vidéo comprise. Regardez la télé pendant un programme. Vos réglages restent inchangés.",
         "data": {
           "camera": "Caméra",
           "route": "Lecture pour ce test",
@@ -668,8 +670,8 @@
         "description": "{outcome}\n\n**Préparation dans Home Assistant** · {preparation}\n\n**Depuis l’acceptation par la télé**\n\nImage fixe · {still}  \nPremière image vidéo · {timing}\n\n**Flux principal** · {transport}\n\n**Secours** · {backup}\n\n**Dernier test réussi sur cette télé** · {previous}\n\nCopiez ces résultats pour l’assistance.",
         "submit": "Retour à Herald",
         "data": {
-          "overlay_visible": "La superposition caméra était-elle visible sur la télé ?",
-          "playback_continued": "La lecture en cours sur la télé a-t-elle continué ?",
+          "overlay_visible": "La superposition caméra était-elle visible sur la télé ?",
+          "playback_continued": "La lecture en cours sur la télé a-t-elle continué ?",
           "next_action": "Étape suivante"
         }
       },
@@ -678,14 +680,14 @@
         "description": "{summary}\n\n**Vérification manuelle**\n\n{confirmation}\n\n**Mode recommandé**\n\n{suggested}\n\nCe test ne modifie aucun réglage enregistré ni l’historique de lecture. Copiez ces résultats pour l’assistance.",
         "submit": "Continuer",
         "data": {
-          "overlay_visible": "La superposition caméra était-elle visible sur la télé ?",
-          "playback_continued": "La lecture en cours sur la télé a-t-elle continué ?",
+          "overlay_visible": "La superposition caméra était-elle visible sur la télé ?",
+          "playback_continued": "La lecture en cours sur la télé a-t-elle continué ?",
           "next_action": "Étape suivante"
         }
       },
       "camera_unavailable": {
         "title": "Test caméra indisponible",
-        "description": "Aucun résultat confirmé. Vérifiez la connexion de la télé, l’autorisation de superposition de Herald et la lecture de la caméra dans Home Assistant. Essayez le mode automatique.",
+        "description": "Aucun résultat confirmé. Vérifiez que la télé est en ligne, que Herald peut afficher des cartes par-dessus d’autres applis et que la caméra fonctionne dans Home Assistant. Si vous avez choisi un mode précis, essayez Automatique.",
         "submit": "Retour à Herald"
       },
       "remote_keys": {
@@ -731,6 +733,15 @@
           "key": "Touche"
         }
       },
+      "remote_keys_actions": {
+        "title": "Choisir ce que lance la touche",
+        "description": "Une tuile Quick Controls fait la même chose qu’OK sur cette tuile. Une tuile qui demande un second OK, par exemple pour déverrouiller, ou dont OK règle une température ne se lance pas depuis une touche de la télécommande. Une action Home Assistant lance un script, une scène ou une automatisation, allume ou éteint une lumière, un interrupteur, un ventilateur ou un interrupteur virtuel, ou appuie sur un bouton. Une action Herald ouvre une appli de la télé, démarre une ronde de caméras, change le mode de visionnage ou met le moniteur de caméras au premier plan sur cette télé.",
+        "data": {
+          "press": "Appui court",
+          "hold": "Appui long",
+          "double": "Double appui"
+        }
+      },
       "tv_control": {
         "title": "Volume et coupure du son",
         "description": "{edition_note}",
@@ -755,7 +766,7 @@
       },
       "pages": {
         "title": "Pages web épinglées",
-        "description": "Gardez une page web sur **{name}**, comme une horloge, une carte météo ou un tableau de bord. Avec Pro, vous pouvez enregistrer jusqu’à quatre pages.\n\nChaque page a un interrupteur, une position et une largeur sur la page de l’appareil de la télé. La plupart des télés affichent une seule page à la fois. La télé ne s’allume jamais pour l’afficher.",
+        "description": "Gardez une page web sur **{name}**, comme une horloge, une carte météo ou un tableau de bord. Avec Pro, vous pouvez enregistrer jusqu’à quatre pages.\n\nChaque page a un interrupteur, une position et une largeur sur la page de l’appareil de la télé. Certaines télés affichent une seule page à la fois. La télé ne s’allume jamais pour l’afficher.",
         "menu_options": {
           "pages_add": "Ajouter une page",
           "pages_edit": "Modifier une page",
@@ -826,7 +837,7 @@
       },
       "webos_playback": {
         "title": "Lecture caméra (webOS)",
-        "description": "Choisissez comment **{name}** gère les alertes caméra sur LG webOS.\n\n**Automatique** conserve l’ordre standard des flux et utilise la vue de secours de la télé si la vidéo se fige. **Protéger la lecture en cours** évite le décodeur vidéo de la télé et utilise push, MJPEG ou des images fixes. **Préférer la qualité vidéo** demande un flux vidéo avec une vue de secours.\n\nBascules adaptatives actives sur cette télé · {adaptive_count}",
+        "description": "Alertes caméra sur **{name}**\n\n**Automatique** peut basculer vers des images si la vidéo se fige. **Protéger la lecture en cours** utilise des images dès le départ. **Préférer la qualité vidéo** tente la vidéo même après des échecs répétés.\n\nCaméras démarrant actuellement avec des images en mode Automatique · {adaptive_count}",
         "data": {
           "webos_playback": "Lecture caméra par défaut",
           "webos_adaptive_recovery": "Reprise adaptative en image après des échecs vidéo répétés",
@@ -834,7 +845,7 @@
         },
         "data_description": {
           "webos_playback": "S’applique aux alertes LG webOS sauf si une action remplace webos_playback.",
-          "webos_adaptive_recovery": "Facultatif et conservé en mémoire uniquement. Après des échecs vidéo corrélés répétés avec une vue de secours image confirmée sur cette télé, Automatique privilégie temporairement la voie image pour cette caméra, retente la vidéo après un délai et expire automatiquement. Les tests caméra sont exclus.",
+          "webos_adaptive_recovery": "Après deux échecs vidéo avec un secours fonctionnel, Automatique peut démarrer cette caméra avec des images. Il peut retenter la vidéo après 30 minutes. L’historique est effacé après six heures ou un redémarrage. Les tests ne comptent pas.",
           "reset_webos_history": "Efface l’historique adaptatif en mémoire de cette télé lors de l’enregistrement."
         },
         "submit": "Enregistrer les réglages"
@@ -936,7 +947,7 @@
       },
       "quick_controls": {
         "title": "Quick Controls",
-        "description": "{tv_summary}\n\n[Aperçu dans Design Studio]({editor_url}) ou essai d’une pièce témoin dans Herald Pro sur la télé.",
+        "description": "{tv_summary}\n\n[Aperçu dans Design Studio]({editor_url}) ou essayez la démo dans Herald Pro sur la télé.",
         "data": {
           "quick_controls": "Entités à afficher",
           "quick_controls_position": "Position du HUD",
@@ -959,9 +970,11 @@
               "quick_controls_on_color": "Couleur à l’état actif",
               "quick_controls_dock_color": "Couleur de fond du panneau",
               "quick_controls_dock_opacity": "Opacité du fond du panneau",
-              "quick_controls_transition": "Animation d’ouverture et de fermeture"
+              "quick_controls_transition": "Animation d’ouverture et de fermeture",
+              "quick_controls_grid_rows": "Lignes de la grille"
             },
             "data_description": {
+              "quick_controls_grid_rows": "Pour une grille à deux colonnes contenant uniquement des cartes Quick Controls. Les anciennes applis TV l’ignorent.",
               "quick_controls_title": "Saisissez jusqu’à 40 caractères, par exemple Salon, ou laissez vide.",
               "quick_controls_on_color": "Le mode automatique utilise les couleurs du style et de l’entité. Vous pouvez aussi choisir une couleur prédéfinie ou un code hexadécimal.",
               "quick_controls_dock_color": "Laissez vide pour conserver le style. Pour une autre couleur, saisissez #RRGGBB ou #AARRGGBB avec l’alpha en premier."
@@ -988,7 +1001,7 @@
             },
             "data_description": {
               "quick_controls_style": "Utilisez une table YAML pour le style de la barre, du dock ou des infobulles.",
-              "quick_controls_overrides": "Table YAML facultative par entity_id (clés prises en charge name, icon, icon_on, icon_off, icon_animation, tile_size, on_color, show_room_temp, color, look, variant, step, meter_style, meter_color, confirm, confirm_label, tap_service, tap_data, tap_target, tap_label, muted, expanded, camera_look, camera_close_after, preview_camera, crop, style)."
+              "quick_controls_overrides": "Table YAML facultative par entity_id (clés prises en charge name, icon, icon_on, icon_off, icon_animation, tile_size, on_color, show_room_temp, color, look, variant, step, meter_style, meter_color, confirm, confirm_label, tap_service, tap_data, tap_target, tap_label, muted, expanded, camera_look, camera_close_after, preview_camera, crop, style, picture, graph)."
             }
           }
         },
@@ -998,6 +1011,66 @@
         "title": "Libellés de Quick Controls",
         "description": "Donnez un nom court à chaque commande sur cette télé. Laissez vide pour garder le nom de Home Assistant.\n\nNoms actuels · {entities}",
         "submit": "Enregistrer les libellés"
+      },
+      "quick_controls_tiles": {
+        "title": "Modifier une tuile",
+        "description": "Choisissez la tuile Quick Controls à modifier. La modification s’applique à cette télé.",
+        "data": {
+          "tile": "Tuile"
+        }
+      },
+      "quick_controls_tile": {
+        "title": "Modifier {tile}",
+        "description": "Laissez un champ vide pour garder la valeur par défaut. Les choix marqués (Pro) demandent Herald Pro. En Free, la tuile reste visible avec un badge Pro et une action Pro ne fait rien.",
+        "data": {
+          "name": "Nom",
+          "icon": "Icône",
+          "icon_on": "Icône à l’état allumé",
+          "icon_off": "Icône à l’état éteint",
+          "color": "Couleur",
+          "reset_color": "Utiliser la couleur par défaut",
+          "on_color": "Couleur à l’état actif",
+          "tile_size": "Taille de la tuile",
+          "icon_animation": "Animation de l’icône",
+          "picture": "Image",
+          "picture_fit": "Emplacement de l’image",
+          "picture_shape": "Forme de l’image",
+          "graph": "Graphique",
+          "confirm": "Demander un second OK",
+          "step": "Pas des flèches",
+          "ok_action": "Action d’OK",
+          "tap_label": "Libellé d’OK"
+        },
+        "data_description": {
+          "on_color": "auto, sky, amber, lavender, coral, mint ou une couleur comme #FFB74D.",
+          "picture": "L’image est actualisée tant que le panneau est ouvert.",
+          "picture_shape": "Utilisée à la place de l’icône. Un arrière-plan suit la tuile.",
+          "graph": "Une fine ligne derrière la valeur. Elle demande Recorder dans Home Assistant.",
+          "step": "De combien chaque appui sur une flèche change la valeur. 0 désactive les flèches.",
+          "ok_action": "Une action Home Assistant lance un script, une scène ou une automatisation, allume ou éteint une lumière, un interrupteur, un ventilateur ou une entrée booléenne, ou appuie sur un bouton. Une action Herald ouvre une appli de la télé, démarre une ronde de caméras, change le mode de visionnage ou met le moniteur de caméras au premier plan sur cette télé.",
+          "tap_label": "Affiché sur la télé pour OK. Vide : le nom de l’action."
+        }
+      },
+      "quick_controls_tile_camera": {
+        "title": "Caméra pour l’image",
+        "description": "Choisissez la caméra dont cette tuile affiche la capture.",
+        "data": {
+          "camera": "Caméra"
+        }
+      },
+      "quick_controls_tile_url": {
+        "title": "Image depuis une URL",
+        "description": "Saisissez l’adresse d’une image que Home Assistant peut ouvrir. Tant que le panneau est ouvert, elle est rechargée toutes les 15 minutes.",
+        "data": {
+          "url": "URL de l’image"
+        }
+      },
+      "quick_controls_tile_action": {
+        "title": "Action d’OK",
+        "description": "Choisissez ce que lance OK sur cette tuile.",
+        "data": {
+          "target": "Action"
+        }
       },
       "quick_controls_panels": {
         "title": "Panneaux enregistrés",
@@ -1112,58 +1185,58 @@
         "submit": "Reconnecter"
       },
       "camera_tours": {
-        "title": "Visites vidéo",
+        "title": "Rondes de caméras",
         "description": "{summary}",
         "menu_options": {
-          "tours_create": "Créer une visite vidéo",
+          "tours_create": "Créer une ronde de caméras",
           "tours_starter": "Modèle Surveillance trois caméras",
-          "tours_edit": "Modifier ou renommer une visite",
+          "tours_edit": "Modifier ou renommer une ronde",
           "tours_reorder": "Réorganiser les caméras",
-          "tours_duplicate": "Dupliquer une visite",
+          "tours_duplicate": "Dupliquer une ronde",
           "tours_yaml": "Copier le YAML d’automatisation",
-          "tours_delete": "Supprimer une visite",
+          "tours_delete": "Supprimer une ronde",
           "init": "Retour à Herald"
         },
         "menu_option_descriptions": {
-          "tours_create": "Créer une visite en rotation ou en mur avec un identifiant stable.",
+          "tours_create": "Créer une ronde en rotation ou en mur avec un identifiant stable.",
           "tours_starter": "Préremplir un modèle rotatif de 15 s (watch_three) et choisir vos propres caméras.",
-          "tours_edit": "Renommer une visite ou changer ses caméras, son mode, son intervalle, son préchargement ou sa taille initiale.",
+          "tours_edit": "Renommer une ronde ou changer ses caméras, son mode, son intervalle, son préchargement ou sa taille initiale.",
           "tours_reorder": "Changer l’ordre de lecture des caméras sélectionnées.",
-          "tours_duplicate": "Copier une visite existante dans un nouvel emplacement.",
+          "tours_duplicate": "Copier une ronde existante dans un nouvel emplacement.",
           "tours_yaml": "Copier une action herald.run_camera_tour pour ce téléviseur.",
-          "tours_delete": "Supprimer une visite vidéo enregistrée après confirmation."
+          "tours_delete": "Supprimer une ronde de caméras enregistrée après confirmation."
         }
       },
       "tours_free": {
-        "title": "Visites vidéo (Pro)",
-        "description": "{summary}\n\nHerald Pro vous permet d’enregistrer jusqu’à 8 visites vidéo nommées sur **{tv}** et de les lancer depuis le HUD du téléviseur ou vos automatisations avec `herald.run_camera_tour`.\n\n{pro_hint}",
+        "title": "Rondes de caméras (Pro)",
+        "description": "{summary}\n\nHerald Pro vous permet d’enregistrer jusqu’à 8 rondes de caméras nommées sur **{tv}** et de les lancer depuis le HUD du téléviseur ou vos automatisations avec `herald.run_camera_tour`.\n\n{pro_hint}",
         "menu_options": {
-          "tours_delete": "Supprimer une visite enregistrée",
+          "tours_delete": "Supprimer une ronde enregistrée",
           "tours_yaml": "Copier le YAML d’automatisation",
           "pro": "Herald Pro",
           "init": "Retour à Herald"
         },
         "menu_option_descriptions": {
-          "tours_delete": "Supprimer une visite enregistrée tant que Pro est inactif.",
-          "tours_yaml": "Consulter l’identifiant et le YAML d’une visite enregistrée.",
+          "tours_delete": "Supprimer une ronde enregistrée tant que Pro est inactif.",
+          "tours_yaml": "Consulter l’identifiant et le YAML d’une ronde enregistrée.",
           "pro": "Gérer la licence du foyer."
         }
       },
       "tours_guest": {
-        "title": "Visites vidéo masquées en mode Invité",
-        "description": "Le mode Invité est actif sur **{tv}**. Les noms des visites enregistrées, les entités caméra et les brouillons restent masqués et ne peuvent pas être modifiés tant que le mode Invité est actif.",
+        "title": "Rondes de caméras masquées en mode Invité",
+        "description": "Le mode Invité est actif sur **{tv}**. Les noms des rondes enregistrées, les entités caméra et les brouillons restent masqués et ne peuvent pas être modifiés tant que le mode Invité est actif.",
         "submit": "Retour à Herald"
       },
       "tours_unavailable": {
-        "title": "Visites vidéo indisponibles",
-        "description": "Les réglages des visites vidéo sont indisponibles pour **{tv}** pour le moment. Vérifiez la connexion du téléviseur et réessayez.",
+        "title": "Rondes de caméras indisponibles",
+        "description": "Les réglages des rondes de caméras sont indisponibles pour **{tv}** pour le moment. Vérifiez la connexion du téléviseur et réessayez.",
         "submit": "Retour à Herald"
       },
       "tours_create": {
-        "title": "Créer une visite vidéo",
-        "description": "Créez une visite vidéo nommée pour **{tv}**. Aucune caméra n’est ouverte ni lue sur le téléviseur pendant l’édition.",
+        "title": "Créer une ronde de caméras",
+        "description": "Créez une ronde de caméras nommée pour **{tv}**. Aucune caméra n’est ouverte ni lue sur le téléviseur pendant l’édition.",
         "data": {
-          "name": "Nom de la visite",
+          "name": "Nom de la ronde",
           "tour_id": "Identifiant d’automatisation (facultatif)",
           "feeds": "Caméras",
           "mode": "Mode",
@@ -1178,15 +1251,15 @@
           "feeds": "Choisissez de 1 à 16 entités caméra Home Assistant dans l’ordre.",
           "interval": "Secondes entières de 5 à 600 entre les caméras ou pages de mur.",
           "max": "Utilisé uniquement en mode Mur multi-caméras (1 à 9 par page).",
-          "preload": "Les visites en mur utilisent toujours À la demande."
+          "preload": "Les rondes en mur utilisent toujours À la demande."
         },
-        "submit": "Enregistrer la visite"
+        "submit": "Enregistrer la ronde"
       },
       "tours_starter": {
         "title": "Modèle Surveillance trois caméras",
-        "description": "Réglages de départ pour **{tv}** : rotation toutes les 15 secondes, préchargement de la suivante, démarrage réduit et identifiant suggéré `watch_three`. Choisissez vos propres caméras ci-dessous — Herald ne lie jamais de caméras automatiquement et ne lance aucune vidéo ici.",
+        "description": "Réglages de départ pour **{tv}** : rotation toutes les 15 secondes, préchargement de la suivante, démarrage réduit et identifiant suggéré `watch_three`. Choisissez vos propres caméras ci-dessous — Herald ne lie jamais de caméras automatiquement et ne lance aucune vidéo ici.",
         "data": {
-          "name": "Nom de la visite",
+          "name": "Nom de la ronde",
           "tour_id": "Identifiant d’automatisation (facultatif)",
           "feeds": "Caméras",
           "mode": "Mode",
@@ -1201,23 +1274,23 @@
           "feeds": "Choisissez vos propres entités caméra Home Assistant (1 à 16).",
           "interval": "Secondes entières de 5 à 600 entre les caméras ou pages de mur.",
           "max": "Utilisé uniquement en mode Mur multi-caméras (1 à 9 par page).",
-          "preload": "Les visites en mur utilisent toujours À la demande."
+          "preload": "Les rondes en mur utilisent toujours À la demande."
         },
-        "submit": "Enregistrer la visite"
+        "submit": "Enregistrer la ronde"
       },
       "tours_edit": {
-        "title": "Modifier ou renommer une visite",
-        "description": "Choisissez une visite vidéo enregistrée sur **{tv}** à modifier ou renommer. Son identifiant d’automatisation reste identique.",
+        "title": "Modifier ou renommer une ronde",
+        "description": "Choisissez une ronde de caméras enregistrée sur **{tv}** à modifier ou renommer. Son identifiant d’automatisation reste identique.",
         "data": {
-          "tour_id": "Visite vidéo"
+          "tour_id": "Ronde de caméras"
         },
         "submit": "Continuer"
       },
       "tours_edit_form": {
-        "title": "Modifier la visite vidéo",
+        "title": "Modifier la ronde de caméras",
         "description": "TV · **{tv}** · Identifiant d’automatisation · `{tour_id}`\n\n{details}",
         "data": {
-          "name": "Nom de la visite",
+          "name": "Nom de la ronde",
           "feeds": "Caméras",
           "mode": "Mode",
           "interval": "Intervalle",
@@ -1230,21 +1303,21 @@
           "feeds": "Choisissez de 1 à 16 entités caméra Home Assistant dans l’ordre.",
           "interval": "Secondes entières de 5 à 600 entre les caméras ou pages de mur.",
           "max": "Utilisé uniquement en mode Mur multi-caméras (1 à 9 par page).",
-          "preload": "Les visites en mur utilisent toujours À la demande."
+          "preload": "Les rondes en mur utilisent toujours À la demande."
         },
         "submit": "Enregistrer les modifications"
       },
       "tours_reorder": {
         "title": "Réorganiser les caméras",
-        "description": "Choisissez une visite vidéo enregistrée sur **{tv}** contenant au moins deux caméras pour modifier leur ordre.",
+        "description": "Choisissez une ronde de caméras enregistrée sur **{tv}** contenant au moins deux caméras pour modifier leur ordre.",
         "data": {
-          "tour_id": "Visite vidéo"
+          "tour_id": "Ronde de caméras"
         },
         "submit": "Continuer"
       },
       "tours_reorder_form": {
         "title": "Définir l’ordre des caméras",
-        "description": "Visite · {tour}\n\nChoisissez une caméra sélectionnée différente pour chaque position.",
+        "description": "Ronde · {tour}\n\nChoisissez une caméra sélectionnée différente pour chaque position.",
         "data": {
           "camera_1": "Caméra 1",
           "camera_2": "Caméra 2",
@@ -1266,11 +1339,11 @@
         "submit": "Enregistrer l’ordre"
       },
       "tours_duplicate": {
-        "title": "Dupliquer une visite vidéo",
-        "description": "Copiez une visite vidéo enregistrée sur **{tv}** dans un nouvel emplacement avec son propre identifiant d’automatisation.",
+        "title": "Dupliquer une ronde de caméras",
+        "description": "Copiez une ronde de caméras enregistrée sur **{tv}** dans un nouvel emplacement avec son propre identifiant d’automatisation.",
         "data": {
-          "source": "Visite à copier",
-          "name": "Nouveau nom de la visite",
+          "source": "Ronde à copier",
+          "name": "Nouveau nom de la ronde",
           "tour_id": "Identifiant d’automatisation (facultatif)"
         },
         "data_description": {
@@ -1280,34 +1353,34 @@
         "submit": "Créer une copie"
       },
       "tours_delete": {
-        "title": "Supprimer une visite vidéo",
-        "description": "Choisissez une visite vidéo enregistrée sur **{tv}** à vérifier avant suppression.",
+        "title": "Supprimer une ronde de caméras",
+        "description": "Choisissez une ronde de caméras enregistrée sur **{tv}** à vérifier avant suppression.",
         "data": {
-          "tour_id": "Visite vidéo à supprimer"
+          "tour_id": "Ronde de caméras à supprimer"
         },
         "submit": "Continuer"
       },
       "tours_delete_confirm": {
         "title": "Confirmer la suppression",
-        "description": "Supprimer {tour} de **{tv}** ? Les automatisations utilisant `tour_id: {tour_id}` ne trouveront plus cette visite.",
+        "description": "Supprimer {tour} de **{tv}** ? Les automatisations utilisant `tour_id: {tour_id}` ne trouveront plus cette ronde.",
         "data": {
-          "confirm": "Supprimer définitivement cette visite vidéo"
+          "confirm": "Supprimer définitivement cette ronde de caméras"
         },
-        "submit": "Supprimer la visite"
+        "submit": "Supprimer la ronde"
       },
       "tours_yaml": {
         "title": "Copier le YAML d’automatisation",
         "description": "Générez une action `herald.run_camera_tour` à copier pour **{tv}**. Rien n’est exécuté sur le téléviseur depuis cet écran.",
         "data": {
-          "tour_id": "Visite vidéo",
-          "action": "Action de la visite"
+          "tour_id": "Ronde de caméras",
+          "action": "Action de la ronde"
         },
         "submit": "Afficher le YAML"
       },
       "tours_yaml_show": {
-        "title": "YAML d’automatisation de la visite",
-        "description": "Visite · {tour}\n\nCopiez ce bloc dans **Outils de développement → Actions → Mode YAML** ou dans une automatisation. Valeurs valides pour `action` : `start`, `pause`, `resume`, `previous`, `next`, `stop`. Rien n’est exécuté ici.\n\n{yaml}",
-        "submit": "Retour aux Visites vidéo"
+        "title": "YAML d’automatisation de la ronde",
+        "description": "Ronde · {tour}\n\nCopiez ce bloc dans **Outils de développement → Actions → Mode YAML** ou dans une automatisation. Valeurs valides pour `action` : `start`, `pause`, `resume`, `previous`, `next`, `stop`. Rien n’est exécuté ici.\n\n{yaml}",
+        "submit": "Retour aux Rondes de caméras"
       },
       "import_limit": {
         "title": "Import gratuit déjà utilisé",
@@ -1325,7 +1398,7 @@
       },
       "adb_remote": {
         "title": "Touches de la télécommande (ADB)",
-        "description": "À utiliser sur un réseau de confiance uniquement. ADB donne accès au shell et peut transmettre des données en clair. Les touches détectées créent des entités d’événement sur cette télé pour vos automatisations Home Assistant — elles n’ouvrent pas le HUD sans automatisation, et Android continue d’exécuter l’action habituelle de chaque touche. Désactivez cette option pour arrêter.\n\nADB · MD5 · {fingerprint}",
+        "description": "À utiliser sur un réseau de confiance uniquement. ADB donne accès au shell et peut transmettre des données en clair. Chaque touche détectée reçoit une entité d’événement pour vos automatisations. Avec Herald Pro, elle peut aussi activer une tuile Quick Controls ou lancer une action dans **Actions des touches**. Android continue d’exécuter l’action habituelle de chaque touche. Désactivez cette option pour arrêter.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Autoriser la détection des touches via ADB",
           "port": "Port TCP ADB"
@@ -1333,7 +1406,7 @@
       },
       "adb_remote_setup": {
         "title": "Touches de la télécommande (ADB)",
-        "description": "À utiliser sur un réseau de confiance uniquement. ADB donne accès au shell et peut transmettre des données en clair. Les touches détectées créent des entités d’événement sur cette télé pour vos automatisations Home Assistant — elles n’ouvrent pas le HUD sans automatisation, et Android continue d’exécuter l’action habituelle de chaque touche. Désactivez cette option pour arrêter.\n\nADB · MD5 · {fingerprint}",
+        "description": "À utiliser sur un réseau de confiance uniquement. ADB donne accès au shell et peut transmettre des données en clair. Chaque touche détectée reçoit une entité d’événement pour vos automatisations. Avec Herald Pro, elle peut aussi activer une tuile Quick Controls ou lancer une action dans **Actions des touches**. Android continue d’exécuter l’action habituelle de chaque touche. Désactivez cette option pour arrêter.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Autoriser la détection des touches via ADB",
           "port": "Port TCP ADB"
@@ -1345,6 +1418,7 @@
         "menu_options": {
           "adb_remote_detect": "Détecter une touche",
           "adb_remote_remove": "Supprimer des touches",
+          "adb_remote_actions": "Actions des touches",
           "adb_remote_manual": "Choisir les touches manuellement",
           "adb_remote_setup": "Port et surveillance",
           "tv_settings": "Retour aux réglages TV"
@@ -1352,18 +1426,19 @@
         "menu_option_descriptions": {
           "adb_remote_detect": "Appuyez sur une touche de la télécommande dans les 20 secondes.",
           "adb_remote_remove": "Arrêter la surveillance d’une ou plusieurs touches enregistrées.",
-          "adb_remote_manual": "Choisir parmi les capacités signalées à distance de la télé.",
+          "adb_remote_actions": "Lancer une tuile ou une action lors d’un appui court ou long sur une touche (Pro).",
+          "adb_remote_manual": "Choisir parmi les capacités d’entrée signalées lorsque vous êtes loin de la télé.",
           "adb_remote_setup": "Modifier le port ADB ou désactiver la surveillance."
         }
       },
       "adb_remote_detect": {
         "title": "Détecter une touche de télécommande (ADB)",
-        "description": "Laissez l’écran de la télé allumé. Sélectionnez Lancer la détection, puis appuyez sur une touche de votre télécommande dans les 20 secondes (par exemple Retour, Menu, Quitter, Info, chaîne, volume, média ou une touche de couleur si votre télécommande en possède). Android exécute toujours l’action habituelle de la touche.\n\nTouches sélectionnées : {buttons}",
+        "description": "Laissez l’écran de la télé allumé. Sélectionnez Lancer la détection, puis appuyez sur une touche de votre télécommande dans les 20 secondes (par exemple Retour, Menu, Quitter, Info, chaîne, volume, média ou une touche de couleur si votre télécommande en possède). Android exécute toujours l’action habituelle de la touche.\n\nTouches sélectionnées : {buttons}",
         "submit": "Lancer la détection"
       },
       "adb_remote_detected": {
         "title": "Touche détectée",
-        "description": "**{button}** détectée sur {remote}. Certaines télécommandes envoient un nom interne différent du libellé imprimé sur la touche ; vous pouvez renommer l’entité dans Home Assistant.\n\nTouches sélectionnées : {buttons}",
+        "description": "**{button}** détectée sur {remote}. Certaines télécommandes envoient un nom interne différent du libellé imprimé sur la touche ; vous pouvez renommer l’entité dans Home Assistant.\n\nTouches sélectionnées : {buttons}",
         "menu_options": {
           "adb_remote_save": "Enregistrer les touches",
           "adb_remote_detect": "Détecter une autre touche",
@@ -1390,6 +1465,29 @@
         "description": "Sélectionnez au moins une touche. Les télécommandes Bluetooth annoncent souvent des touches couleur ou média absentes physiquement — utilisez Détecter une touche en cas de doute. Android effectue toujours l’action habituelle, y compris pour Retour.",
         "data": {
           "keys": "Touches"
+        }
+      },
+      "adb_remote_actions": {
+        "title": "Actions des touches",
+        "description": "Choisissez une touche surveillée. Un ✓ marque les touches qui lancent déjà quelque chose.",
+        "data": {
+          "button": "Touche"
+        }
+      },
+      "adb_remote_actions_kinds": {
+        "title": "Ce que lance {button}",
+        "description": "L’appui court et l’appui long peuvent chacun lancer une tuile Quick Controls, une action Home Assistant ou une action Herald (Pro). Android effectue toujours l’action normale de la touche, et son entité d’événement se déclenche toujours.",
+        "data": {
+          "press": "Appui court",
+          "hold": "Appui long"
+        }
+      },
+      "adb_remote_actions_targets": {
+        "title": "Choisir ce que lance {button}",
+        "description": "Une tuile Quick Controls fait la même chose qu’OK sur cette tuile. Une tuile qui demande un second OK, par exemple pour déverrouiller, ou dont OK règle une température ne se lance pas depuis une touche.",
+        "data": {
+          "press": "Appui court",
+          "hold": "Appui long"
         }
       },
       "usage_stats": {
@@ -1420,12 +1518,12 @@
       "design_lookup": "Thème inaccessible. Vérifiez le code et la connexion ou collez le code complet de Design Studio.",
       "design_recheck": "Le délai de modification ou le statut Pro a changé. Vérifiez l’import avant de reconfirmer.",
       "design_update_detail": "Pour les motifs, rayures, effets de fond ou boutons premium, installez Herald 0.8.0 ou plus sur la télé ou utilisez les réglages Free dans Studio.",
-      "design_update_motifs": "Mettez à jour Herald sur votre télé pour les motifs sculptés ou la navigation de Look, ou choisissez Free dans Studio.",
+      "design_update_motifs": "Mettez à jour Herald sur votre télé pour les motifs sculptés ou la navigation de Look, ou choisissez « Utiliser les réglages Free » dans Studio.",
       "design_update_typography": "Mettez à jour Herald sur la télé pour régler chaque texte ou utilisez la version gratuite dans Studio.",
-      "design_update_icons": "Pour garder les icônes d’angle visibles, installez Herald 0.8.0 ou plus sur la télé ou choisissez « When focused » dans Studio.",
-      "design_update_stops": "Mettez à jour Herald sur la télé pour personnaliser les points du dégradé ou choisissez « Reset stops » dans Studio.",
+      "design_update_icons": "Pour garder les icônes d’angle visibles, installez Herald 0.8.0 ou plus sur la télé ou choisissez « Avec le focus » dans Studio.",
+      "design_update_stops": "Mettez à jour Herald sur la télé pour personnaliser les points du dégradé ou choisissez « Réinitialiser les points » dans Studio.",
       "design_update_look": "Mettez à jour Herald sur la télé pour une largeur de carte exacte ou des bordures de boutons, ou rétablissez les valeurs par défaut dans Studio.",
-      "design_pro": "Activez Pro sur cette télé ou choisissez « Use Free settings » dans Design Studio.",
+      "design_pro": "Activez Pro sur cette télé ou choisissez « Utiliser les réglages Free » dans Design Studio.",
       "confirm_design": "Vérifiez la télé et le modèle, puis cochez la case.",
       "design_entities": "Choisissez une entité compatible différente par commande.",
       "design_unavailable": "Échec de l’application du modèle. Vérifiez la télé associée, la version de Herald et les emplacements de style libres.",
@@ -1434,12 +1532,12 @@
       "too_many_entities": "Choisissez jusqu’à 10 commandes rapides.",
       "too_many_entities_current": "Free permet 2 commandes sur ce téléviseur. La disposition reste inchangée. Choisissez-en 2 au maximum ou jusqu’à 10 avec Pro.",
       "refresh_tv": "Actualisez ce téléviseur pour vérifier ses limites. Vos modifications n’ont pas été enregistrées.",
-      "too_many_entities_free": "Free permet 3 commandes. Disposition inchangée. Dans Configurer → Herald Pro, débloquez jusqu’à 10 commandes et deux colonnes. Sur la télé, prévisualisez les styles Pro et une pièce témoin dans Herald Pro.",
+      "too_many_entities_free": "Free permet 3 commandes. Disposition inchangée. Dans Configurer → Herald Pro, débloquez jusqu’à 10 commandes et deux colonnes. Sur la télé, prévisualisez les Looks Pro et la démo dans Herald Pro.",
       "invalid_license": "Clé non vérifiée. Vérifiez-la ou choisissez Herald Pro → Activer par téléphone sur la télé.",
       "cannot_connect": "Impossible de joindre herald.tbrkr.co. Vérifiez la connexion Internet ou collez un jeton hors ligne HRLD1.",
       "storage_failed": "Home Assistant n’a pas pu enregistrer la licence du foyer. Réessayez.",
       "invalid_overrides": "Clé inconnue. Consultez les clés acceptées dans la description du champ.",
-      "adb_auth_required": "Comparez l’empreinte MD5 ci-dessus à celle de « Autoriser le débogage USB ? » sur la télé. Si elles sont identiques, autorisez et validez de nouveau.",
+      "adb_auth_required": "Comparez l’empreinte MD5 ci-dessus à celle de « Autoriser le débogage USB ? » sur la télé. Si elles sont identiques, autorisez et validez de nouveau.",
       "adb_connect_failed": "Connexion ADB impossible. Vérifiez que le débogage réseau est actif et que le port TCP correspond à celui de la télé.",
       "invalid_adb_key": "Vérifiez le chemin de la clé ADB. Il doit pointer vers une clé privée RSA lisible.",
       "edition_unknown": "La télé n’a pas indiqué son édition. Choisissez Standard ou Remote shortcut pour la mise à jour.",
@@ -1449,9 +1547,13 @@
       "pro_required": "Les déclencheurs Home Assistant et plusieurs touches nécessitent Herald Pro.",
       "revision_changed": "Les touches ont changé sur la télé. Rouvrez cette étape.",
       "invalid_key": "La télé a refusé cette touche.",
-      "shortcuts_paused": "Les raccourcis de la télécommande sont en pause. Désactivez « Pause remote shortcuts » sur la télé ou dans Home Assistant, puis réessayez.",
+      "shortcuts_paused": "Les raccourcis de la télécommande sont en pause. Désactivez « Pause remote shortcuts » sur la télé ou dans Home Assistant, puis réessayez.",
       "learning": "La télé attend déjà un appui. Réessayez dans un instant.",
       "tv_unreachable": "Herald est inaccessible. Vérifiez que la télé est allumée et que Herald est en réception, puis réessayez.",
+      "no_tiles": "Ajoutez d’abord des tuiles dans Configurer → Quick Controls.",
+      "bad_target": "Choisissez une tuile Quick Controls ou une entité prise en charge pour chaque geste.",
+      "tile_action_invalid": "Choisissez une des actions proposées.",
+      "picture_url_invalid": "Saisissez une adresse http ou https complète, sans nom d’utilisateur ni mot de passe.",
       "page_name": "Utilisez une seule ligne de 40 caractères au maximum.",
       "page_name_taken": "Une autre page de cette télé porte déjà ce nom.",
       "page_url": "Saisissez une adresse web complète qui commence par http ou https.",
@@ -1477,17 +1579,17 @@
       "panel_unlinked": "Home Assistant n’est plus lié comme contrôleur de panneaux pour ce téléviseur. Reconnectez ce téléviseur dans Panneaux enregistrés et réessayez.",
       "panel_denied": "Ce téléviseur a refusé la modification du panneau. Vérifiez le mode Invité, l’accès d’association et les autorisations, puis réessayez.",
       "panel_busy": "Un autre changement de panneau est déjà en cours sur ce téléviseur. Patientez un instant et réessayez.",
-      "tour_invalid": "Vérifiez les réglages de la visite vidéo. Un identifiant contient de 1 à 64 lettres, chiffres, tirets bas, tirets ou points et ne peut pas commencer par un point. Un nom contient de 1 à 40 caractères simples sans lien, balise ni secret. Choisissez de 1 à 16 entités caméra, un intervalle de 5 à 600 secondes, ainsi que le préchargement À la demande et une taille de 1 à 9 pour un mur.",
-      "tour_missing": "Cette visite vidéo ou l’une de ses caméras est introuvable. Rouvrez Visites vidéo, vérifiez vos caméras et réessayez.",
-      "tour_unavailable": "Les visites vidéo ne sont pas disponibles sur ce téléviseur pour le moment. Vérifiez qu’il prend en charge les visites vidéo et qu’il est en ligne, puis réessayez.",
-      "tour_conflict": "Cette modification entre en conflit avec les visites vidéo enregistrées sur ce téléviseur. Elles ont peut-être changé ailleurs, l’identifiant existe déjà ou les 8 emplacements sont occupés. Rouvrez Visites vidéo pour vérifier la liste actuelle avant d’enregistrer à nouveau.",
-      "tour_locked": "Les visites vidéo nommées nécessitent Herald Pro sur ce téléviseur.",
+      "tour_invalid": "Vérifiez les réglages de la ronde de caméras. Un identifiant contient de 1 à 64 lettres, chiffres, tirets bas, tirets ou points et ne peut pas commencer par un point. Un nom contient de 1 à 40 caractères simples sans lien, balise ni secret. Choisissez de 1 à 16 entités caméra, un intervalle de 5 à 600 secondes, ainsi que le préchargement À la demande et une taille de 1 à 9 pour un mur.",
+      "tour_missing": "Cette ronde de caméras ou l’une de ses caméras est introuvable. Rouvrez Rondes de caméras, vérifiez vos caméras et réessayez.",
+      "tour_unavailable": "Les rondes de caméras ne sont pas disponibles sur ce téléviseur pour le moment. Vérifiez qu’il prend en charge les rondes de caméras et qu’il est en ligne, puis réessayez.",
+      "tour_conflict": "Cette modification entre en conflit avec les rondes de caméras enregistrées sur ce téléviseur. Elles ont peut-être changé ailleurs, l’identifiant existe déjà ou les 8 emplacements sont occupés. Rouvrez Rondes de caméras pour vérifier la liste actuelle avant d’enregistrer à nouveau.",
+      "tour_locked": "Les rondes de caméras nommées nécessitent Herald Pro sur ce téléviseur.",
       "tour_denied": "Cette modification n’a pas été autorisée sur ce téléviseur. Vérifiez le mode Invité, l’accès d’association et les autorisations, puis réessayez.",
-      "tour_busy": "Une autre mise à jour des visites vidéo est déjà en cours sur ce téléviseur. Patientez un instant et réessayez.",
+      "tour_busy": "Une autre mise à jour des rondes de caméras est déjà en cours sur ce téléviseur. Patientez un instant et réessayez.",
       "tour_camera_missing": "Choisissez des caméras actuellement disponibles dans Home Assistant.",
-      "tour_wall_preload": "Les visites en mur prennent uniquement en charge le préchargement À la demande.",
+      "tour_wall_preload": "Les rondes en mur prennent uniquement en charge le préchargement À la demande.",
       "tour_duplicate_camera": "Choisissez chaque caméra une seule fois.",
-      "tour_confirm": "Cochez la case de confirmation pour supprimer cette visite vidéo.",
+      "tour_confirm": "Cochez la case de confirmation pour supprimer cette ronde de caméras.",
       "webos_only": "Les réglages de lecture caméra webOS s’appliquent uniquement aux télés LG webOS.",
       "invalid_mac": "Saisissez l’adresse MAC de la télé, par exemple 00:00:5E:00:53:01."
     }
@@ -1523,7 +1625,7 @@
         "step": {
           "init": {
             "title": "Revérifier Herald sur {name} ?",
-            "description": "Herald ne répond plus sur {name} depuis 15 minutes alors que la télé est allumée. Validez pour revérifier. Toujours aucune réponse ? Ouvrez Herald sur la télé ou choisissez Automatic TV updates → Refresh status dans Herald webOS Installer. Pour lancer Herald à chaque allumage de la télé, ajoutez le blueprint « Start Herald when an LG TV turns on ». Vérifiez que Developer Mode n’a pas expiré.",
+            "description": "Herald ne répond plus sur {name} depuis 15 minutes alors que la télé est allumée. Validez pour revérifier. Toujours aucune réponse ? Ouvrez Herald sur la télé ou choisissez Automatic TV updates → Refresh status dans Herald webOS Installer. Pour lancer Herald à chaque allumage de la télé, configurez-la dans l’intégration LG webOS TV de Home Assistant et vérifiez **Réglages TV → Démarrer Herald sur LG**. Vérifiez que Developer Mode n’a pas expiré.",
             "data": {
               "disable_offline_warnings": "Désactiver les avertissements hors ligne pour cette télé"
             },
@@ -1659,12 +1761,12 @@
         "step": {
           "init": {
             "title": "Reconnecter ADB sur {name} ?",
-            "description": "Pour redémarrer Herald ou réparer les autorisations sur {name}, Home Assistant a besoin d’ADB. Dans les options développeur de la télé, activez le débogage réseau ou ADB et validez ici. Si une demande de débogage USB apparaît, vérifiez-la, choisissez « Toujours autoriser depuis cet ordinateur », autorisez et validez de nouveau."
+            "description": "Pour redémarrer Herald ou réparer les autorisations sur {name}, Home Assistant a besoin d’ADB. Dans les options développeur de la télé, activez le débogage réseau ou ADB et validez ici. Si une demande de débogage USB apparaît, vérifiez-la, choisissez « Toujours autoriser depuis cet ordinateur », autorisez et validez de nouveau."
           }
         },
         "error": {
           "cannot_connect": "ADB inaccessible sur la télé. Vérifiez le débogage réseau.",
-          "auth_required": "La télé n’a pas autorisé la clé ADB de Home Assistant. Vérifiez la demande de débogage USB, choisissez « Toujours autoriser », autorisez et validez à nouveau."
+          "auth_required": "La télé n’a pas autorisé la clé ADB de Home Assistant. Vérifiez la demande de débogage USB, choisissez « Toujours autoriser », autorisez et validez à nouveau."
         },
         "abort": {
           "unknown_entry": "Cette télé n’est plus configurée dans Home Assistant.",

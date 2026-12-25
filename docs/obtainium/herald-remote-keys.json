@@ -1,0 +1,11 @@
+{
+  "apps": [
+    {
+      "id": "co.tbrkr.herald.remote",
+      "url": "https://github.com/iwinties/herald",
+      "author": "iwinties",
+      "name": "Herald Remote Keys",
+      "additionalSettings": "{\"includePrereleases\":false,\"fallbackToOlderReleases\":true,\"filterReleaseTitlesByRegEx\":\"\",\"filterReleaseNotesByRegEx\":\"\",\"verifyLatestTag\":false,\"dontSortReleasesList\":false,\"useLatestAssetDateAsReleaseDate\":false,\"trackOnly\":false,\"versionExtractionRegEx\":\"\",\"matchGroupToUse\":\"\",\"versionDetection\":true,\"releaseDateAsVersion\":false,\"useVersionCodeAsOSVersion\":false,\"apkFilterRegEx\":\"^herald-[0-9]+\\\\.[0-9]+\\\\.[0-9]+-remote-keys\\\\.apk$\",\"invertAPKFilter\":false,\"autoApkFilterByArch\":false,\"appName\":\"Herald Remote Keys\",\"shizukuPretendToBeGooglePlay\":false,\"exemptFromBackgroundUpdates\":false,\"skipUpdateNotifications\":false,\"about\":\"Learned remote keys for the Standard and Google Play editions of Herald\"}"
+    }
+  ]
+}

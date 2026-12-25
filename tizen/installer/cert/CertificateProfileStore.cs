@@ -39,6 +39,9 @@ public sealed record CertificateProfileMetadata
     public required DateTimeOffset UpdatedUtc { get; init; }
 }
 
+/// <summary>The author certificate has to be replaced, which the caller did not allow.</summary>
+public sealed class AuthorRotationRequiredException(string message) : InvalidOperationException(message);
+
 /// <summary>
 /// Manages local Samsung Tizen certificate profiles under &lt;dataDir&gt;/profiles/&lt;safeName&gt;/
 /// with 0600 Unix file permissions, DUID-expansion preserving author.p12, expiry checks,
@@ -367,6 +370,19 @@ public sealed partial class CertificateProfileStore
         return CertificateProfileStatus.Valid;
     }
 
+    /// <summary>
+    /// Whether renewing this profile needs a new author certificate, because the saved one is missing, unreadable or
+    /// expired. A new one cannot update the Herald app that is already on a TV.
+    /// </summary>
+    public bool NeedsAuthorRotation(string profileName, DateTimeOffset? nowUtc = null)
+    {
+        var profileDir = GetProfileDirectory(ValidateProfileName(profileName));
+        return new[] { AuthorP12FileName, DistributorP12FileName, KeystoreKeyFileName, ProfileJsonFileName }
+                .Any(name => File.Exists(Path.Combine(profileDir, name))) &&
+            !(File.Exists(Path.Combine(profileDir, AuthorP12FileName)) &&
+                TryVerifyReusableAuthor(profileDir, nowUtc ?? DateTimeOffset.UtcNow, out _, out _));
+    }
+
     public async Task<CertificateProfileMetadata> ProvisionOrExpandAsync(
         string profileName,
         SamsungOAuthResult oauth,
@@ -487,7 +503,7 @@ public sealed partial class CertificateProfileStore
 
         if (anyProfileFileExists && !allowAuthorRotation)
         {
-            throw new InvalidOperationException(
+            throw new AuthorRotationRequiredException(
                 $"Existing certificate profile '{safeName}' cannot reuse author.p12 (missing, unreadable, or expired). " +
                 "Refusing to silently replace the Author identity because replacing author.p12 breaks in-place TV upgrades ([118, -22]). " +
                 "Restore a backup zip or explicitly confirm author rotation.");

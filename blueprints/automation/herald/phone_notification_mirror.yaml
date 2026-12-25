@@ -87,6 +87,8 @@ condition:
   - condition: template
     value_template: >-
       {{ trigger.to_state is not none
+         and trigger.from_state is not none
+         and not trigger.from_state.attributes.get('restored', false)
          and trigger.to_state.state not in ['unknown', 'unavailable', '']
          and not is_ongoing
          and ((notif_title | string) != '' or (notif_text | string) != '')

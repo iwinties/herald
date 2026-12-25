@@ -112,6 +112,17 @@ internal sealed class AutomaticUpdates(WebWizardOptions options, CertificateProf
         {
             var entries = Read();
             var prior = entries.FirstOrDefault(r => r.Duid == duid) ?? entries.FirstOrDefault(r => r.Tv == tv);
+            long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            // The router gave the same TV, with the same receiver certificate, another address. The new
+            // consent stops a check that still runs against the old one.
+            if (prior is { Status: not Disabled } && prior.Tv != tv && prior.Duid == duid && prior.Pin == info.CertSha256 &&
+                !entries.Any(r => r.Status != Disabled && r.Tv == tv))
+            {
+                Write(entries.Select(r => ReferenceEquals(r, prior)
+                    ? r with { Tv = tv, Profile = useDefault ? r.Profile : profile, Consent = Guid.NewGuid(), Status = "scheduled", NextCheck = now }
+                    : r));
+                return "enabled";
+            }
             if (prior != null && useDefault)
                 return prior.Status == Disabled ? "off" :
                     prior.Tv == tv && prior.Duid == duid && prior.Pin == info.CertSha256 ? "enabled" : "attention";
@@ -121,7 +132,7 @@ internal sealed class AutomaticUpdates(WebWizardOptions options, CertificateProf
             if (kept.Length >= MaxTvs || kept.Any(r => r.Status != Disabled && (r.Tv == tv || r.Duid == duid)))
                 throw new InvalidDataException("Already enrolled or the 50 TV limit was reached.");
             Write(kept.Append(new(tv, profile, duid, info.CertSha256, Guid.NewGuid(),
-                info.Version!, "scheduled", null, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())));
+                info.Version!, "scheduled", null, now)));
             return "enabled";
         }
     }
@@ -160,9 +171,11 @@ internal sealed class AutomaticUpdates(WebWizardOptions options, CertificateProf
         _nextDiscovery = now.AddHours(1);
         TvSubscription[] known;
         lock (_gate) known = Read();
-        if (known.Length >= MaxTvs) return;
         var saved = profiles.List();
-        var remaining = saved.SelectMany(p => p.Duids).Where(id => !known.Any(r => r.Duid == id)).ToHashSet();
+        // An enrolled TV that no longer answers may have another address now.
+        var moved = known.Where(r => r.Status == "retry").ToDictionary(r => r.Duid, r => r.Profile);
+        if (known.Length >= MaxTvs && moved.Count == 0) return;
+        var remaining = saved.SelectMany(p => p.Duids).Where(id => moved.ContainsKey(id) || !known.Any(r => r.Duid == id)).ToHashSet();
         if (remaining.Count == 0) return;
         var found = discover != null ? await discover(ct).ConfigureAwait(false) :
             await TvDiscovery.ScanAsync(TimeSpan.FromSeconds(3), options.DefaultRestPort, options.DefaultHeraldPort,
@@ -171,7 +184,8 @@ internal sealed class AutomaticUpdates(WebWizardOptions options, CertificateProf
         foreach (var candidate in found)
         {
             ct.ThrowIfCancellationRequested();
-            if (candidate.HeraldInfo is not { Edition: "tizen" } running || known.Any(r => r.Tv == candidate.Ip)) continue;
+            if (candidate.HeraldInfo is not { Edition: "tizen" } running ||
+                known.Any(r => r.Status != Disabled && r.Tv == candidate.Ip)) continue;
             string key = WebWizardServer.CanonicalizeTvLockKey(candidate.Ip, options.DefaultSdbPort);
             if (!jobs.TryAdd(key, "enrollment")) continue;
             try
@@ -183,7 +197,8 @@ internal sealed class AutomaticUpdates(WebWizardOptions options, CertificateProf
                 if (device.Duid is not { Length: > 0 } duid || !remaining.Contains(duid) ||
                     !Eligible(device.HeraldInfo, device.PlatformVersion) ||
                     device.HeraldInfo!.CertSha256 != running.CertSha256) continue;
-                var matches = saved.Where(p => p.Duids.Contains(duid) && ValidProfile(p.Name, duid)).Take(2).ToArray();
+                var matches = saved.Where(p => p.Duids.Contains(duid) && ValidProfile(p.Name, duid) &&
+                    (!moved.TryGetValue(duid, out var used) || p.Name == used)).Take(2).ToArray();
                 if (matches.Length == 1)
                     Enroll(device.Ip, matches[0].Name, duid, device.HeraldInfo, useDefault: true);
             }

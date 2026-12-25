@@ -375,6 +375,38 @@ async def exercise(hass, east, west, root):
     tvs[google], tvs["switch.west"] = east_switch, west_switch
     print("PASS two TVs are turned on at the same time")
 
+    # One TV is on, and Home Assistant lists the other as unavailable. The card doesn't wait until that one is on too.
+    started = asyncio.Event()
+
+    async def slowly(service):
+        await started.wait()
+        await west_switch(service)
+
+    tvs["switch.west"] = slowly
+    down(east, False)
+    screen(east, True)
+    await box.async_refresh()
+    down(west)
+    await box2.async_refresh()
+    assert tv_power.is_on(box) and not box2.last_update_success
+    hass.states.async_set("switch.west", "off")
+    reset()
+    reset(west)
+    with patch.object(tv_power, "COMMAND_LIMIT", 5), patch.object(box2.power, "follow") as follow:
+        job = hass.async_create_task(show(box, box2, wake=True, turn_off_after=True))
+        await until(lambda: cards(east) and pressed)
+        assert pressed == [("turn_on", "switch.west")] and not job.done() and cards(west) == []
+        follow.assert_not_called()
+        started.set()
+        reply = await job
+    assert list(reply) == [box.device_id, box2.device_id] and all(r["ok"] for r in reply.values()), reply
+    assert len(cards(east)) == len(cards(west)) == 1 and cards(east)[0]["id"] == cards(west)[0]["id"]
+    wake, card_id = follow.call_args.args
+    assert isinstance(wake, tv_power.Wake) and wake.seen_off and card_id == cards(west)[0]["id"]
+    tv_power.touched([box, box2])
+    tvs["switch.west"] = west_switch
+    print("PASS a TV that is on shows the card while another one is still being turned on")
+
     # A card the TV will refuse does not turn it on.
     saved = dict(west.flags)
     west.flags.update(west.policy())

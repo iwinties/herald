@@ -144,9 +144,19 @@ class HeraldViewingModeSensor(BoxEntity, SensorEntity):
 async def async_setup_entry(hass, entry, async_add_entities):
     box = entry.runtime_data
     entities = [Reading(box, k) for k in ("quiet_seconds", "last_card", "last_audio")]
-    if isinstance(box.data, dict) and box.data.get("tv_state_v1") is True:
-        entities.extend([CurrentAppSensor(box), NowPlayingSensor(box)])
     async_add_entities(entities)
+    added_state = False
+
+    @callback
+    def discover_tv_state():
+        # A TV that was off when Home Assistant started, or whose app was updated since, reports this later.
+        nonlocal added_state
+        if not added_state and isinstance(box.data, dict) and box.data.get("tv_state_v1") is True:
+            added_state = True
+            async_add_entities([CurrentAppSensor(box), NowPlayingSensor(box)])
+
+    discover_tv_state()
+    entry.async_on_unload(box.async_add_listener(discover_tv_state))
     added_viewing = False
 
     @callback

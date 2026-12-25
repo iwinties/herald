@@ -837,6 +837,39 @@ describe("T03 unit helpers & security parsers", () => {
     assert.match(readme, /A removed installation has no guaranteed local recovery\./);
   });
 
+  test("a typed TV address reaches step 2, and removing a TV refreshes its update status", async () => {
+    const calls = [];
+    const tvs = [{ id: "old", host: "192.0.2.50", name: "Old TV", mode: "devmode", sshPort: 9922 }];
+    const wizard = loadWizardScript({
+      confirm: () => true,
+      fetchImpl: async (url, opts = {}) => {
+        calls.push(`${opts.method || "GET"} ${url}`);
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, tvs, updates: [], appId: HERALD_APP_ID, host: "192.0.2.50" }) };
+      },
+    });
+    const el = wizard.element;
+    const settled = () => new Promise(resolve => setTimeout(resolve, 5));
+    // Several parts of the page listen to this field, and the fake DOM keeps only the last listener.
+    const heard = [];
+    el("manualIp").addEventListener = (type, listener) => heard.push(listener);
+    wizard.bindAutomaticUpdates();
+    wizard.bindEvents();
+    await el("refreshTvsBtn").listeners.click();
+    await settled();
+    el("tvList").children[0].listeners.click();
+    assert.equal(el("devModeHost").value, "192.0.2.50");
+    el("manualIp").value = "192.0.2.77";
+    heard.forEach(listener => listener());
+    assert.equal(el("devModeHost").value, "192.0.2.77", "The passphrase would go to the old TV");
+    assert.equal(el("rootHost").value, "192.0.2.77");
+
+    calls.length = 0;
+    const forget = el("tvList").children[0].children[1].children.find(child => child.textContent === "Forget");
+    await forget.listeners.click({ stopPropagation() {} });
+    await settled();
+    assert.deepEqual(calls.filter(call => /DELETE|auto-updates/.test(call)), ["DELETE ./api/tvs/old", "GET ./api/auto-updates"]);
+  });
+
   test("wizard uninstall confirmation warns, focuses Cancel, cancels with zero removal calls and removes only when confirmed", async () => {
     const tvs = [
       { id: "living-room", host: "192.0.2.50", name: "Living Room", mode: "devmode", sshPort: 9922 },
@@ -3000,6 +3033,7 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
     }
   });
 
+  // good-test: caught a real mistake, 2026-12-20
   test("T04 remote_pairing_v1 SFTP bootstrap: workflow, CLI, WebWizard one-time read-and-wipe, expiry, and receiver interop", async () => {
     const bootDataDir = path.join(tmpRoot, "bootstrap-data");
     const workflow = buildTestWorkflow(bootDataDir);
@@ -3096,16 +3130,19 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
     const launchIdx = sshState.timeline.findIndex((e) => e.includes("com.webos.applicationManager/launch"));
     assert.ok(putIdx >= 0 && chmodIdx > putIdx && launchIdx > chmodIdx, `Unexpected order: ${JSON.stringify(sshState.timeline)}`);
 
-    // Cryptographic interop: feed the exact SFTP-uploaded bootstrap.json into the real webOS receiver AuthStore!
-    const { createRequire } = await import("node:module");
-    const cjsRequire = createRequire(import.meta.url);
-    const { AuthStore } = cjsRequire("../../receiver/core/auth_store.js");
-    const receiverAuth = new AuthStore({ clockMs: () => parsedManifest.issued_at * 1000 });
-    assert.equal(receiverAuth.armBootstrapFromJson(uploadedBoot.text), true);
-    const redeemed = receiverAuth.redeemRemoteSecret("Home Assistant", wfRes.bootstrapSecret);
-    assert.equal(redeemed.method, "bootstrap");
-    assert.equal(redeemed.role, "admin");
-    assert.equal(receiverAuth.authorize(`Bearer ${redeemed.token}`).name, "Home Assistant");
+    // Cryptographic interop: feed the exact SFTP-uploaded bootstrap.json into the real webOS receiver AuthStore.
+    // The public repository has the installer without the receiver's source.
+    if (fs.existsSync(path.join(INSTALLER_ROOT, "..", "receiver"))) {
+      const { createRequire } = await import("node:module");
+      const cjsRequire = createRequire(import.meta.url);
+      const { AuthStore } = cjsRequire("../../receiver/core/auth_store.js");
+      const receiverAuth = new AuthStore({ clockMs: () => parsedManifest.issued_at * 1000 });
+      assert.equal(receiverAuth.armBootstrapFromJson(uploadedBoot.text), true);
+      const redeemed = receiverAuth.redeemRemoteSecret("Home Assistant", wfRes.bootstrapSecret);
+      assert.equal(redeemed.method, "bootstrap");
+      assert.equal(redeemed.role, "admin");
+      assert.equal(receiverAuth.authorize(`Bearer ${redeemed.token}`).name, "Home Assistant");
+    }
 
     // 2. CLI install --bootstrap (human output includes one-time secret and TLS fingerprint; JSON output includes fields).
     const cliHumanRes = await execCli([

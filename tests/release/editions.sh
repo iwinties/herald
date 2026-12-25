@@ -88,6 +88,8 @@ else
     printf 'webos-store-%s\n' "$ver" > "out/webos/co.tbrkr.herald-store_${ver}_all.ipk"
 fi
 STUB
+mkdir -p webos/installer
+printf '#!/usr/bin/env bash\n' > webos/installer/build.sh
 cat > tizen/receiver/tizen/tizen-manifest.xml <<'XML'
 <manifest package="co.tbrkr.herald" version="0.3.0" api-version="9.0"/>
 XML
@@ -215,6 +217,7 @@ if [[ -x $root/tools/export-public.sh ]]; then
         echo fixture > $platform/installer/app/fixture
         echo fixture > $platform/installer/README.md
         echo 'version: "0.1.0"' > herald_${platform}_installer/config.yaml
+        echo "ARG APP_IMAGE=ghcr.io/iwinties/herald-$platform-installer:0.1.0" > herald_${platform}_installer/Dockerfile
         mkdir -p $platform/installer/ha-addon
         cp -r herald_${platform}_installer $platform/installer/ha-addon/
     done
@@ -387,7 +390,10 @@ cp "$tmp/record" "$manifest"
 if [[ -x tools/export-public.sh ]]; then
     mkdir -p "$tmp/iwinties"
     git init -q --bare -b main "$tmp/iwinties/herald.git"
-    git push -q "$tmp/iwinties/herald.git" HEAD:main
+    # The public history starts with an earlier export, made under the export's own identity.
+    public_email=$(sed -n 's/^public_email=//p' tools/export-public.sh)
+    git push -q "$tmp/iwinties/herald.git" \
+        "$(GIT_COMMITTER_EMAIL=$public_email git commit-tree 'HEAD^{tree}' -m "Herald 0.5.8"):refs/heads/main"
     git clone -q "$tmp/iwinties/herald.git" "$tmp/public"
     tools/export-public.sh "$tmp/public" --release
     for file in "$apk" "$shortcut" "$remote_keys" "$apk.sha256" "$shortcut.sha256" "$remote_keys.sha256"; do
@@ -470,11 +476,38 @@ if [[ -x tools/export-public.sh ]]; then
     done
     [[ $(git -C "$tmp/public" status --porcelain --untracked-files=no) == '' ]]
 
-    # Installer-only exports: one installer with a new version, its add-on and the guides.
+    # A pull request merged on the public repository blocks every export until it is ported with -x.
+    # Then it stays, with its author, and the export adds only what is new here.
+    published=$(git -C "$tmp/public" rev-parse origin/main)
     base=$(git rev-parse HEAD)
+    git -C "$tmp/public" reset -q --hard origin/main
+    echo contribution > "$tmp/public/tests/contribution"
+    git -C "$tmp/public" add tests/contribution
+    git -C "$tmp/public" -c user.name=contributor -c user.email=contributor@example.invalid commit -qm "Contribution (#1)"
+    git -C "$tmp/public" push -q origin HEAD:main
+    contribution=$(git -C "$tmp/public" rev-parse HEAD)
+    for mode in '' --release --webos-installer --tizen-installer; do
+        reject tools/export-public.sh "$tmp/public" ${mode:+"$mode"}
+        grep -qF "$contribution Contribution (#1)" "$tmp/refusal" || { cat "$tmp/refusal" >&2; exit 1; }
+        [[ $(git -C "$tmp/public" rev-parse HEAD) == "$contribution" ]]
+    done
+    git fetch -q "$tmp/public" main
+    git cherry-pick FETCH_HEAD > /dev/null
+    reject tools/export-public.sh "$tmp/public"
+    git reset -q --hard "$base"
+    git cherry-pick -x FETCH_HEAD > /dev/null
+    [[ $(git log -1 --format=%ae) == contributor@example.invalid ]]
+    echo later > tests/later && git add tests/later && git commit -qm "Fixture later change"
+    tools/export-public.sh "$tmp/public" > /dev/null
+    [[ $(git -C "$tmp/public" diff --name-only origin/main HEAD) == tests/later ]]
+    git reset -q --hard "$base"
+    git -C "$tmp/public" reset -q --hard "$published"
+    git -C "$tmp/public" push -qf origin HEAD:main
+
+    # Installer-only exports: one installer with a new version, its add-on and the guides.
     change() { echo "$1" >> "$2"; }
     bump() {
-        sed -i 's/0\.1\.0/0.1.1/' herald_$1_installer/config.yaml $1/installer/ha-addon/herald_$1_installer/config.yaml
+        sed -i 's/0\.1\.0/0.1.1/' {,"$1"/installer/ha-addon/}herald_"$1"_installer/{config.yaml,Dockerfile}
         case $1 in
             webos) sed -i 's/0\.1\.0/0.1.1/' webos/installer/package.json ;;
             tizen) sed -i 's/0\.1\.0/0.1.1/' tizen/installer/app/Herald.TizenInstaller.csproj tizen/installer/app/CliCommandRouter.cs ;;
@@ -511,6 +544,12 @@ if [[ -x tools/export-public.sh ]]; then
         bump $platform
         git checkout -q herald_${platform}_installer $platform/installer/ha-addon
         refused 'installer version mismatch' "$mode"
+        # A full export refuses the same: its images are built only after the push.
+        change new $platform/installer/ha-addon/herald_${platform}_installer/config.yaml
+        refused 'add-on copies differ'
+        bump $platform
+        sed -i 's/0\.1\.1/0.1.0/' {,$platform/installer/ha-addon/}herald_${platform}_installer/Dockerfile
+        refused 'installer version mismatch'
         bump $platform
         change new herald_${platform}_installer/config.yaml
         refused 'add-on copies differ' "$mode"
@@ -771,12 +810,14 @@ cases = [
     ("docs/obtainium/herald-remote-shortcut.json", "herald-0.7.0-remote-shortcut.apk", "co.tbrkr.herald_0.1.0_all.ipk"),
     ("docs/obtainium/herald-remote-shortcut.json", "herald-0.7.0-remote-shortcut.apk", "HeraldReceiver-0.3.0-unsigned.tpk"),
     ("docs/obtainium/herald-remote-shortcut.json", "herald-0.7.0-remote-shortcut.apk", "HeraldReceiver-0.3.0-tizen40-unsigned.tpk"),
+    ("docs/obtainium/herald-remote-keys.json", "herald-0.7.0-remote-keys.apk", "herald-0.7.0.apk"),
+    ("docs/obtainium/herald-remote-keys.json", "herald-0.7.0-remote-keys.apk", "herald-0.7.0-remote-shortcut.apk"),
 ]
 for rel, must_match, must_not in cases:
     doc = json.loads((root / rel).read_text())
     assert isinstance(doc.get("apps"), list) and len(doc["apps"]) == 1, f"{rel}: expected apps list"
     app = doc["apps"][0]
-    assert app.get("id") == "co.tbrkr.herald", rel
+    assert app.get("id") == ("co.tbrkr.herald.remote" if "remote-keys" in rel else "co.tbrkr.herald"), rel
     assert app.get("url") == "https://github.com/iwinties/herald", rel
     settings = json.loads(app["additionalSettings"])
     pat = re.compile(settings["apkFilterRegEx"])

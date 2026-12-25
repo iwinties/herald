@@ -125,7 +125,7 @@
     },
     "set_viewing_context": {
       "name": "Aggiorna contesto di visione",
-      "description": "Seleziona le TV e invia un’istantanea temporanea completa. I campi omessi scadono subito. Collega una volta prima di usare il blueprint di visione.",
+      "description": "Seleziona le TV e invia un’istantanea temporanea completa. I campi omessi scadono subito. Collega una volta prima di usare il progetto di visione.",
       "fields": {
         "device_id": {
           "name": "TV"
@@ -208,7 +208,7 @@
     },
     "run_camera_tour": {
       "name": "Controlla un tour delle telecamere",
-      "description": "Seleziona i televisori. Avvia un tour salvato con nuove connessioni alle telecamere o passa manualmente da una vista all’altra. Dopo la scadenza di Pro puoi ancora interrompere il tour e cambiare vista manualmente.",
+      "description": "Seleziona esplicitamente i televisori. Avvia un tour salvato con nuove connessioni alle telecamere o passa manualmente da una vista all’altra. Dopo la scadenza di Pro puoi ancora interrompere il tour e cambiare vista manualmente.",
       "fields": {
         "device_id": {
           "name": "TV"
@@ -230,7 +230,7 @@
     },
     "select_quick_controls_panel": {
       "name": "Seleziona pannello Quick Controls",
-      "description": "Cambia il pannello Quick Controls attivo sulle TV selezionate. Sono richiesti destinatari TV espliciti e un ID di pannello salvato.",
+      "description": "Cambia il pannello Quick Controls attivo sulle TV selezionate con Herald Pro. Sono richiesti destinatari TV espliciti e un ID di pannello salvato. La scelta resta valida finché non cambia la modalità di visione.",
       "fields": {
         "device_id": {
           "name": "TV"
@@ -278,7 +278,7 @@
       "message": "Home Assistant non è più collegato come controller dei pannelli per questa TV. Ricollega questa TV in Pannelli salvati e riprova."
     },
     "panel_denied": {
-      "message": "Questa TV ha rifiutato la modifica del pannello. Controlla la modalità Ospite, l’accesso di abbinamento e i permessi, poi riprova."
+      "message": "Questa TV ha rifiutato la modifica del pannello. Controlla la modalità Ospite, l’accesso dell’associazione e i permessi, poi riprova."
     },
     "panel_busy": {
       "message": "Su questa TV è già in corso un altro cambio di pannello. Attendi un momento e riprova."
@@ -299,7 +299,7 @@
       "message": "I tour telecamere salvati con nome richiedono Herald Pro su questa TV."
     },
     "tour_denied": {
-      "message": "Questa modifica non è stata consentita su questa TV. Controlla la modalità Ospite, l’accesso di abbinamento e i permessi, poi riprova."
+      "message": "Questa modifica non è stata consentita su questa TV. Controlla la modalità Ospite, l’accesso dell’associazione e i permessi, poi riprova."
     },
     "tour_busy": {
       "message": "Un altro aggiornamento dei tour telecamere è già in corso su questa TV. Attendi un momento e riprova."
@@ -314,10 +314,10 @@
     "pro_free": "Tutte le TV compatibili usano la versione gratuita ({total}).",
     "pro_legacy": "TV che richiedono Herald 0.7.0 o una versione successiva per Pro · {count}.",
     "pro_saved": "Licenza per la casa salvata. Verrà sincronizzata quando abbini una TV.",
-    "pro_empty": "Nessuna TV ancora abbinata.",
-    "pro_play": "Apri Herald sulla TV e scegli Herald Pro per acquistare Pro su Google Play o ripristinare l’acquisto. Home Assistant condivide la licenza offline di casa con le TV abbinate.",
+    "pro_empty": "Nessuna TV ancora associata.",
+    "pro_play": "Apri Herald sulla TV e scegli Herald Pro per acquistare Pro su Google Play o ripristinare l’acquisto. Home Assistant condivide la licenza offline di casa con le TV associate.",
     "pro_purchase": "[Acquista Herald Supporter (19,99 USD, include Herald Complete per dispositivi mobili) o TV Pro (5,99 USD) con un pagamento unico]({url})",
-    "pro_web": "{purchase}, poi incolla qui sotto la licenza di casa (HRLD1) che hai copiato. Con la versione GitHub puoi anche scegliere «Herald Pro → Attiva dal telefono» sulla TV. Home Assistant condivide la licenza con le TV abbinate. La licenza funziona offline.",
+    "pro_web": "{purchase}, poi incolla qui sotto la licenza di casa (HRLD1) che hai copiato. Con la versione GitHub puoi anche scegliere «Herald Pro → Attiva dal telefono» sulla TV. Home Assistant condivide la licenza con le TV associate. La licenza funziona offline.",
     "pro_import_play": "Attiva Herald Pro sulla TV, poi scegli **Ricontrolla la TV**.",
     "pro_import_web": "{purchase}, poi scegli **Herald Pro** qui sotto e incolla la licenza di casa (HRLD1) che hai copiato.",
     "pro_offline": "TV non raggiungibile. Controlla la connessione e riprova.",
@@ -428,7 +428,7 @@
       },
       "confirm": {
         "title": "Associa {name}",
-        "description": "Accendi la TV all’indirizzo {host}, poi seleziona **Prossimo**. La TV mostrerà un codice a sei cifre da inserire qui.",
+        "description": "Accendi la TV all’indirizzo {host}, poi seleziona **Avanti**. La TV mostrerà un codice a sei cifre da inserire qui.",
         "sections": {
           "one_time_secret": {
             "name": "Ho un segreto di associazione monouso",
@@ -463,14 +463,14 @@
       "wrong_code": "Non è il codice che la TV si aspetta. Controlla le cifre sulla TV e riprova. Un codice per l’app del telefono qui non funziona.",
       "pairing_disabled": "L’associazione è disattivata su questa TV. Consentila in Herald sulla TV, poi riprova.",
       "too_many_clients": "L’elenco è pieno. Rimuovi un client inutilizzato in «Associazione» sulla TV.",
-      "expired": "Quel codice o segreto non è più valido. Seleziona Prossimo per mostrare un nuovo codice sulla TV.",
+      "expired": "Quel codice o segreto non è più valido. Seleziona Avanti per mostrare un nuovo codice sulla TV.",
       "cannot_connect": "Herald non risponde. Controlla che la TV sia accesa e che indirizzo e porta corrispondano a quelli mostrati da Herald.",
       "other_app": "Un’altra app ha risposto senza HTTPS. Anche PiPup usa la porta 7979. Sulla TV apri Herald → Configurazione → Usa porta e inserisci qui la nuova porta.",
       "overlay_required": "Su Android TV consenti la visualizzazione sopra le altre app in Herald → Configurazione. Su Fire TV apri Herald → Associazione → Associa app o script, poi riprova qui con il codice mostrato.",
-      "pairing_locked": "Troppi codici errati. Attendi un minuto, poi seleziona Prossimo per mostrare un nuovo codice sulla TV.",
-      "wrong_secret": "La TV non ha accettato questo segreto di associazione. Funziona una volta e scade dopo pochi minuti. Per usare un codice a sei cifre, svuota il campo e seleziona Prossimo.",
-      "already_paired": "Questo segreto funziona solo su una TV non ancora associata. Svuota il campo e seleziona Prossimo per usare un codice a sei cifre.",
-      "remote_pairing_unsupported": "Aggiorna Herald su questa TV per usare i segreti di abbinamento remoto.",
+      "pairing_locked": "Troppi codici errati. Attendi un minuto, poi seleziona Avanti per mostrare un nuovo codice sulla TV.",
+      "wrong_secret": "La TV non ha accettato questo segreto di associazione. Funziona una volta e scade dopo pochi minuti. Per usare un codice a sei cifre, svuota il campo e seleziona Avanti.",
+      "already_paired": "Questo segreto funziona solo su una TV non ancora associata. Svuota il campo e seleziona Avanti per usare un codice a sei cifre.",
+      "remote_pairing_unsupported": "Aggiorna Herald su questa TV per usare i segreti di associazione remota.",
       "code_here": "Le sei cifre vanno qui, non nel campo del segreto di associazione. Controlla l’impronta, poi inserisci il codice che la TV mostra ora.",
       "tv_storage": "La TV non è riuscita a salvare l’associazione. Riavviala e riprova."
     },
@@ -499,6 +499,7 @@
           "camera_test": "Prova telecamera",
           "quick_controls": "Quick Controls",
           "quick_controls_labels": "Etichette Quick Controls",
+          "quick_controls_tiles": "Modifica un riquadro",
           "quick_controls_panels": "Pannelli salvati",
           "camera_tours": "Tour telecamere",
           "studio": "Design Studio",
@@ -513,6 +514,7 @@
           "camera_test": "Prova di 12 secondi senza audio.",
           "quick_controls": "Scegli comandi e disposizione.",
           "quick_controls_labels": "Rinomina i comandi solo su questa TV.",
+          "quick_controls_tiles": "Cambia un riquadro: nome, icone, immagine, grafico, colori, conferma e cosa fa OK.",
           "quick_controls_panels": "Salva, cambia e collega i pannelli Quick Controls.",
           "camera_tours": "Crea e gestisci i tour telecamere salvati.",
           "studio": "Copia YAML o importa un design.",
@@ -542,7 +544,7 @@
           "tv_control": "Consenti il controllo da Home Assistant.",
           "adb_updates": "Configura aggiornamenti e ripristino.",
           "adb_recovery": "Riattiva i tasti tramite ADB.",
-          "adb_remote": "Avvia automazioni insieme alla normale azione della TV.",
+          "adb_remote": "Esegui riquadri, azioni o automazioni insieme alla normale azione della TV.",
           "webos_playback": "Scegli Automatica, Proteggi la riproduzione in corso o Preferisci la qualità video.",
           "pages": "Tieni una pagina web sullo schermo (Pro).",
           "tv_power": "Accendi la TV per una scheda e spegnila dopo.",
@@ -656,7 +658,7 @@
       "camera_test": {
         "title": "Prova telecamera",
         "submit": "Avvia test telecamera",
-        "description": "Mostra una scheda muta per 12 secondi su **{tv}**. Inizia con Automatico. Ripeti durante la riproduzione per confrontare i percorsi senza modificare le impostazioni. Per il flusso diretto l’URL deve essere raggiungibile dalla TV. La scheda resta fino allo scadere del timer.",
+        "description": "Prova Automatico per un’anteprima muta di 12 secondi su **{tv}**. Se vedi «Compare supported routes», prova ogni opzione per sei secondi, video incluso. Guarda la TV mentre è in corso un programma. Le tue impostazioni restano invariate.",
         "data": {
           "camera": "Telecamera",
           "route": "Riproduzione per il test",
@@ -685,7 +687,7 @@
       },
       "camera_unavailable": {
         "title": "Test telecamera non disponibile",
-        "description": "Nessun risultato confermato. Controlla la connessione della TV, il permesso di sovrapposizione di Herald e la riproduzione in Home Assistant. Prova Automatico.",
+        "description": "Nessun risultato confermato. Controlla che la TV sia online, che Herald possa mostrare schede sopra altre app e che la telecamera funzioni in Home Assistant. Se hai scelto un percorso specifico, prova Automatico.",
         "submit": "Torna a Herald"
       },
       "remote_keys": {
@@ -731,6 +733,15 @@
           "key": "Tasto"
         }
       },
+      "remote_keys_actions": {
+        "title": "Scegli cosa esegue il tasto",
+        "description": "Un riquadro Quick Controls fa quello che fa OK su di esso. Un riquadro che chiede un secondo OK, ad esempio per sbloccare, o il cui OK regola una temperatura non si avvia da un tasto del telecomando. Un’azione di Home Assistant avvia uno script, una scena o un’automazione, accende o spegne una luce, un interruttore, un ventilatore o un aiutante interruttore, oppure preme un pulsante. Un’azione Herald apre un’app della TV, avvia un tour telecamere, imposta la modalità di visione o mette in primo piano il monitor telecamere su questa TV.",
+        "data": {
+          "press": "Pressione",
+          "hold": "Pressione prolungata",
+          "double": "Doppia pressione"
+        }
+      },
       "tv_control": {
         "title": "Volume e silenziamento",
         "description": "{edition_note}",
@@ -755,7 +766,7 @@
       },
       "pages": {
         "title": "Pagine web fissate",
-        "description": "Tieni una pagina web su **{name}**, come un orologio, una mappa meteo o una dashboard. Con Pro puoi salvare fino a quattro pagine.\n\nOgni pagina ha un interruttore, una posizione e una larghezza nella pagina del dispositivo della TV. La maggior parte delle TV mostra una sola pagina alla volta. La TV non si accende mai per mostrarla.",
+        "description": "Tieni una pagina web su **{name}**, come un orologio, una mappa meteo o una dashboard. Con Pro puoi salvare fino a quattro pagine.\n\nOgni pagina ha un interruttore, una posizione e una larghezza nella pagina del dispositivo della TV. Alcune TV mostrano una sola pagina alla volta. La TV non si accende mai per mostrarla.",
         "menu_options": {
           "pages_add": "Aggiungi una pagina",
           "pages_edit": "Modifica una pagina",
@@ -826,7 +837,7 @@
       },
       "webos_playback": {
         "title": "Riproduzione telecamera (webOS)",
-        "description": "Scegli come **{name}** gestisce gli avvisi delle telecamere su LG webOS.\n\n**Automatica** mantiene l’ordine standard dei flussi e usa la vista di riserva della TV se il video si blocca. **Proteggi la riproduzione in corso** evita il decoder video della TV e usa push, MJPEG o fotogrammi. **Preferisci la qualità video** richiede un flusso video con vista di riserva.\n\nRipristini adattivi attivi su questa TV · {adaptive_count}",
+        "description": "Avvisi delle telecamere su **{name}**\n\n**Automatico** può passare alle immagini se il video si blocca. **Proteggi la riproduzione in corso** usa le immagini fin dall’inizio. **Preferisci la qualità video** prova il video anche dopo errori ripetuti.\n\nTelecamere che al momento partono con immagini in Automatico · {adaptive_count}",
         "data": {
           "webos_playback": "Riproduzione telecamera predefinita",
           "webos_adaptive_recovery": "Ripristino adattivo a immagini dopo errori video ripetuti",
@@ -834,7 +845,7 @@
         },
         "data_description": {
           "webos_playback": "Si applica agli avvisi LG webOS salvo diversa indicazione di webos_playback nell’azione.",
-          "webos_adaptive_recovery": "Facoltativo e solo in memoria. Dopo errori video correlati ripetuti con una vista di riserva immagine confermata su questa TV, Automatica preferisce temporaneamente il percorso immagine per quella telecamera, riprova il video dopo la pausa e scade automaticamente. I test della telecamera sono esclusi.",
+          "webos_adaptive_recovery": "Dopo due errori video con un’alternativa funzionante, Automatico può avviare quella telecamera con immagini. Può riprovare il video dopo 30 minuti. La cronologia si azzera dopo sei ore o un riavvio. I test non contano.",
           "reset_webos_history": "Cancella la cronologia adattiva in memoria di questa TV al salvataggio."
         },
         "submit": "Salva impostazioni"
@@ -936,7 +947,7 @@
       },
       "quick_controls": {
         "title": "Quick Controls",
-        "description": "{tv_summary}\n\n[Anteprima in Design Studio]({editor_url}) oppure prova una stanza di esempio in Herald Pro sulla TV.",
+        "description": "{tv_summary}\n\n[Anteprima in Design Studio]({editor_url}) oppure prova la demo in Herald Pro sulla TV.",
         "data": {
           "quick_controls": "Entità da mostrare",
           "quick_controls_position": "Posizione HUD",
@@ -959,9 +970,11 @@
               "quick_controls_on_color": "Colore da acceso",
               "quick_controls_dock_color": "Colore sfondo pannello",
               "quick_controls_dock_opacity": "Opacità sfondo pannello",
-              "quick_controls_transition": "Animazione di apertura e chiusura"
+              "quick_controls_transition": "Animazione di apertura e chiusura",
+              "quick_controls_grid_rows": "Righe della griglia"
             },
             "data_description": {
+              "quick_controls_grid_rows": "Per una griglia a due colonne con sole schede Quick Controls. Le app TV meno recenti la ignorano.",
               "quick_controls_title": "Inserisci fino a 40 caratteri, ad esempio Salotto, o lascia vuoto.",
               "quick_controls_on_color": "Automatico usa i colori dello stile e dell’entità. Puoi scegliere un colore predefinito o un codice esadecimale.",
               "quick_controls_dock_color": "Lascia vuoto per usare lo stile. Inserisci #RRGGBB o #AARRGGBB con il canale alfa all’inizio."
@@ -969,7 +982,7 @@
           },
           "hud_behavior": {
             "name": "Comportamento ed etichette HUD",
-            "description": "Scegli quando chiudere il HUD e assegna nomi brevi ai comandi.",
+            "description": "Scegli quando chiudere l’HUD e assegna nomi brevi ai comandi.",
             "data": {
               "quick_controls_auto_close": "Tempo di inattività HUD su questa TV",
               "quick_controls_auto_close_domains": "Chiudi HUD dopo un tocco",
@@ -988,7 +1001,7 @@
             },
             "data_description": {
               "quick_controls_style": "Usa una mappa YAML per lo stile di barra, dock o suggerimenti.",
-              "quick_controls_overrides": "Mappa YAML facoltativa per entity_id (chiavi supportate name, icon, icon_on, icon_off, icon_animation, tile_size, on_color, show_room_temp, color, look, variant, step, meter_style, meter_color, confirm, confirm_label, tap_service, tap_data, tap_target, tap_label, muted, expanded, camera_look, camera_close_after, preview_camera, crop, style)."
+              "quick_controls_overrides": "Mappa YAML facoltativa per entity_id (chiavi supportate: name, icon, icon_on, icon_off, icon_animation, tile_size, on_color, show_room_temp, color, look, variant, step, meter_style, meter_color, confirm, confirm_label, tap_service, tap_data, tap_target, tap_label, muted, expanded, camera_look, camera_close_after, preview_camera, crop, style, picture, graph)."
             }
           }
         },
@@ -998,6 +1011,66 @@
         "title": "Etichette Quick Controls",
         "description": "Assegna nomi brevi ai comandi su questa TV. Lascia vuoto per usare il nome di Home Assistant.\n\nNomi attuali · {entities}",
         "submit": "Salva etichette"
+      },
+      "quick_controls_tiles": {
+        "title": "Modifica un riquadro",
+        "description": "Scegli il riquadro Quick Controls da cambiare. La modifica vale per questa TV.",
+        "data": {
+          "tile": "Riquadro"
+        }
+      },
+      "quick_controls_tile": {
+        "title": "Modifica {tile}",
+        "description": "Lascia vuoto un campo per usare il valore predefinito. Le scelte segnate (Pro) richiedono Herald Pro. Con Free il riquadro resta visibile, con un badge Pro, e un’azione Pro non fa nulla.",
+        "data": {
+          "name": "Nome",
+          "icon": "Icona",
+          "icon_on": "Icona da acceso",
+          "icon_off": "Icona da spento",
+          "color": "Colore",
+          "reset_color": "Usa il colore predefinito",
+          "on_color": "Colore da acceso",
+          "tile_size": "Dimensione del riquadro",
+          "icon_animation": "Animazione dell’icona",
+          "picture": "Immagine",
+          "picture_fit": "Posizione dell’immagine",
+          "picture_shape": "Forma dell’immagine",
+          "graph": "Grafico",
+          "confirm": "Chiedi un secondo OK",
+          "step": "Passo delle frecce",
+          "ok_action": "Cosa fa OK",
+          "tap_label": "Etichetta di OK"
+        },
+        "data_description": {
+          "on_color": "auto, sky, amber, lavender, coral, mint o un colore come #FFB74D.",
+          "picture": "L’immagine si aggiorna mentre il pannello è aperto.",
+          "picture_shape": "Usata al posto dell’icona. Uno sfondo segue il riquadro.",
+          "graph": "Una linea sottile dietro il valore. Richiede Recorder in Home Assistant.",
+          "step": "Di quanto cambia ogni pressione di una freccia. 0 disattiva le frecce.",
+          "ok_action": "Un’azione di Home Assistant avvia uno script, una scena o un’automazione, accende o spegne una luce, un interruttore, un ventilatore o un aiutante interruttore, oppure preme un pulsante. Un’azione Herald apre un’app della TV, avvia un tour telecamere, imposta la modalità di visione o mette in primo piano il monitor telecamere su questa TV.",
+          "tap_label": "Mostrata sulla TV per OK. Se vuota si usa il nome dell’azione."
+        }
+      },
+      "quick_controls_tile_camera": {
+        "title": "Telecamera per l’immagine",
+        "description": "Scegli la telecamera di cui questo riquadro mostra l’istantanea.",
+        "data": {
+          "camera": "Telecamera"
+        }
+      },
+      "quick_controls_tile_url": {
+        "title": "Immagine da un URL",
+        "description": "Inserisci l’indirizzo di un’immagine che Home Assistant può aprire. Mentre il pannello è aperto viene ricaricata ogni 15 minuti.",
+        "data": {
+          "url": "URL dell’immagine"
+        }
+      },
+      "quick_controls_tile_action": {
+        "title": "Cosa fa OK",
+        "description": "Scegli cosa esegue OK su questo riquadro.",
+        "data": {
+          "target": "Azione"
+        }
       },
       "quick_controls_panels": {
         "title": "Pannelli salvati",
@@ -1325,7 +1398,7 @@
       },
       "adb_remote": {
         "title": "Tasti del telecomando (ADB)",
-        "description": "Usa solo reti fidate. ADB consente l’accesso alla shell e può inviare dati in chiaro. I tasti rilevati creano su questa TV entità evento pulsante per le automazioni di Home Assistant — non aprono l’HUD senza un’automazione e Android continua a eseguire la normale azione di ogni tasto. Disattiva per interrompere.\n\nADB · MD5 · {fingerprint}",
+        "description": "Usa solo reti fidate. ADB consente l’accesso alla shell e può inviare dati in chiaro. Ogni tasto rilevato riceve un’entità evento per le automazioni. Con Herald Pro, in **Azioni dei tasti** può anche premere un riquadro di Quick Controls o eseguire un’azione. Android continua a eseguire la normale azione di ogni tasto. Disattiva per interrompere.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Consenti il rilevamento dei tasti tramite ADB",
           "port": "Porta TCP di ADB"
@@ -1333,7 +1406,7 @@
       },
       "adb_remote_setup": {
         "title": "Tasti del telecomando (ADB)",
-        "description": "Usa solo reti fidate. ADB consente l’accesso alla shell e può inviare dati in chiaro. I tasti rilevati creano su questa TV entità evento pulsante per le automazioni di Home Assistant — non aprono l’HUD senza un’automazione e Android continua a eseguire la normale azione di ogni tasto. Disattiva per interrompere.\n\nADB · MD5 · {fingerprint}",
+        "description": "Usa solo reti fidate. ADB consente l’accesso alla shell e può inviare dati in chiaro. Ogni tasto rilevato riceve un’entità evento per le automazioni. Con Herald Pro, in **Azioni dei tasti** può anche premere un riquadro di Quick Controls o eseguire un’azione. Android continua a eseguire la normale azione di ogni tasto. Disattiva per interrompere.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Consenti il rilevamento dei tasti tramite ADB",
           "port": "Porta TCP di ADB"
@@ -1345,6 +1418,7 @@
         "menu_options": {
           "adb_remote_detect": "Rileva un tasto",
           "adb_remote_remove": "Rimuovi tasti",
+          "adb_remote_actions": "Azioni dei tasti",
           "adb_remote_manual": "Scegli i tasti manualmente",
           "adb_remote_setup": "Porta e monitoraggio",
           "tv_settings": "Torna alle impostazioni TV"
@@ -1352,6 +1426,7 @@
         "menu_option_descriptions": {
           "adb_remote_detect": "Premi un tasto del telecomando entro 20 secondi.",
           "adb_remote_remove": "Interrompi il monitoraggio di uno o più tasti salvati.",
+          "adb_remote_actions": "Esegui un riquadro o un’azione quando un tasto viene premuto o tenuto premuto (Pro).",
           "adb_remote_manual": "Scegli dalle capacità di input segnalate quando sei lontano dalla TV.",
           "adb_remote_setup": "Cambia la porta ADB o disattiva il monitoraggio."
         }
@@ -1392,6 +1467,29 @@
           "keys": "Tasti"
         }
       },
+      "adb_remote_actions": {
+        "title": "Azioni dei tasti",
+        "description": "Scegli un tasto monitorato. Un ✓ indica i tasti che eseguono già qualcosa.",
+        "data": {
+          "button": "Tasto"
+        }
+      },
+      "adb_remote_actions_kinds": {
+        "title": "Cosa esegue {button}",
+        "description": "Pressione e Pressione prolungata possono eseguire ciascuna un riquadro Quick Controls, un’azione di Home Assistant o un’azione Herald (Pro). Android esegue comunque l’azione normale del tasto e la sua entità evento si attiva comunque.",
+        "data": {
+          "press": "Pressione",
+          "hold": "Pressione prolungata"
+        }
+      },
+      "adb_remote_actions_targets": {
+        "title": "Scegli cosa esegue {button}",
+        "description": "Un riquadro Quick Controls fa quello che fa OK su di esso. Un riquadro che chiede un secondo OK, ad esempio per sbloccare, o il cui OK regola una temperatura non si avvia da un tasto.",
+        "data": {
+          "press": "Pressione",
+          "hold": "Pressione prolungata"
+        }
+      },
       "usage_stats": {
         "title": "Statistiche anonime di utilizzo",
         "description": "Aiuta a migliorare Herald per **{name}**. Disattivato per impostazione predefinita. Se attivo, Home Assistant invia occasionalmente versione, versione principale di HA, fascia di TV (1, 2, 3 o 4+), piano Gratis/Pro e funzioni usate nel mese a herald.tbrkr.co/v1/usage. Non vengono mai inviati ID entità, URL di telecamere, licenze o testi degli avvisi.",
@@ -1420,12 +1518,12 @@
       "design_lookup": "Impossibile aprire il tema. Verifica codice e connessione o incolla il codice completo di Design Studio.",
       "design_recheck": "Il periodo di modifica o lo stato Pro è cambiato. Controlla l’importazione prima di confermare di nuovo.",
       "design_update_detail": "Per motivi, strisce, effetti di sfondo o pulsanti premium aggiorna Herald sulla TV alla versione 0.8.0 o successiva oppure usa le impostazioni Free in Studio.",
-      "design_update_motifs": "Aggiorna Herald sulla TV per i motivi scolpiti o la navigazione Look, oppure scegli Free in Studio.",
+      "design_update_motifs": "Aggiorna Herald sulla TV per i motivi scolpiti o la navigazione Look, oppure scegli «Usa impostazioni Free» in Studio.",
       "design_update_typography": "Aggiorna Herald sulla TV per regolare i singoli testi o usa la versione gratuita in Studio.",
-      "design_update_icons": "Per icone sempre visibili negli angoli installa Herald 0.8.0 o successivo sulla TV o scegli «When focused» in Studio.",
-      "design_update_stops": "Aggiorna Herald sulla TV per personalizzare i punti del gradiente o scegli «Reset stops» in Studio.",
+      "design_update_icons": "Per icone sempre visibili negli angoli installa Herald 0.8.0 o successivo sulla TV o scegli «Con il focus» in Studio.",
+      "design_update_stops": "Aggiorna Herald sulla TV per personalizzare i punti del gradiente o scegli «Reimposta punti» in Studio.",
       "design_update_look": "Aggiorna Herald sulla TV per usare una larghezza esatta della scheda o i bordi dei pulsanti, oppure ripristina i valori predefiniti in Studio.",
-      "design_pro": "Attiva Pro sulla TV o scegli «Use Free settings» in Design Studio.",
+      "design_pro": "Attiva Pro sulla TV o scegli «Usa impostazioni Free» in Design Studio.",
       "confirm_design": "Verifica TV e design, poi spunta la casella.",
       "design_entities": "Scegli un’entità supportata diversa per ciascun comando.",
       "design_unavailable": "Impossibile applicare il design. Controlla TV associata, versione di Herald e spazi liberi per gli stili.",
@@ -1434,8 +1532,8 @@
       "too_many_entities": "Scegli fino a 10 comandi rapidi.",
       "too_many_entities_current": "Free consente 2 comandi su questa TV. Il layout rimane invariato. Scegli fino a 2 comandi o fino a 10 con Pro.",
       "refresh_tv": "Aggiorna lo stato della TV per verificare i limiti. Le modifiche non sono state salvate.",
-      "too_many_entities_free": "Free consente 3 comandi. Layout invariato. In Configura → Herald Pro sblocca fino a 10 comandi e due colonne. Sulla TV prova gli stili Pro e la stanza di esempio in Herald Pro.",
-      "invalid_license": "Chiave non verificata. Controllala o scegli Herald Pro → Attiva con il telefono sulla TV.",
+      "too_many_entities_free": "Free consente 3 comandi. Layout invariato. In Configura → Herald Pro sblocca fino a 10 comandi e due colonne. Sulla TV prova i Look Pro e la demo in Herald Pro.",
+      "invalid_license": "Chiave non verificata. Controllala o scegli Herald Pro → Attiva dal telefono sulla TV.",
       "cannot_connect": "Impossibile raggiungere herald.tbrkr.co. Verifica Internet o incolla un token offline HRLD1.",
       "storage_failed": "Home Assistant non ha salvato la licenza di casa. Riprova.",
       "invalid_overrides": "Chiave sconosciuta. Controlla le chiavi ammesse nella descrizione del campo.",
@@ -1452,6 +1550,10 @@
       "shortcuts_paused": "Le scorciatoie del telecomando sono in pausa. Disattiva «Pause remote shortcuts» sulla TV o in Home Assistant e riprova.",
       "learning": "La TV attende già un tasto. Riprova tra poco.",
       "tv_unreachable": "Herald non risponde. Verifica che la TV sia accesa e la ricezione attiva, poi riprova.",
+      "no_tiles": "Aggiungi prima dei riquadri in Configura → Quick Controls.",
+      "bad_target": "Scegli un riquadro Quick Controls o un’entità supportata per ogni gesto.",
+      "tile_action_invalid": "Scegli una delle azioni proposte.",
+      "picture_url_invalid": "Inserisci un indirizzo http o https completo, senza nome utente né password.",
       "page_name": "Usa una sola riga di massimo 40 caratteri.",
       "page_name_taken": "Un’altra pagina di questa TV ha già questo nome.",
       "page_url": "Inserisci un indirizzo web completo che inizia con http o https.",
@@ -1475,14 +1577,14 @@
       "panel_locked": "I pannelli Quick Controls salvati richiedono Herald Pro su questa TV.",
       "panel_unavailable": "Impossibile confermare la modifica del pannello con questa TV. Controlla che la TV sia online e riprova.",
       "panel_unlinked": "Home Assistant non è più collegato come controller dei pannelli per questa TV. Ricollega questa TV in Pannelli salvati e riprova.",
-      "panel_denied": "Questa TV ha rifiutato la modifica del pannello. Controlla la modalità Ospite, l’accesso di abbinamento e i permessi, poi riprova.",
+      "panel_denied": "Questa TV ha rifiutato la modifica del pannello. Controlla la modalità Ospite, l’accesso dell’associazione e i permessi, poi riprova.",
       "panel_busy": "Su questa TV è già in corso un altro cambio di pannello. Attendi un momento e riprova.",
       "tour_invalid": "Controlla i dettagli del tour telecamere. Un ID usa da 1 a 64 lettere, numeri, trattini bassi, trattini o punti e non può iniziare con un punto. Un nome usa da 1 a 40 caratteri semplici senza link, markup o segreti. Scegli da 1 a 16 entità telecamera, un intervallo da 5 a 600 secondi e precaricamento Su richiesta con dimensione da 1 a 9 per i tour a mosaico.",
       "tour_missing": "Quel tour telecamere o una delle sue telecamere non è stato trovato. Riapri Tour telecamere, controlla le telecamere e riprova.",
       "tour_unavailable": "I tour telecamere non sono disponibili su questa TV al momento. Verifica che questa TV supporti i tour telecamere e sia online, poi riprova.",
       "tour_conflict": "Questa modifica è in conflitto con i tour telecamere salvati su questa TV. I tour potrebbero essere cambiati altrove, l’ID potrebbe esistere già o tutti gli 8 slot potrebbero essere pieni. Riapri Tour telecamere per rivedere l’elenco aggiornato prima di salvare di nuovo.",
       "tour_locked": "I tour telecamere salvati con nome richiedono Herald Pro su questa TV.",
-      "tour_denied": "Questa modifica non è stata consentita su questa TV. Controlla la modalità Ospite, l’accesso di abbinamento e i permessi, poi riprova.",
+      "tour_denied": "Questa modifica non è stata consentita su questa TV. Controlla la modalità Ospite, l’accesso dell’associazione e i permessi, poi riprova.",
       "tour_busy": "Un altro aggiornamento dei tour telecamere è già in corso su questa TV. Attendi un momento e riprova.",
       "tour_camera_missing": "Scegli telecamere attualmente disponibili in Home Assistant.",
       "tour_wall_preload": "I tour a mosaico supportano solo il precaricamento Su richiesta.",
@@ -1499,7 +1601,7 @@
         "step": {
           "init": {
             "title": "Verificare di nuovo Herald su {name}?",
-            "description": "Herald su {name} non risponde da 15 minuti a TV accesa. Invia per ricontrollare. Con aggiornamenti ADB e riavvio attivi, Home Assistant chiederà anche il riavvio. Se non risponde, apri Herald sulla TV per riprendere la ricezione. Se necessario scegli Configurazione → Avvia ricezione. Cerca il motivo in Stato → Ultimo arresto.",
+            "description": "Herald su {name} non risponde da 15 minuti a TV accesa. Invia per ricontrollare. Con aggiornamenti ADB e riavvio attivi, Home Assistant chiederà anche il riavvio. Se non risponde, apri Herald sulla TV per riprendere la ricezione. Se necessario scegli Configurazione → Avvia la ricezione. Cerca il motivo in Stato → Ultimo arresto.",
             "data": {
               "disable_offline_warnings": "Disattiva gli avvisi offline per questa TV"
             },
@@ -1523,7 +1625,7 @@
         "step": {
           "init": {
             "title": "Verificare di nuovo Herald su {name}?",
-            "description": "Herald su {name} non risponde da 15 minuti a TV accesa. Invia per ricontrollare. Ancora nessuna risposta? Apri Herald sulla TV o scegli Automatic TV updates → Refresh status in Herald webOS Installer. Per avviare Herald a ogni accensione della TV, aggiungi il blueprint «Start Herald when an LG TV turns on». Controlla che Developer Mode non sia scaduto.",
+            "description": "Herald su {name} non risponde da 15 minuti a TV accesa. Invia per ricontrollare. Ancora nessuna risposta? Apri Herald sulla TV o scegli Automatic TV updates → Refresh status in Herald webOS Installer. Per avviare Herald a ogni accensione della TV, configurala nell’integrazione LG webOS TV di Home Assistant e controlla **Impostazioni TV → Avvia Herald su LG**. Controlla che Developer Mode non sia scaduto.",
             "data": {
               "disable_offline_warnings": "Disattiva gli avvisi offline per questa TV"
             },

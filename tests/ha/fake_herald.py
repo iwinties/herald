@@ -9,10 +9,11 @@ import shutil
 import ssl
 import tempfile
 import time
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import base64
@@ -118,6 +119,25 @@ def tls_identity():
     )
 
 
+def tile_media_error(chip):
+    """The field a TV refuses in a chip's picture or graph, or None."""
+    if chip.get("picture") is not None:
+        picture = chip["picture"]
+        if (not isinstance(picture, dict) or set(picture) - {"key", "fit", "shape"}
+                or not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,63}", str(picture.get("key") or ""))
+                or picture.get("fit", "icon") not in ("icon", "background")
+                or picture.get("shape", "circle") not in ("circle", "rounded", "square")):
+            return "picture"
+    if chip.get("graph") is not None:
+        graph = chip["graph"]
+        points = graph.get("points") if isinstance(graph, dict) and set(graph) == {"points"} else None
+        if (not isinstance(points, list) or not 2 <= len(points) <= 48
+                or any(p is not None and (type(p) is not int or not 0 <= p <= 1000) for p in points)
+                or sum(p is not None for p in points) < 2):
+            return "graph"
+    return None
+
+
 class FakeHerald:
     def __init__(self, name, *, plain=False, identity=None):
         self.name = name
@@ -138,6 +158,7 @@ class FakeHerald:
         self.drops = set()
         self.delays = {}
         self.cards = {}
+        self.remote_key_labels = {}
         self.motion = {}
         self.chips = {}
         self.images = {}
@@ -247,6 +268,9 @@ class FakeHerald:
             "live_text_v1": True,
             "chip_alt_v1": True,
             "chip_lit_v1": True,
+            "chip_picture_v1": True,
+            "chip_graph_v1": True,
+            "chip_grid_rows_v1": True,
             "tv_state_v1": True,
             "tv_control_v1": True,
             "remote_pairing_v1": not plain,
@@ -456,6 +480,7 @@ class FakeHerald:
             "remote_keys": {"GET", "PUT"},
             "remote_keys/learn": {"POST"},
             "remote_keys/pause": {"PUT"},
+            "remote_keys/labels": {"GET", "PUT"},
             "tv/apps": {"GET"},
             "tv/artwork": {"GET"},
             "tv/launch": {"POST"},
@@ -519,6 +544,14 @@ class FakeHerald:
 
         if isinstance(body, dict) and method in ("POST", "PUT"):
             # The receiver never resolves display names for these requests.
+            chips = [body] if path.startswith("chips/") else body.get("chips") if path in ("chips", "panels/active") else []
+            for chip in chips or []:
+                if field := tile_media_error(chip):
+                    return fail(400, f"bad chip {field}")
+                if any(chip.get(f) is not None and self.flags.get(f"chip_{f}_v1") is not True for f in ("picture", "graph")):
+                    return fail(400, "bad json")
+                if (chip.get("picture") or chip.get("graph")) and not self.flags.get("pro"):
+                    return fail(402, "Herald Pro required for tile pictures and graphs")
             ref = None
             if path in ("cards", "monitors") or path.startswith("chips/"):
                 ref = body.get("look")
@@ -724,6 +757,20 @@ class FakeHerald:
                 learning=False,
                 pro_required=pro_required,
             )
+        if path == "remote_keys/labels":
+            if not (self.flags.get("remote_keys_v1") and self.flags.get("remote_key_labels_v1")):
+                return fail(404, "not available")
+            if method == "PUT":
+                rows = body.get("labels") if isinstance(body, dict) and set(body) == {"labels"} else None
+                if not isinstance(rows, dict) or len(rows) > 16 or not all(
+                    re.fullmatch(r"[a-z0-9_]{1,32}", key) and isinstance(texts, dict) and texts
+                    and set(texts) <= {"press", "hold", "double"}
+                    and all(isinstance(t, str) and t.strip() and len(t) <= 60 and t.isprintable() for t in texts.values())
+                    for key, texts in rows.items()
+                ):
+                    return fail(400, "bad remote key")
+                self.remote_key_labels = deepcopy(rows)
+            return ok(labels=deepcopy(self.remote_key_labels))
         if path == "remote_keys/pause" and method == "PUT":
             shortcut = self.flags.get("remote_shortcut", {})
             if not self.flags.get("remote_keys_v1") or "paused" not in shortcut:
@@ -960,7 +1007,7 @@ class FakeHerald:
                 pos_map_keys = (
                     "chip_layouts", "chip_docks", "chip_dock_titles",
                     "chip_dock_clocks", "chip_dock_colors", "chip_dock_opacities",
-                    "chip_dock_transitions",
+                    "chip_dock_transitions", "chip_grid_rows",
                 )
                 if replace_full and "display" not in patch:
                     disp = self.settings.setdefault("display", {})
@@ -1321,7 +1368,9 @@ async def fixture_entry(hass, domain):
 
 
 @asynccontextmanager
-async def environment(root, *, cast=False, port=18123):
+async def environment(root, *, cast=False, port=18123, config=None):
+    from unittest.mock import patch
+
     from homeassistant import bootstrap, loader
     from homeassistant.core import HomeAssistant
 
@@ -1344,6 +1393,7 @@ async def environment(root, *, cast=False, port=18123):
     hass.config.skip_pip = True
     loader.async_setup(hass)
     config = {
+        **(config or {}),
         "homeassistant": {
             "time_zone": "UTC",
             "internal_url": f"http://127.0.0.1:{port}",
@@ -1355,7 +1405,11 @@ async def environment(root, *, cast=False, port=18123):
         "herald": {},
     }
     try:
-        assert await bootstrap.async_from_config_dict(config, hass) is hass
+        # From 2026.12 Home Assistant's own marketplace looks online at every start. Without a network that
+        # holds async_block_till_done for 15 s, as long as a kept press stays valid. Herald never uses it.
+        with patch.object(bootstrap, "DEFAULT_INTEGRATIONS",
+                          bootstrap.DEFAULT_INTEGRATIONS - {"marketplace"}):
+            assert await bootstrap.async_from_config_dict(config, hass) is hass
         await hass.async_start()
         for component in fixtures:
             if not hass.config_entries.async_entries(component):
@@ -1393,20 +1447,51 @@ async def action(hass, service, **data):
     )
 
 
-async def until(condition, timeout=10):
+async def until(condition, timeout=60):
+    """Wait for something that will happen; the limit only decides how late a real failure is reported."""
     async with asyncio.timeout(timeout):
         while not condition():
             await asyncio.sleep(0.02)
 
 
-def run(exercise, *, cast=False):
+@contextmanager
+def away(box, *, listed=True):
+    """A TV that keeps Home Assistant waiting until the test opens the gate. It then fails, or answers when `back`.
+
+    listed: Home Assistant already shows it as unavailable. Otherwise the TV has only just gone.
+    """
+    from unittest.mock import patch
+
+    from custom_components.herald.client import ApiError
+
+    real = box.request
+    gate = SimpleNamespace(open=asyncio.Event(), back=False, pending=0)
+
+    async def request(method, path, *args, **kwargs):
+        if path == "events":
+            return await real(method, path, *args, **kwargs)
+        gate.pending += 1
+        try:
+            await gate.open.wait()
+        finally:
+            gate.pending -= 1
+        if not gate.back:
+            raise ApiError(error="connection timed out")
+        return await real(method, path, *args, **kwargs)
+
+    with patch.object(box, "request", request), patch.object(box, "last_update_success", not listed):
+        yield gate
+
+
+def run(exercise, *, cast=False, config=None):
+    """Run a test with two TVs. `config` adds integrations that Home Assistant only accepts at startup."""
     async def main(root):
         boxes = [await FakeHerald(n).start() for n in ("East", "West")]
         try:
             async with AsyncExitStack() as stack:
 
                 async def start_hass():
-                    return await stack.enter_async_context(environment(root, cast=cast))
+                    return await stack.enter_async_context(environment(root, cast=cast, config=config))
 
                 hass = await start_hass()
                 if cast:

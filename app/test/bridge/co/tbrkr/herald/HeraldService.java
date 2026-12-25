@@ -4,13 +4,15 @@ import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Test double of HeraldService for the JVM bridge tests (tools/build.sh): the members
- * RemoteBridgeHost uses, with the real key set and Pro filter (RemoteKeys.active) and a real
- * EventLog. Never compiled into an APK. PLAN-20261215-remote-keys-addon review fixes.
+ * RemoteBridgeHost and MqttLink use, with the real key set and Pro filter (RemoteKeys.active) and a
+ * real EventLog. Never compiled into an APK. PLAN-20261215-remote-keys-addon review fixes.
  */
 public final class HeraldService {
+    static final String VERSION = "test";
     private static volatile HeraldService instance;
 
     static HeraldService instance() { return instance; }
@@ -95,4 +97,14 @@ public final class HeraldService {
     }
 
     EventLog events() { return events; }
+
+    private final Settings settings = new Settings("Test TV", null, json -> {}, events);
+
+    Settings settings() { return settings; }
+
+    String mqttState() { return "{\"screen_on\":true}"; }
+
+    long quietSeconds() { return 0; }
+
+    Map<String, Object> command(String name, byte[] payload) { return Json.fields("cmd", name, "ok", true, "error", null); }
 }

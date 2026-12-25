@@ -22,6 +22,7 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 
 /**
  * The box of a web card: its page, or one line saying why there is none. A rebuilt card (new Look, font, stack
@@ -36,9 +37,12 @@ final class WebPage extends FrameLayout {
     private WebView page;
     private TextView note;
     private String line = WebRules.message("paused", 0, "");
-    private Runnable onHeight;
+    private Runnable onChange;
+    private BooleanSupplier onStop;
     private int height;
     private boolean live, failed, expanded;
+    /** What the page said about its background last, and whether the card was told that such a page is on the screen. */
+    private boolean seeThrough, clear;
     /** Where the box is or is going; first until a page has settled; leaving while it goes on from here to the next. */
     private volatile String site;
     private volatile boolean first;
@@ -60,8 +64,11 @@ final class WebPage extends FrameLayout {
         this.screenHeight = screenHeight;
     }
 
-    /** Puts the box in a card, with that card's own text view for the line. Returns the height it needs. */
-    int enter(Map<String, Object> web, TextView line, Runnable heightChanged) {
+    /**
+     * Puts the box in a card, with that card's own text view for the line. Returns the height it needs. changed runs when
+     * that height or {@link #clear()} is another one.
+     */
+    int enter(Map<String, Object> web, TextView line, Runnable changed) {
         if (note != null) removeView(note);
         note = line;
         note.setGravity(Gravity.CENTER);
@@ -69,7 +76,7 @@ final class WebPage extends FrameLayout {
         note.setPadding(edge, edge, edge, edge);
         addView(note, new LayoutParams(-1, -1));
         say(this.line);
-        onHeight = heightChanged;
+        onChange = changed;
         if (!autoHeight || height == 0) height = WebRules.startHeight((int) web.get("height"), screenHeight);
         return height;
     }
@@ -78,8 +85,17 @@ final class WebPage extends FrameLayout {
 
     boolean failed() { return failed; }
 
-    /** Only one page is live at a time, to protect boxes with little memory. */
-    void live(boolean on) {
+    /** The page is on the screen and says itself that it is see-through. */
+    boolean clear() { return clear; }
+
+    boolean live() { return live && page != null && !failed; }
+
+    /**
+     * Only a few pages are live at a time, to protect boxes with little memory. All of them run in one browser process, so
+     * when it is gone stopped decides: true says that the page is closed and opened from outside, false that it just stopped.
+     */
+    void live(boolean on, BooleanSupplier stopped) {
+        onStop = stopped;
         if (live == on) return;
         live = on;
         if (on) load();
@@ -101,6 +117,14 @@ final class WebPage extends FrameLayout {
         note.setVisibility(text.isEmpty() ? GONE : VISIBLE);
         // Not INVISIBLE: the page would think nobody looks at it and hold back its first picture.
         if (page != null) page.setAlpha(text.isEmpty() ? 1f : 0f);
+        tell();
+    }
+
+    private void tell() {
+        boolean now = seeThrough && line.isEmpty();
+        if (now == clear) return;
+        clear = now;
+        if (onChange != null) onChange.run();
     }
 
     private void fail(String result, int status, String address) {
@@ -115,7 +139,7 @@ final class WebPage extends FrameLayout {
         site = here = url;
         hereSince = 0;
         first = true;
-        failed = leaving = false;
+        failed = leaving = seeThrough = false;
         say(WebRules.message("loading", 0, ""));
         WebView view;
         try { view = new WebView(getContext()); }
@@ -250,14 +274,14 @@ final class WebPage extends FrameLayout {
         }
 
         @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
-            if (page == view) fail("crashed", 0, site);
+            if (page == view && (onStop == null || !onStop.getAsBoolean())) fail("crashed", 0, site);
             return true;
         }
     }
 
     private void measureSoon() {
         main.removeCallbacks(measure);
-        if (autoHeight && page != null) for (int ms : WebRules.MEASURE_AT_MS) main.postDelayed(measure, ms);
+        if (page != null) for (int ms : WebRules.MEASURE_AT_MS) main.postDelayed(measure, ms);
     }
 
     private final Runnable measure = this::measure;
@@ -265,6 +289,12 @@ final class WebPage extends FrameLayout {
     private void measure() {
         WebView view = page;
         if (view == null || expanded || !line.isEmpty()) return;
+        view.evaluateJavascript(WebRules.SEE_THROUGH_SCRIPT, raw -> {
+            if (page != view || !line.isEmpty()) return;
+            seeThrough = "1".equals(raw);
+            tell();
+        });
+        if (!autoHeight) return;
         view.evaluateJavascript(WebRules.HEIGHT_SCRIPT, raw -> {
             if (page != view || expanded || raw == null) return;
             double css;
@@ -274,7 +304,7 @@ final class WebPage extends FrameLayout {
             int next = WebRules.measuredHeight(css, shown > 0 ? shown : scale, screenHeight, height);
             if (next == height) return;
             height = next;
-            onHeight.run();
+            onChange.run();
         });
     }
 

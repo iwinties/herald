@@ -332,6 +332,7 @@ final class Api {
                 status.put("animated_gif_v1", backend.animatedGifSupported());
                 status.put("web_cards_v2", true);
                 status.put("webview_available", backend.webViewAvailable());
+                status.put("web_pages", backend.webPages());
                 status.put("focus_ring_v1", true);
                 status.put("button_border_v1", true);
                 status.put("card_width_v1", true);
@@ -339,7 +340,13 @@ final class Api {
                 status.put("screen_wake_v1", backend.canWake());
                 status.put("chip_alt_v1", true);
                 status.put("chip_lit_v1", true);
-                if (backend.remoteKeysSupported()) status.put("remote_keys_v1", true);
+                status.put("chip_picture_v1", true);
+                status.put("chip_graph_v1", true);
+                status.put("chip_grid_rows_v1", true);
+                if (backend.remoteKeysSupported()) {
+                    status.put("remote_keys_v1", true);
+                    status.put("remote_key_labels_v1", true);
+                }
                 status.put("tv_state_v1", backend.tvStateSupported());
                 status.put("tv_control_v1", true);
                 status.put("remote_pairing_v1", true);
@@ -402,11 +409,10 @@ final class Api {
                 try {
                     AnnounceSpec announcement = new AnnounceSpec(spoken, settings);
                     if (announcement.card != null) {
+                        announcement.card.owner = client.opaqueId();
                         settings.enforceCard(announcement.card);
                     }
                     if (announcement.card != null && !cameras.keys.isEmpty()) announcement.cameras = cameras;
-                    String silence = cards.audioSilenceReason(announcement.urgent);
-                    if (silence != null) throw new Failure(409, silence);
                     return backend.announce(announcement);
                 } finally { cards.settle(cameras); }
             case "/v1/stop":
@@ -426,6 +432,11 @@ final class Api {
                 boolean paused = (boolean) pause.get("paused");
                 backend.pauseRemoteKeys(paused);
                 return Json.fields("ok", true, "paused", paused);
+            case "/v1/remote_keys/labels":
+                remoteKeysAvailable();
+                if ("GET".equals(req.method)) return withOk(backend.remoteKeyLabels());
+                method(req, "PUT");
+                return withOk(backend.putRemoteKeyLabels(body(req, in)));
             case "/v1/remote_keys/learn":
                 remoteKeysAvailable();
                 method(req, "POST");

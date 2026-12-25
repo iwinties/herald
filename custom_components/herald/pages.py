@@ -9,6 +9,7 @@ import asyncio
 import json
 import logging
 import time
+from contextlib import suppress
 from hashlib import sha256
 from secrets import token_hex
 
@@ -443,11 +444,9 @@ async def async_forget(hass, entry):
     data = entry.data or {}
     if slots and data.get("host") and data.get("port") and data.get("token"):
         client = HeraldClient(hass, data["host"], data["port"], data["token"], data.get("cert_sha256"))
-        try:
-            for slot in sorted(slots):
+        for slot in sorted(slots):
+            with suppress(ApiError):
                 await client.request("DELETE", "cards/" + card_id(slot))
-        except ApiError:
-            pass
     await store.async_remove()
 
 

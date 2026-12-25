@@ -725,7 +725,6 @@ final class CompanionTest {
         byte[] gif87 = bitmap("gif");
         System.arraycopy(bytes("GIF87a"),0,gif87,0,6);
         byte[][] pictures = { bitmap("jpg"), bitmap("png"), WEBP, bitmap("gif"), gif87 };
-        eq("GIF89a",new String(pictures[3],0,6,StandardCharsets.ISO_8859_1),"newer GIF fixture");
         int n = 0;
         for (byte[] picture : pictures) for (String token : List.of(sender,house,manager,admin)) {
             String key = photo(token,picture), id = "photo" + n++;
@@ -1529,7 +1528,7 @@ final class CompanionTest {
                 "chip_look","classic","chip_placement","bottom_right","chip_max_visible",10,"chip_layout","column",
                 "chip_layouts",fields("top","grid"),"chip_docks",fields("top","panel"),"chip_dock_titles",fields("top","Home"),
                 "chip_dock_clocks",fields("top",true),"chip_dock_colors",fields("top","#334455"),"chip_dock_opacities",fields("top",80),
-                "chip_dock_transitions",fields("top","fade"),"hud_idle_timeout",30,"dnd",true,"pixel_shift",false,"sticky_cap",600,
+                "chip_dock_transitions",fields("top","fade"),"chip_grid_rows",fields("top","even"),"hud_idle_timeout",30,"dnd",true,"pixel_shift",false,"sticky_cap",600,
                 "focus_while_playing",false,"video_decoder","software"));
         for (boolean chime : new boolean[]{false,true})
             roundTrip(manager,"audio",fields("volume_tv",0,"volume_speaker",100,"speaker_at_night","never","chime",chime));

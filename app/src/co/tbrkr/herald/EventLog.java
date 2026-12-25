@@ -20,6 +20,7 @@ final class EventLog {
     private final Deque<Object> owners = new ArrayDeque<>();
     private long seq;
     private int waiters;
+    private Runnable added = () -> {};
 
     EventLog(LongSupplier clock, SecureRandom random) {
         this.clock = clock;
@@ -27,6 +28,12 @@ final class EventLog {
     }
 
     synchronized long latest() { return seq; }
+
+    /**
+     * One listener, told after every new event on the adding thread (often the main one), under this lock and any
+     * the caller holds. It may only post to another thread, never publish or wait.
+     */
+    synchronized void onAdded(Runnable listener) { added = listener; }
 
     void add(String type, Map<String, Object> fields) { add(type, fields, null); }
 
@@ -42,6 +49,7 @@ final class EventLog {
         ring.addLast(java.util.Collections.unmodifiableMap(event));
         owners.addLast(owner == null ? NONE : owner);
         notifyAll();
+        added.run();
     }
 
     private static final Object NONE = new Object();

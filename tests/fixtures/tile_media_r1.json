@@ -1,0 +1,58 @@
+{
+  "graph_top": 0.7,
+  "mode": [
+    {"in": {"variant": "square", "compact": false, "sculpted": false, "fit": "icon"}, "out": "icon"},
+    {"in": {"variant": "square", "compact": false, "sculpted": false, "fit": "background"}, "out": "background"},
+    {"in": {"variant": "tile", "compact": false, "sculpted": false, "fit": "icon"}, "out": "icon"},
+    {"in": {"variant": "tile", "compact": false, "sculpted": false, "fit": "background"}, "out": "background"},
+    {"in": {"variant": "quick_control", "compact": false, "sculpted": false, "fit": "icon"}, "out": "icon"},
+    {"in": {"variant": "quick_control", "compact": false, "sculpted": false, "fit": "background"}, "out": "background"},
+    {"in": {"variant": "icon", "compact": false, "sculpted": false, "fit": "icon"}, "out": "icon"},
+    {"in": {"variant": "icon", "compact": false, "sculpted": false, "fit": "background"}, "out": "icon"},
+    {"in": {"variant": "chip", "compact": false, "sculpted": false, "fit": "icon"}, "out": "icon"},
+    {"in": {"variant": "chip", "compact": false, "sculpted": false, "fit": "background"}, "out": "icon"},
+    {"in": {"variant": "compact", "compact": false, "sculpted": false, "fit": "icon"}, "out": "icon"},
+    {"in": {"variant": "compact", "compact": false, "sculpted": false, "fit": "background"}, "out": "icon"},
+    {"in": {"variant": "quick_control", "compact": true, "sculpted": false, "fit": "background"}, "out": "icon"},
+    {"in": {"variant": "quick_control", "compact": false, "sculpted": true, "fit": "background"}, "out": "icon"},
+    {"in": {"variant": "square", "compact": false, "sculpted": true, "fit": "background"}, "out": "icon"}
+  ],
+  "side": [
+    {"in": {"variant": "square", "compact": false, "sculpted": false, "icon": 23, "height": 138}, "out": 37},
+    {"in": {"variant": "tile", "compact": false, "sculpted": false, "icon": 24, "height": 84}, "out": 38},
+    {"in": {"variant": "quick_control", "compact": false, "sculpted": false, "icon": 29, "height": 160}, "out": 46},
+    {"in": {"variant": "quick_control", "compact": false, "sculpted": false, "icon": 28, "height": 121}, "out": 38},
+    {"in": {"variant": "quick_control", "compact": true, "sculpted": false, "icon": 25, "height": 63}, "out": 31},
+    {"in": {"variant": "icon", "compact": false, "sculpted": false, "icon": 30, "height": 54}, "out": 38},
+    {"in": {"variant": "chip", "compact": false, "sculpted": false, "icon": 24, "height": 46}, "out": 30},
+    {"in": {"variant": "quick_control", "compact": false, "sculpted": true, "icon": 26, "height": 76}, "out": 31},
+    {"in": {"variant": "chip", "compact": false, "sculpted": false, "icon": 0, "height": 1}, "out": 1}
+  ],
+  "radius": [
+    {"in": {"shape": "circle", "side": 40}, "out": 20.0},
+    {"in": {"shape": "rounded", "side": 40}, "out": 11.2},
+    {"in": {"shape": "square", "side": 40}, "out": 0.0}
+  ],
+  "graph": [
+    {"in": {"variant": "square", "compact": false, "sculpted": false, "meter": false}, "out": true},
+    {"in": {"variant": "tile", "compact": false, "sculpted": false, "meter": false}, "out": true},
+    {"in": {"variant": "quick_control", "compact": false, "sculpted": false, "meter": false}, "out": true},
+    {"in": {"variant": "icon", "compact": false, "sculpted": false, "meter": false}, "out": false},
+    {"in": {"variant": "chip", "compact": false, "sculpted": false, "meter": false}, "out": false},
+    {"in": {"variant": "compact", "compact": false, "sculpted": false, "meter": false}, "out": false},
+    {"in": {"variant": "quick_control", "compact": true, "sculpted": false, "meter": false}, "out": false},
+    {"in": {"variant": "tile", "compact": false, "sculpted": true, "meter": false}, "out": false},
+    {"in": {"variant": "quick_control", "compact": false, "sculpted": false, "meter": true}, "out": false}
+  ],
+  "runs": [
+    {"in": {"points": [0, 250, 500, 750, 1000], "width": 207, "height": 160}, "out": [[[0.0, 147.2], [51.75, 138.4], [103.5, 129.6], [155.25, 120.8], [207.0, 112.0]]]},
+    {"in": {"points": [null, 100, 900, null, 300, 400, null], "width": 207, "height": 160}, "out": [[[34.5, 143.68], [69.0, 115.52]], [[138.0, 136.64], [172.5, 133.12]]]},
+    {"in": {"points": [0, 1000, null, 500, null, 250, 750], "width": 207, "height": 160}, "out": [[[0.0, 147.2], [34.5, 112.0]], [[103.5, 129.6]], [[172.5, 138.4], [207.0, 120.8]]]},
+    {"in": {"points": [0, 379, 758, 136, 515, 894, 272, 651, 29, 408, 787, 165, 544, 923, 301, 680, 58, 437, 816, 194, 573, 952, 330, 709, 87, 466, 845, 223, 602, 981, 359, 738, 116, 495, 874, 252, 631, 9, 388, 767, 145, 524, 903, 281, 660, 38, 417, 796], "width": 207, "height": 160}, "out": [[[0.0, 147.2], [4.4, 133.86], [8.81, 120.52], [13.21, 142.41], [17.62, 129.07], [22.02, 115.73], [26.43, 137.63], [30.83, 124.28], [35.23, 146.18], [39.64, 132.84], [44.04, 119.5], [48.45, 141.39], [52.85, 128.05], [57.26, 114.71], [61.66, 136.6], [66.06, 123.26], [70.47, 145.16], [74.87, 131.82], [79.28, 118.48], [83.68, 140.37], [88.09, 127.03], [92.49, 113.69], [96.89, 135.58], [101.3, 122.24], [105.7, 144.14], [110.11, 130.8], [114.51, 117.46], [118.91, 139.35], [123.32, 126.01], [127.72, 112.67], [132.13, 134.56], [136.53, 121.22], [140.94, 143.12], [145.34, 129.78], [149.74, 116.44], [154.15, 138.33], [158.55, 124.99], [162.96, 146.88], [167.36, 133.54], [171.77, 120.2], [176.17, 142.1], [180.57, 128.76], [184.98, 115.41], [189.38, 137.31], [193.79, 123.97], [198.19, 145.86], [202.6, 132.52], [207.0, 119.18]]]}
+  ],
+  "line": [
+    {"in": {"height": 720}, "out": 2.0},
+    {"in": {"height": 1080}, "out": 2.376},
+    {"in": {"height": 2160}, "out": 4.752}
+  ]
+}

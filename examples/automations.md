@@ -63,7 +63,7 @@ actions:
 mode: queued
 ```
 
-**Companion automation.** Test with a private notification in Home Assistant. The camera stays open. **Dismiss** comes before the reply. TVs with room for **Expand** show it first. On TV 0.8.0 a blue arrow marks the press and a green check means HA reached the confirmation step. The conditions check the originating TV and that Herald offered this control. Keep the two IDs and the TV consistent across both automations.
+**Companion automation.** Test with a private notification in Home Assistant. The camera stays open. **Dismiss** comes before the reply. TVs with room for **Expand** show it first. A blue arrow marks the press and a green check means HA reached the confirmation step. The conditions check the originating TV and that Herald offered this control. Keep the two IDs and the TV consistent across both automations.
 
 ```yaml
 alias: Respond to the front door from the living room TV

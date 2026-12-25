@@ -230,7 +230,7 @@
     },
     "select_quick_controls_panel": {
       "name": "Paneel voor snelle bediening kiezen",
-      "description": "Wissel op de gekozen tv’s van bedieningspaneel. Kies de tv’s expliciet en geef de ID van een opgeslagen paneel op.",
+      "description": "Wissel met Herald Pro op de gekozen tv’s van bedieningspaneel. Kies de tv’s expliciet en geef de ID van een opgeslagen paneel op. De keuze blijft gelden tot de kijkmodus verandert.",
       "fields": {
         "device_id": {
           "name": "Tv’s"
@@ -316,7 +316,7 @@
     "pro_saved": "Huishoudlicentie opgeslagen. Deze wordt gesynchroniseerd zodra je een tv koppelt.",
     "pro_empty": "Nog geen tv’s gekoppeld.",
     "pro_play": "Open Herald op een tv met Google Play en kies Herald Pro om een aankoop te doen of te herstellen. Home Assistant deelt een bestaande offline huishoudlicentie met je gekoppelde tv’s.",
-    "pro_purchase": "[Koop Herald Supporter (eenmalig $19,99, inclusief Herald Complete voor mobiel) of TV Pro (eenmalig $5,99)]({url})",
+    "pro_purchase": "[Koop Herald Supporter (eenmalig 19,99 USD, inclusief Herald Complete voor mobiel) of TV Pro (eenmalig 5,99 USD)]({url})",
     "pro_web": "Ontgrendel alle gekoppelde tv’s offline. Kies {purchase} en plak hieronder je gekopieerde HRLD1-huishoudlicentie. Of kies op een tv met de GitHub-versie Herald Pro → Activeren via telefoon. Home Assistant deelt de licentie met je gekoppelde tv’s.",
     "pro_import_play": "Activeer Herald Pro op de tv en kies **Deze tv opnieuw controleren**.",
     "pro_import_web": "Kies {purchase} en dan hieronder **Herald Pro** om je gekopieerde HRLD1-huishoudlicentie te plakken.",
@@ -409,7 +409,7 @@
           "host": "Tv-adres",
           "port": "Poort"
         },
-        "description": "Open Herald op de tv en laat de app open. Het adres staat onder Instellen (Android TV en Fire TV) of Instellingen (LG en Samsung). Vul het hier in. Voer op het volgende scherm de zescijferige code van de tv in.",
+        "description": "Open Herald op de tv en laat de app open. Het adres staat onder Instellen (Android TV en Fire TV) of Settings (LG en Samsung). Vul het hier in. Voer op het volgende scherm de zescijferige code van de tv in.",
         "data_description": {
           "port": "Meestal 7979. Op de tv staat dit achter het adres."
         },
@@ -428,7 +428,7 @@
       },
       "confirm": {
         "title": "{name} koppelen",
-        "description": "Zet de tv op {host} aan en kies **Volgende**. Vul hier de zescijferige code van de tv in.",
+        "description": "Zet de tv op {host} aan en kies **Volgende**. De tv toont een zescijferige code die je daarna kunt invoeren.",
         "sections": {
           "one_time_secret": {
             "name": "Ik heb een eenmalige koppelsleutel",
@@ -476,7 +476,7 @@
     },
     "abort": {
       "wrong_device": "Dit is een andere tv dan de tv die je hebt gekoppeld.",
-      "already_configured": "Al ingesteld. Kijk onder Instellingen → Apparaten en diensten → Herald. Wil je deze tv helemaal opnieuw koppelen? Verwijder hem daar eerst.",
+      "already_configured": "Al ingesteld. Kijk onder Instellingen → Apparaten & diensten → Herald. Wil je deze tv helemaal opnieuw koppelen? Verwijder hem daar eerst.",
       "unsupported_box": "Deze tv heeft Herald API 2 en een geldige certificaatvingerafdruk nodig.",
       "invalid_discovery": "De gevonden tv kon niet worden geverifieerd. Voeg hem toe via het adres.",
       "reauth_successful": "Koppeling vernieuwd"
@@ -499,6 +499,7 @@
           "camera_test": "Camera testen",
           "quick_controls": "Snelle bediening",
           "quick_controls_labels": "Namen voor snelle bediening",
+          "quick_controls_tiles": "Tegel bewerken",
           "quick_controls_panels": "Opgeslagen panelen",
           "camera_tours": "Camerarondes",
           "studio": "Design Studio",
@@ -513,6 +514,7 @@
           "camera_test": "Probeer een voorbeeld van 12 seconden zonder geluid.",
           "quick_controls": "Kies knoppen en stel de indeling in.",
           "quick_controls_labels": "Hernoem knoppen alleen op deze tv.",
+          "quick_controls_tiles": "Wijzig één tegel: naam, pictogrammen, afbeelding, grafiek, kleuren, bevestiging en wat OK doet.",
           "quick_controls_panels": "Bewaar en koppel bedieningspanelen of wissel van paneel.",
           "camera_tours": "Maak en beheer opgeslagen camerarondes.",
           "studio": "Kopieer YAML of importeer een ontwerp.",
@@ -528,7 +530,7 @@
           "remote_keys": "Afstandsbediening",
           "tv_control": "Volume en dempen",
           "adb_updates": "Tv-app bijwerken (ADB)",
-          "adb_recovery": "Snelkoppelingen herstellen (ADB)",
+          "adb_recovery": "Sneltoets herstellen (ADB)",
           "init": "Terug naar Herald",
           "adb_remote": "Afstandsbedieningsknoppen (ADB)",
           "webos_playback": "Cameraweergave (webOS)",
@@ -542,7 +544,7 @@
           "tv_control": "Sta bediening via Home Assistant toe.",
           "adb_updates": "Stel updates en herstel in.",
           "adb_recovery": "Schakel afstandsbedieningsknoppen opnieuw in via ADB.",
-          "adb_remote": "Voer automatiseringen uit naast de gewone tv-acties.",
+          "adb_remote": "Voer tegels, acties of automatiseringen uit naast de gewone tv-acties.",
           "webos_playback": "Kies Automatisch, Huidige weergave beschermen of Voorkeur voor beeldkwaliteit.",
           "pages": "Houd een webpagina op het scherm (Pro).",
           "tv_power": "Zet de tv aan voor een kaart en daarna weer uit.",
@@ -629,7 +631,7 @@
       "night": {
         "title": "Nachturen",
         "data": {
-          "night_start": "Starten",
+          "night_start": "Begin",
           "night_end": "Einde",
           "speaker_at_night": "’s Nachts afspelen"
         }
@@ -656,7 +658,7 @@
       "camera_test": {
         "title": "Camera testen",
         "submit": "Cameratest starten",
-        "description": "Probeer Automatisch voor een stil voorbeeld van 12 seconden op **{tv}**. Bij Ondersteunde routes vergelijken wordt elke optie zes seconden getest, ook video. Kijk naar de tv terwijl er een programma speelt. Je instellingen blijven gelijk.",
+        "description": "Probeer Automatisch voor een stil voorbeeld van 12 seconden op **{tv}**. Als je ‘Compare supported routes’ ziet, wordt elke optie zes seconden getest, ook video. Kijk naar de tv terwijl er een programma speelt. Je instellingen blijven gelijk.",
         "data": {
           "camera": "Camera",
           "route": "Weergave voor deze test",
@@ -731,6 +733,15 @@
           "key": "Toets"
         }
       },
+      "remote_keys_actions": {
+        "title": "Kies wat de toets doet",
+        "description": "Een tegel van Snelle bediening doet wat OK op die tegel doet. Een tegel die om een tweede OK vraagt, zoals ontgrendelen, of waarvan OK een temperatuur instelt, werkt niet vanaf een toets. Een Home Assistant-actie start een script, scène of automatisering, schakelt een lamp, schakelaar, ventilator of schakelaarhelper of drukt op een knop. Een Herald-actie opent een tv-app, start een cameraronde, stelt de kijkmodus in of zet de cameramonitor op de voorgrond op deze tv.",
+        "data": {
+          "press": "Kort indrukken",
+          "hold": "Ingedrukt houden",
+          "double": "Dubbel indrukken"
+        }
+      },
       "tv_control": {
         "title": "Volume en dempen",
         "description": "{edition_note}",
@@ -755,7 +766,7 @@
       },
       "pages": {
         "title": "Vastgezette webpagina’s",
-        "description": "Houd een webpagina op **{name}** in beeld, zoals een klok, een weerkaart of een dashboard. Met Pro kun je maximaal vier pagina’s opslaan.\n\nElke pagina krijgt een schakelaar, een positie en een breedte op de apparaatpagina van de tv. De meeste tv’s tonen één pagina tegelijk. De tv gaat er nooit voor aan.",
+        "description": "Houd een webpagina op **{name}** in beeld, zoals een klok, een weerkaart of een dashboard. Met Pro kun je maximaal vier pagina’s opslaan.\n\nElke pagina krijgt een schakelaar, een positie en een breedte op de apparaatpagina van de tv. Sommige tv’s tonen één pagina tegelijk. De tv gaat er nooit voor aan.",
         "menu_options": {
           "pages_add": "Pagina toevoegen",
           "pages_edit": "Pagina wijzigen",
@@ -857,11 +868,11 @@
         }
       },
       "adb_recovery": {
-        "title": "Snelkoppelingen herstellen (ADB)",
+        "title": "Sneltoets herstellen (ADB)",
         "submit": "Instellingen opslaan",
-        "description": "Android kan de add-on Herald Remote Keys uitschakelen, bijvoorbeeld na een update. Met deze optie kan de reparatie Snelkoppeling staat uit de functie opnieuw inschakelen via lokale ADB. Home Assistant installeert of actualiseert geen apps op deze tv. Google Play houdt Herald bij.\n\nVingerafdruk ADB-sleutel (MD5) · {fingerprint}",
+        "description": "Android kan de add-on Herald Remote Keys uitschakelen, bijvoorbeeld na een update. Met deze optie kan de reparatie Sneltoets staat uit de functie opnieuw inschakelen via lokale ADB. Home Assistant installeert of actualiseert geen apps op deze tv. Google Play houdt Herald bij.\n\nVingerafdruk ADB-sleutel (MD5) · {fingerprint}",
         "data": {
-          "adb_recovery_enabled": "Home Assistant toestaan de snelkoppeling via ADB weer in te schakelen",
+          "adb_recovery_enabled": "Home Assistant toestaan de sneltoets via ADB weer in te schakelen",
           "adb_port": "TCP-poort voor ADB",
           "adb_key_path": "Pad naar de privésleutel voor ADB (laat leeg om /config/.storage/herald_adbkey te maken)"
         },
@@ -959,9 +970,11 @@
               "quick_controls_on_color": "Kleur als ingeschakeld",
               "quick_controls_dock_color": "Achtergrondkleur van paneel",
               "quick_controls_dock_opacity": "Dekking van paneelachtergrond",
-              "quick_controls_transition": "Animatie bij openen en sluiten"
+              "quick_controls_transition": "Animatie bij openen en sluiten",
+              "quick_controls_grid_rows": "Rijen van het raster"
             },
             "data_description": {
+              "quick_controls_grid_rows": "Voor een raster met twee kolommen en alleen kaarten voor snelle bediening. Oudere tv-apps negeren dit.",
               "quick_controls_title": "Voer maximaal 40 tekens in, bijvoorbeeld Woonkamer, of laat dit leeg.",
               "quick_controls_on_color": "Automatisch gebruikt de kleuren van de look en de entiteit. Je kunt ook een voorinstelling kiezen of een hexkleur invoeren.",
               "quick_controls_dock_color": "Laat leeg om de look te gebruiken. Voer voor een eigen kleur #RRGGBB of #AARRGGBB in, met de alfawaarde vooraan."
@@ -988,7 +1001,7 @@
             },
             "data_description": {
               "quick_controls_style": "Gebruik een YAML-mapping om de stijl van de balk, het dock of de infotekst aan te passen.",
-              "quick_controls_overrides": "Optionele YAML-mapping met entity_id als sleutel (ondersteunt name, icon, icon_on, icon_off, icon_animation, tile_size, on_color, show_room_temp, color, look, variant, step, meter_style, meter_color, confirm, confirm_label, tap_service, tap_data, tap_target, tap_label, muted, expanded, camera_look, camera_close_after, preview_camera, crop, style)."
+              "quick_controls_overrides": "Optionele YAML-mapping met entity_id als sleutel (ondersteunt name, icon, icon_on, icon_off, icon_animation, tile_size, on_color, show_room_temp, color, look, variant, step, meter_style, meter_color, confirm, confirm_label, tap_service, tap_data, tap_target, tap_label, muted, expanded, camera_look, camera_close_after, preview_camera, crop, style, picture, graph)."
             }
           }
         },
@@ -998,6 +1011,66 @@
         "title": "Namen voor snelle bediening",
         "description": "Geef elke knop op deze tv een korte naam. Laat het veld leeg om de naam uit Home Assistant te gebruiken.\n\nHuidige namen · {entities}",
         "submit": "Labels opslaan"
+      },
+      "quick_controls_tiles": {
+        "title": "Tegel bewerken",
+        "description": "Kies de tegel van Snelle bediening die je wilt wijzigen. De wijziging geldt voor deze tv.",
+        "data": {
+          "tile": "Tegel"
+        }
+      },
+      "quick_controls_tile": {
+        "title": "{tile} bewerken",
+        "description": "Laat een veld leeg voor de standaardwaarde. Keuzes met (Pro) vereisen Herald Pro. Met Free blijft de tegel zichtbaar, met een Pro-badge, en doet een Pro-actie niets.",
+        "data": {
+          "name": "Naam",
+          "icon": "Pictogram",
+          "icon_on": "Pictogram als ingeschakeld",
+          "icon_off": "Pictogram als uitgeschakeld",
+          "color": "Kleur",
+          "reset_color": "Standaardkleur gebruiken",
+          "on_color": "Kleur als ingeschakeld",
+          "tile_size": "Tegelgrootte",
+          "icon_animation": "Pictogramanimatie",
+          "picture": "Afbeelding",
+          "picture_fit": "Plaats van de afbeelding",
+          "picture_shape": "Vorm van de afbeelding",
+          "graph": "Grafiek",
+          "confirm": "Om een tweede OK vragen",
+          "step": "Pijlstap",
+          "ok_action": "Wat OK doet",
+          "tap_label": "OK-label"
+        },
+        "data_description": {
+          "on_color": "auto, sky, amber, lavender, coral, mint of een kleur zoals #FFB74D.",
+          "picture": "De afbeelding wordt bijgewerkt zolang het paneel open is.",
+          "picture_shape": "Gebruikt in plaats van het icoon. Een achtergrond volgt de tegel.",
+          "graph": "Een dunne lijn achter de waarde. Hiervoor is Recorder in Home Assistant nodig.",
+          "step": "Hoeveel elke druk op een pijl verandert. 0 zet de pijlen uit.",
+          "ok_action": "Een Home Assistant-actie start een script, scène of automatisering, schakelt een lamp, schakelaar, ventilator of schakelaarhelper of drukt op een knop. Een Herald-actie opent een tv-app, start een cameraronde, stelt de kijkmodus in of zet de cameramonitor op de voorgrond op deze tv.",
+          "tap_label": "Op de tv getoond voor OK. Leeg gebruikt de naam van de actie."
+        }
+      },
+      "quick_controls_tile_camera": {
+        "title": "Camera voor de afbeelding",
+        "description": "Kies de camera waarvan deze tegel een momentopname toont.",
+        "data": {
+          "camera": "Camera"
+        }
+      },
+      "quick_controls_tile_url": {
+        "title": "Afbeelding van een URL",
+        "description": "Vul het adres in van een afbeelding die Home Assistant kan openen. Zolang het paneel open is, wordt die elke 15 minuten opnieuw geladen.",
+        "data": {
+          "url": "URL van de afbeelding"
+        }
+      },
+      "quick_controls_tile_action": {
+        "title": "Wat OK doet",
+        "description": "Kies wat OK op deze tegel uitvoert.",
+        "data": {
+          "target": "Actie"
+        }
       },
       "quick_controls_panels": {
         "title": "Opgeslagen panelen",
@@ -1325,7 +1398,7 @@
       },
       "adb_remote": {
         "title": "Afstandsbedieningsknoppen (ADB)",
-        "description": "Gebruik dit alleen op een vertrouwd netwerk. ADB geeft shelltoegang en kan gegevens onversleuteld verzenden. Voor gedetecteerde toetsen maakt Home Assistant gebeurtenisentiteiten aan bij deze tv. Je kunt die in automatiseringen gebruiken. Zonder automatisering openen ze de HUD niet. Android voert de normale toetsactie nog steeds uit. Schakel dit uit om te stoppen.\n\nADB · MD5 · {fingerprint}",
+        "description": "Gebruik dit alleen op een vertrouwd netwerk. ADB geeft shelltoegang en kan gegevens onversleuteld verzenden. Elke gedetecteerde toets krijgt een gebeurtenisentiteit voor automatiseringen. Met Herald Pro kan een toets via **Toetsacties** ook een tegel van Snelle bediening indrukken of een actie uitvoeren. Android voert de normale toetsactie nog steeds uit. Schakel dit uit om te stoppen.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Afstandsbediening volgen via ADB toestaan",
           "port": "TCP-poort voor ADB"
@@ -1333,7 +1406,7 @@
       },
       "adb_remote_setup": {
         "title": "Afstandsbedieningsknoppen (ADB)",
-        "description": "Gebruik dit alleen op een vertrouwd netwerk. ADB geeft shelltoegang en kan gegevens onversleuteld verzenden. Voor gedetecteerde toetsen maakt Home Assistant gebeurtenisentiteiten aan bij deze tv. Je kunt die in automatiseringen gebruiken. Zonder automatisering openen ze de HUD niet. Android voert de normale toetsactie nog steeds uit. Schakel dit uit om te stoppen.\n\nADB · MD5 · {fingerprint}",
+        "description": "Gebruik dit alleen op een vertrouwd netwerk. ADB geeft shelltoegang en kan gegevens onversleuteld verzenden. Elke gedetecteerde toets krijgt een gebeurtenisentiteit voor automatiseringen. Met Herald Pro kan een toets via **Toetsacties** ook een tegel van Snelle bediening indrukken of een actie uitvoeren. Android voert de normale toetsactie nog steeds uit. Schakel dit uit om te stoppen.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Afstandsbediening volgen via ADB toestaan",
           "port": "TCP-poort voor ADB"
@@ -1345,6 +1418,7 @@
         "menu_options": {
           "adb_remote_detect": "Toets detecteren",
           "adb_remote_remove": "Toetsen verwijderen",
+          "adb_remote_actions": "Toetsacties",
           "adb_remote_manual": "Toetsen handmatig kiezen",
           "adb_remote_setup": "Poort en detectie",
           "tv_settings": "Terug naar Tv-instellingen"
@@ -1352,6 +1426,7 @@
         "menu_option_descriptions": {
           "adb_remote_detect": "Druk binnen 20 seconden op een toets van de afstandsbediening.",
           "adb_remote_remove": "Stop het volgen van een of meer opgeslagen toetsen.",
+          "adb_remote_actions": "Voer een tegel of actie uit als een toets wordt ingedrukt of ingedrukt gehouden (Pro).",
           "adb_remote_manual": "Kies uit de gedetecteerde invoermogelijkheden als je niet bij de tv bent.",
           "adb_remote_setup": "Wijzig de ADB-poort of schakel detectie uit."
         }
@@ -1392,6 +1467,29 @@
           "keys": "Toetsen"
         }
       },
+      "adb_remote_actions": {
+        "title": "Toetsacties",
+        "description": "Kies een gevolgde toets. Een ✓ markeert toetsen die al iets uitvoeren.",
+        "data": {
+          "button": "Toets"
+        }
+      },
+      "adb_remote_actions_kinds": {
+        "title": "Wat {button} uitvoert",
+        "description": "Kort indrukken en Ingedrukt houden kunnen elk een tegel van Snelle bediening, een Home Assistant-actie of een Herald-actie uitvoeren (Pro). Android voert de gewone actie van de toets nog steeds uit en de gebeurtenisentiteit wordt nog steeds geactiveerd.",
+        "data": {
+          "press": "Kort indrukken",
+          "hold": "Ingedrukt houden"
+        }
+      },
+      "adb_remote_actions_targets": {
+        "title": "Kies wat {button} uitvoert",
+        "description": "Een tegel van Snelle bediening doet wat OK op die tegel doet. Een tegel die om een tweede OK vraagt, zoals ontgrendelen, of waarvan OK een temperatuur instelt, werkt niet vanaf een toets.",
+        "data": {
+          "press": "Kort indrukken",
+          "hold": "Ingedrukt houden"
+        }
+      },
       "usage_stats": {
         "title": "Anonieme gebruiksstatistieken",
         "description": "Help Herald te verbeteren voor **{name}**. Standaard uit. Als je dit inschakelt, stuurt Home Assistant af en toe de versie, de globale HA-versie, het aantal tv’s (1, 2, 3 of 4+), Free/Pro en de maandelijks gebruikte functies naar herald.tbrkr.co/v1/usage. Entiteits-ID’s, camera-URL’s, licentiesleutels en meldingsteksten worden nooit verzonden.",
@@ -1420,12 +1518,12 @@
       "design_lookup": "Kan dit thema niet openen. Controleer de code en de verbinding of plak de volledige code uit Design Studio.",
       "design_recheck": "De aanpassingsperiode of je Pro-status is gewijzigd. Controleer de import voordat je opnieuw bevestigt.",
       "design_update_detail": "Werk Herald op de tv bij naar 0.8.0 of hoger voor patronen, strepen, achtergrondeffecten of premiumknoppen. Je kunt ook de Free-instellingen in Studio gebruiken.",
-      "design_update_motifs": "Werk Herald op je tv bij voor reliëfmotieven of navigatie in de look. Je kunt ook Use Free settings kiezen in Studio.",
+      "design_update_motifs": "Werk Herald op je tv bij voor reliëfmotieven of navigatie in de look. Je kunt ook ‘Free-instellingen gebruiken’ kiezen in Studio.",
       "design_update_typography": "Werk Herald op je tv bij voor afzonderlijke tekstinstellingen of gebruik de Free-versie van dit ontwerp in Studio.",
-      "design_update_icons": "Werk Herald op je tv bij naar 0.8.0 of hoger voor altijd zichtbare hoekpictogrammen of kies When focused in Studio.",
-      "design_update_stops": "Werk Herald op je tv bij voor eigen kleurpunten in een verloop of kies Reset stops in Studio.",
+      "design_update_icons": "Werk Herald op je tv bij naar 0.8.0 of hoger voor altijd zichtbare hoekpictogrammen of kies ‘Bij focus’ in Studio.",
+      "design_update_stops": "Werk Herald op je tv bij voor eigen kleurpunten in een verloop of kies ‘Punten herstellen’ in Studio.",
       "design_update_look": "Werk Herald op je tv bij voor een exacte kaartbreedte of knopranden, of zet ze in Studio terug op de standaardwaarden.",
-      "design_pro": "Activeer Pro op deze tv of kies Use Free settings in Design Studio.",
+      "design_pro": "Activeer Pro op deze tv of kies ‘Free-instellingen gebruiken’ in Design Studio.",
       "confirm_design": "Controleer de tv en het ontwerp en vink daarna het bevestigingsvakje aan.",
       "design_entities": "Kies voor elke knop een andere ondersteunde entiteit.",
       "design_unavailable": "Kan ontwerp niet toepassen. Controleer de gekoppelde tv, de Herald-versie en de beschikbare ruimte voor looks.",
@@ -1452,6 +1550,10 @@
       "shortcuts_paused": "Sneltoetsen zijn gepauzeerd. Zet Sneltoetsen pauzeren uit op de tv of in Home Assistant en probeer het opnieuw.",
       "learning": "De tv wacht al op een toets. Probeer het zo opnieuw.",
       "tv_unreachable": "Kan Herald niet bereiken. Controleer of je tv aanstaat en Herald berichten ontvangt. Probeer het daarna opnieuw.",
+      "no_tiles": "Voeg eerst tegels toe onder Configureren → Snelle bediening.",
+      "bad_target": "Kies voor elk gebaar een tegel van Snelle bediening of een ondersteunde entiteit.",
+      "tile_action_invalid": "Kies een van de aangeboden acties.",
+      "picture_url_invalid": "Vul een volledig http- of https-adres in, zonder gebruikersnaam of wachtwoord.",
       "page_name": "Gebruik één regel van maximaal 40 tekens.",
       "page_name_taken": "Een andere pagina op deze tv heeft deze naam al.",
       "page_url": "Vul een volledig webadres in dat begint met http of https.",
@@ -1523,7 +1625,7 @@
         "step": {
           "init": {
             "title": "Herald op {name} opnieuw controleren?",
-            "description": "Herald reageert al 15 minuten niet op {name} terwijl de tv aanstaat. Kies Verzenden om opnieuw te controleren. Nog geen reactie? Open Herald op de tv of kies Automatic TV updates → Refresh status in Herald webOS Installer. Voeg de blauwdruk ‘Start Herald when an LG TV turns on’ toe om Herald bij het aanzetten van de tv te starten. Controleer of Developer Mode niet is verlopen.",
+            "description": "Herald reageert al 15 minuten niet op {name} terwijl de tv aanstaat. Kies Verzenden om opnieuw te controleren. Nog geen reactie? Open Herald op de tv of kies Automatic TV updates → Refresh status in Herald webOS Installer. Wil je dat Herald start zodra de tv aangaat? Stel de tv in bij de integratie LG webOS TV en controleer **Tv-instellingen → Herald starten op LG**. Controleer of Developer Mode niet is verlopen.",
             "data": {
               "disable_offline_warnings": "Offlinewaarschuwingen voor deze tv uitschakelen"
             },

@@ -47,6 +47,8 @@ interface Backend {
     default boolean animatedGifSupported() { return true; }
     /** Whether this TV has a WebView to show web pages with. */
     default boolean webViewAvailable() { return true; }
+    /** How many web cards have a live page at once now. */
+    default int webPages() { return webViewAvailable() ? 1 : 0; }
     /** Preferred video decoder policy from TV display settings: "auto", "hardware", or "software". */
     default String videoDecoder() { return "auto"; }
     /** Google Fonts this TV has downloaded, by file name. */
@@ -57,6 +59,10 @@ interface Backend {
     void pauseRemoteKeys(boolean paused);
     /** Replaces the learned key list; body is exactly {revision, keys}. Returns the new document. */
     Map<String, Object> putRemoteKeys(Map<String, Object> body);
+    /** {labels: {key id: {press|hold|double: text}}}: what Home Assistant runs, for the Remote keys screen only. */
+    Map<String, Object> remoteKeyLabels();
+    /** Replaces every label; body is exactly {labels}. Leaves the key list and its revision alone. */
+    Map<String, Object> putRemoteKeyLabels(Map<String, Object> body);
     /** Waits up to timeoutSeconds for one remote key: {ok, key_code, key_name, device, device_name}. */
     Map<String, Object> learnRemoteKey(int timeoutSeconds);
     /** True on editions where UsageStats and NotificationListener TV state are declared (remote_shortcut). */
@@ -79,7 +85,8 @@ interface Backend {
     default Map<String, Object> ancsStatus() { throw new Api.Failure(503, "not available"); }
     void hidePairingCode();
     void showPaired(String client);
-    void persistAuth(String json);
+    void persistAuth(String json);                                     // in storage when it returns, else throws
+    void persistAuthLater(String json);                                // in the background, never fails the caller
     long clipSize(String key);                                         // -1 when not cached
     boolean putClip(String key, byte[] body);                          // false when storing failed
     Map<String,Object> announce(AnnounceSpec spec);

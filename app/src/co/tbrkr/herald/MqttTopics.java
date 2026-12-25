@@ -118,7 +118,7 @@ final class MqttTopics {
             publishQuiet(wire, quietSeconds);
     }
 
-    private <E extends Exception> void publishState(Wire<E> wire, String state) throws E {
+    <E extends Exception> void publishState(Wire<E> wire, String state) throws E {
         wire.publish(root + "state", state, 1, true);
         lastState = state;
         lastStateAt = clock.getAsLong();

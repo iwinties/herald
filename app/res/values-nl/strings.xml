@@ -61,7 +61,7 @@
     <string name="phone_look">Look van telefoon beoordelen</string>
     <string name="phone_wait">Wacht tot Herald verbinding heeft en probeer het opnieuw.</string>
     <string name="address">Handmatig adres %1$s</string>
-    <string name="phone_help">Open Herald Companion op hetzelfde wifinetwerk. Kies %1$s onder Tv’s. Met Household kan een telefoon gedeelde camera’s tonen en looks ter beoordeling aanbieden. Met Manager beheer je alle tv-instellingen, camera’s, looks en integraties.\n\nControleer de rechten en de vingerafdruk zodra de code verschijnt. Scan dan de QR-code in Herald Companion of voer de zes cijfers in.</string>
+    <string name="phone_help">Open Herald Companion op hetzelfde wifinetwerk. Kies %1$s onder TVs. Met Household kan een telefoon gedeelde camera’s tonen en looks ter beoordeling aanbieden. Met Manager beheer je alle tv-instellingen, camera’s, looks en integraties.\n\nControleer de rechten en de vingerafdruk zodra de code verschijnt. Scan dan de QR-code in Herald Companion of voer de zes cijfers in.</string>
     <string name="remove_client">Client verwijderen</string>
     <string name="remove_title">%1$s verwijderen?</string>
     <string name="remove_help">Deze client verliest toegang tot je hem opnieuw koppelt.</string>

@@ -1,17 +1,21 @@
+from functools import partial
+
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.start import async_at_started
 
 from .client import ApiError, HeraldClient, valid_pin
 from .const import DOMAIN, PLATFORMS, SPEAKERS
-from . import adb_remote, lg_wake, pages, panels, pro, push_stream, usage, webrtc
-from .coordinator import Box, offline_warnings_enabled
+from . import adb_remote, lg_wake, pages, panels, pro, push_stream, remote_actions, usage, webrtc
+from .coordinator import Box, offline_warnings_enabled, remote_keys_signal
 from .preview import PreviewView
 from .quick_controls import QuickControls, owned_store_for
 from .services import register, update_snapshots
 from .speakers import Speakers
+from .tile_media import TileMedia
 
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -19,6 +23,8 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 async def async_setup(hass, config):
     hass.data[DOMAIN] = {"boxes": {}, "speakers": Speakers(hass), "lg_wake": lg_wake.LgWake(hass)}
+    # The usage report needs the version later, inside the event loop, where reading a file would block.
+    await hass.async_add_executor_job(usage.integration_version)
     hass.http.register_view(PreviewView())
     register(hass)
     return True
@@ -75,12 +81,17 @@ async def async_setup_entry(hass, entry):
     box.event_task = entry.async_create_background_task(
         hass, box.events(), "Herald events"
     )
+    box.tile_media = TileMedia(hass, box)
     box.quick_controls = QuickControls(hass, box)
     await pro.async_sync_box_on_start(hass, box)
     await box.quick_controls.async_start()
     await box.pages.async_reconcile()
     box.adb_remote = adb_remote.setup(box)
     entry.async_on_unload(entry.add_update_listener(_options_updated))
+    entry.async_on_unload(async_dispatcher_connect(
+        hass, remote_keys_signal(entry.entry_id), partial(remote_actions.push_labels, box)
+    ))
+    remote_actions.push_labels(box)
     # The integration that knows the TV's own device may load after this one.
     entry.async_on_unload(async_at_started(hass, box.link_device))
     entry.async_on_unload(box.power.listen)
@@ -96,6 +107,7 @@ async def _options_updated(hass, entry):
     box = entry.runtime_data
     box.link_device()
     box.async_update_listeners()
+    remote_actions.push_labels(box)
     if not offline_warnings_enabled(entry):
         ir.async_delete_issue(hass, DOMAIN, box.issue_id())
     if isinstance(box.data, dict):
@@ -157,6 +169,8 @@ async def async_remove_entry(hass, entry):
     except Exception:
         pass
     await pro.async_forget_device_opt_outs(hass, opt_out_ids)
+    ir.async_delete_issue(hass, DOMAIN, f"address_{entry.entry_id}")
+    await webrtc.store_for(hass, entry.unique_id).async_remove()
     await pages.async_forget(hass, entry)
     store = owned_store_for(hass, entry.entry_id)
     transition = panels.journal(hass, entry.entry_id)

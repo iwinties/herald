@@ -100,6 +100,9 @@
       "chip_docks": {
         "bottom_left": "panel"
       },
+      "chip_grid_rows": {
+        "bottom_left": null
+      },
       "chip_layouts": {
         "bottom_left": "grid"
       }

@@ -1,6 +1,8 @@
 import asyncio
 from collections import OrderedDict
+from contextlib import suppress
 import logging
+import random
 import time
 from datetime import timedelta
 
@@ -19,7 +21,7 @@ from homeassistant.helpers.update_coordinator import (
 from homeassistant.util import dt
 
 from .client import RETRYABLE, ApiError, HeraldClient
-from . import allowances, adb_remote, button_receipts, camera_actions, camera_health, const, lg_wake, pages, pro, push_stream, tours, tv_power, viewing, webos_playback, webrtc
+from . import allowances, adb_remote, button_receipts, camera_actions, camera_health, const, lg_wake, pages, pro, push_stream, remote_actions, tours, tv_power, viewing, webos_playback, webrtc
 from .const import DOMAIN
 from .diagnostics import receiver_status, visible_tv
 from .monitor_setup import MonitorReport
@@ -28,6 +30,10 @@ from .support import AudioReceipts, CameraEvents, ConnectionHealth
 
 _LOGGER = logging.getLogger(__name__)
 
+
+# Seconds between event polls while the TV cannot be reached. A TV that answers with an error gets 5 to 60 s
+# instead. The longest wait plus one connect stays under the 30 s a button press remains valid.
+LOST_RETRY_S = (1, 5, 10, 15)
 
 NON_ANDROID_EDITIONS = ("tizen", "webos")
 
@@ -125,6 +131,8 @@ class Box(DataUpdateCoordinator):
         self._live_categories = None
         self.auth_failed = False
         self.event_task = None
+        # Set when any request outside the event loop succeeds. The loop clears it before each poll.
+        self._tv_answered = asyncio.Event()
         self.health = ConnectionHealth()
         self.button_receipts = button_receipts.ButtonReceipts()
         self._probe_task = None
@@ -159,6 +167,7 @@ class Box(DataUpdateCoordinator):
         if hasattr(entry, "async_on_unload"):
             entry.async_on_unload(self.clear_receiver_diagnostics)
         self.quick_controls = None
+        self.tile_media = None
         self.remote_keys = None
         self._remote_keys_task = None
         # What the last status said about remote keys and the shortcut (PLAN-20261215-remote-keys-addon T06).
@@ -182,6 +191,9 @@ class Box(DataUpdateCoordinator):
         self._remote_keys_fetches = 0
         self._remote_keys_kept_fetch = 0
         self._remote_keys_reconciled = None
+        # What the TV's Remote keys screen last got as text for Home Assistant's actions; None sends it again.
+        self.remote_labels_sent = None
+        self.remote_labels_lock = asyncio.Lock()
         # Monotonic status read ordering: a slower concurrent status fetch never regresses a newer one.
         self._status_seq = 0
         self._applied_status_seq = 0
@@ -370,9 +382,10 @@ class Box(DataUpdateCoordinator):
             if "pro" in data:
                 observed = data["pro"] is True
                 if self._last_pro is not None and observed != self._last_pro:
-                    self.hass.async_create_task(self._reconcile_observed_tier())
+                    # Not eager: both read self.data, which holds this status only after the caller stored it.
+                    self.hass.async_create_task(self._reconcile_observed_tier(), eager_start=False)
                 elif previous and changed and self.quick_controls:
-                    self.hass.async_create_task(self.quick_controls.async_reload())
+                    self.hass.async_create_task(self.quick_controls.async_reload(), eager_start=False)
                 self._last_pro = observed
             return True
         # An older concurrent status read finished after a newer one: keep self.data on the newer status,
@@ -399,7 +412,7 @@ class Box(DataUpdateCoordinator):
         if (capable, provider) != self._remote_keys_owner and seq > self._remote_keys_owner_seq:
             self._remote_keys_owner_seq = self._applied_status_seq
             self._remote_keys_generation += 1
-            self.remote_keys = None
+            self.remote_keys = self.remote_labels_sent = None
             async_dispatcher_send(self.hass, remote_keys_signal(self.entry.entry_id))
             if self._remote_keys_capable:
                 self._remote_keys_task = self.hass.async_create_task(
@@ -444,7 +457,7 @@ class Box(DataUpdateCoordinator):
             if seq is not None:
                 self._remote_keys_owner_seq = seq
             self._remote_keys_generation += 1
-            self.remote_keys = None
+            self.remote_keys = self.remote_labels_sent = None
             async_dispatcher_send(self.hass, remote_keys_signal(self.entry.entry_id))
             if capable:
                 self._remote_keys_task = self.hass.async_create_task(
@@ -730,6 +743,8 @@ class Box(DataUpdateCoordinator):
                 self.monitor_report.observe(result)
                 self.health.screen(result.get("screen_on"), result.get("screen_changed_s"))
             self.health.observe(path, started)
+            if asyncio.current_task() is not self.event_task:
+                self._tv_answered.set()
             return result
         except ApiError as exc:
             self.health.observe(path, started, exc)
@@ -869,6 +884,7 @@ class Box(DataUpdateCoordinator):
                 and isinstance(row.get("label"), str)
             ]
             self._tv_apps_at = time.monotonic()
+            remote_actions.push_labels(self)  # A key that opens an app is named after it.
             self.async_update_listeners()
 
     async def snapshot(self):
@@ -893,10 +909,22 @@ class Box(DataUpdateCoordinator):
             self.snapshots = snapshots
             update_snapshots(self.hass)
 
+    async def _wait_for_tv(self, seconds, pause):
+        """Wait out a lost connection. True when an answer to any other request ended the wait, after the pause."""
+        # TVs that lost power or Wi-Fi together must not all be polled in the same instant.
+        seconds *= random.uniform(0.75, 1)
+        pause = min(seconds, pause)
+        await asyncio.sleep(pause)
+        with suppress(TimeoutError):
+            async with asyncio.timeout(seconds - pause):
+                return await self._tv_answered.wait()
+        return False
+
     async def events(self):
         cursor, stream = self.data["event_seq"], self.data["stream"]
         self.event_stream = stream
         delay = 5
+        lost, pause = 0, LOST_RETRY_S[0]
         recovering = False
         # Camera sessions are reconciled here only, one at a time, after a gap, a restart or a recovery,
         # for the receiver run this loop follows; a failed reconcile stays due and is retried.
@@ -905,18 +933,23 @@ class Box(DataUpdateCoordinator):
         pro_retry_at = 0.0
         while not self.auth_failed:
             try:
-                batch = await self.request("GET", "events", after=cursor, wait=25)
+                self._tv_answered.clear()
+                # After an outage, first ask only for what happened meanwhile. A press that comes later is a new one.
+                batch = await self.request("GET", "events", after=cursor, wait=0 if recovering else 25)
                 self.health.events_at = time.monotonic()
                 if batch["stream"] != stream or batch["gap"] or batch["reset"]:
+                    restarted = batch["stream"] != stream
+                    offered = dict(self.camera_controls.active) if restarted else {}
                     fresh = await self._async_update_data()
+                    # Before anything else changes: when this fails, the next poll finds the restart again.
+                    on_tv = (await self.request("GET", "cards"))["cards"] if offered else []
                     for name, occurred in (
-                        ("receiver_restarts", batch["stream"] != stream),
+                        ("receiver_restarts", restarted),
                         ("gaps", batch["gap"]),
                         ("resets", batch["reset"]),
                     ):
                         if occurred:
                             self.health.counts[name] += 1
-                    restarted = batch["stream"] != stream
                     self.health.resync_at = time.monotonic()
                     self.async_set_updated_data(fresh)
                     cursor, stream = fresh["event_seq"], fresh["stream"]
@@ -924,7 +957,7 @@ class Box(DataUpdateCoordinator):
                     if restarted:
                         self.health.restarted()
                         self.camera_events = CameraEvents()
-                        self.camera_controls = camera_actions.CameraControls()
+                        self.camera_controls.receiver_restarted(offered, on_tv)
                         self.button_receipts = button_receipts.ButtonReceipts()
                         self.clear_receiver_diagnostics()
                         # A restarted receiver has no players: no close event will come for them.
@@ -944,6 +977,11 @@ class Box(DataUpdateCoordinator):
                             self.quick_controls.on_card_ended(None)
                             if not self.quick_controls.panels.managed:
                                 await self.quick_controls.async_sync_all(force=True)
+                        if self.tile_media:
+                            self.tile_media.refresh()
+                        # An updated TV app may show labels now.
+                        self.remote_labels_sent = None
+                        remote_actions.push_labels(self)
                     else:
                         self.camera_events.pending.clear()
                         webos_playback.clear_attempts(self)
@@ -988,19 +1026,28 @@ class Box(DataUpdateCoordinator):
                         last_dirty_retry = time.monotonic()
                     await self.pages.async_retry()
                 delay = 5
+                lost, pause = 0, LOST_RETRY_S[0]
             except ConfigEntryAuthFailed:
                 return
-            except (ApiError, UpdateFailed, KeyError, ValueError, OSError):
+            except (ApiError, UpdateFailed, KeyError, ValueError, OSError) as exc:
                 if self.auth_failed:
                     return
                 recovering = True
                 self.health.counts["retries"] += 1
-                self.health.backoff = delay
                 try:
-                    await asyncio.sleep(delay)
+                    # Only a request that got no answer carries one of these texts, never an HTTP error.
+                    if str(exc) in RETRYABLE:
+                        self.health.backoff = LOST_RETRY_S[min(lost, len(LOST_RETRY_S) - 1)]
+                        lost += 1
+                        # When the TV answers everything but these polls, each wait ends later than the one before.
+                        answered = await self._wait_for_tv(self.health.backoff, pause)
+                        pause = min(2 * pause, LOST_RETRY_S[-1]) if answered else LOST_RETRY_S[0]
+                    else:
+                        self.health.backoff = delay
+                        delay = min(60, delay * 2)
+                        await asyncio.sleep(self.health.backoff)
                 finally:
                     self.health.backoff = 0
-                delay = min(60, delay * 2)
 
     async def process_event(self, event, *, recovering=False):
         # Keep correlation off entity state. Only a fresh kept button may expose it to HA.
@@ -1085,6 +1132,10 @@ class Box(DataUpdateCoordinator):
             self.health.screen(event["on"])
         elif kind == "hud":
             data["hud_open"] = bool(event.get("open"))
+            if self.quick_controls:
+                self.quick_controls.on_hud(event)
+            if self.tile_media and data["hud_open"]:
+                self.tile_media.refresh()
         elif kind == "viewing.changed":
             mode = event.get("mode")
             if isinstance(mode, str):
@@ -1125,6 +1176,13 @@ class Box(DataUpdateCoordinator):
         if button and (type(event.get("time")) is not int or time.time() * 1000 - event["time"] > 30000):
             _LOGGER.debug("Ignored a stale or undated TV button event")
             return
+        if kind == "remote.key" and not recovering:
+            # A press held back by an outage never runs a bound tile or action (PLAN-20261224-remote-key-actions).
+            try:
+                remote_actions.dispatch(self, event)
+            except Exception:
+                # The event stream treats some errors as an outage. A bound action must never cause one.
+                _LOGGER.warning("Herald on %s: a remote key action failed", self.entry.title, exc_info=True)
         if kind in ("card.button", "card.ended", "card.skipped"):
             # Never trust a flag supplied by the receiver. Only mark a control
             # that HA actually offered to this TV and has not already handled.

@@ -111,7 +111,7 @@ async def exercise(hass, a, b, root):
     config["automation"] = [{"id": "viewing", "alias": "Viewing",
                              "use_blueprint": {"path": "herald/viewing_mode.yaml", "input": {
                                  "target_tvs": [x], "sources": [player, presence], "ttl_s": 10,
-                                 "source_match": "HDMI 1"}}}]
+                                 "source_match": "HDMI 1", "source_key": " "}}}]
     config_path.write_text(yaml.safe_dump(config))
     if "automation" in hass.config.components:
         await hass.services.async_call("automation", "reload", blocking=True)

@@ -7,7 +7,7 @@ RELEASE_REPO="iwinties/herald"
 RENEW_HOURS="24"
 
 if [ -f "${OPTIONS_FILE}" ] && command -v jq >/dev/null 2>&1; then
-  HERALD_WEBOS_INGRESS_IP="$(jq -r '.supervisor_ip // empty' "${OPTIONS_FILE}")"
+  HERALD_WEBOS_INGRESS_IP="$(jq -r '.supervisor_ip // empty' "${OPTIONS_FILE}" 2>/dev/null || true)"
   export HERALD_WEBOS_INGRESS_IP
   parsed_level="$(jq -r '.log_level // "info"' "${OPTIONS_FILE}" 2>/dev/null || printf '%s' "info")"
   parsed_repo="$(jq -r '.release_repo // "iwinties/herald"' "${OPTIONS_FILE}" 2>/dev/null || printf '%s' "iwinties/herald")"

@@ -12,7 +12,363 @@ from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from fake_herald import action, pair, run, until
 
 
+def studio_tile_media():
+    """A Studio design's tile pictures and graphs become tile options, and only Pro may import them."""
+    from custom_components.herald.layout_import import bind_controls, parse_design
+
+    def design(*tiles):
+        return json.dumps({"v": 1, "kind": "controls", "name": "Hall", "style": {}, "panel": {},
+                           "labels": ["One", "Two"], "tiles": list(tiles)})
+
+    entities = ["media_player.den", "sensor.porch"]
+    picture = {"picture": "entity", "picture_fit": "background"}
+
+    def bind(old, *tiles):
+        options = bind_controls(parse_design(design(*tiles), True), entities, {"quick_controls_overrides": old})
+        return [options["quick_controls_overrides"][entity] for entity in entities]
+
+    den, porch = bind({}, picture, {"graph": "7d", "variant": "tile"})
+    assert den == {"name": "One", "picture": {"source": "entity", "fit": "background"}}, den
+    assert porch == {"name": "Two", "graph": "7d", "variant": "tile"}, porch
+    den, porch = bind({}, {"picture": "entity", "picture_shape": "square"}, {})
+    assert den["picture"] == {"source": "entity", "fit": "icon", "shape": "square"} and "graph" not in porch
+
+    # Studio can't choose these two sources. An import keeps them, unless the design asks for the entity's picture.
+    for source in ({"source": "camera", "camera": "camera.porch"}, {"source": "url", "url": "https://example.com/a.png"}):
+        old = {entities[0]: {"picture": source}, entities[1]: {"picture": {"source": "entity"}, "graph": "1h"}}
+        den, porch = bind(old, {}, {"picture": "none", "graph": "off"})
+        assert den["picture"] == source and "picture" not in porch and "graph" not in porch
+        assert bind(old, picture, {})[0]["picture"]["source"] == "entity"
+        assert old[entities[1]] == {"picture": {"source": "entity"}, "graph": "1h"}
+
+    for tile in (picture, {"graph": "1h"}):
+        try:
+            parse_design(design(tile, {}), False)
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError(tile)
+    for tile in ({"picture": "camera"}, {"picture_shape": "star"}, {"graph": "2h"}):
+        try:
+            parse_design(design(tile, {}), True)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(tile)
+    # A design from before these fields, and one that spells out their defaults, stay Free.
+    plain = [{"name": "One"}, {"name": "Two"}]
+    for tile in ({}, {"picture": "none", "picture_fit": "icon", "picture_shape": "auto", "graph": "off"}):
+        parsed = parse_design(design(tile, {}), False)
+        overrides = bind_controls(parsed, entities, {})["quick_controls_overrides"]
+        assert list(overrides.values()) == plain, overrides
+    print("PASS Studio tile pictures and graphs import on Pro only and keep a camera or URL picture")
+
+
+async def slow_action(hass, tv, entry, other_tv, other, slow, fast):
+    """An action that takes its time holds up its own tile only (`other` has no saved panels)."""
+    from custom_components.herald import panels, quick_controls
+
+    camera = "camera.porch"
+    hass.states.async_set(camera, "idle", {"friendly_name": "Porch"})
+    box = entry.runtime_data
+    qc = box.quick_controls
+    p = qc.panels
+    order, bus = [], []
+    gate, during = asyncio.Event(), None
+
+    async def act(call):
+        entity = call.data["entity_id"]
+        order.append(f"{entity} starts")
+        try:
+            if entity == slow:
+                await (during() if during else gate.wait())
+        except asyncio.CancelledError:
+            order.append(f"{entity} is cut short")
+            raise
+        order.append(f"{entity} ends")
+
+    hass.services.async_register("lock", "unlock", act)
+    hass.services.async_register("homeassistant", "toggle", act)
+    starts, ends = [f"{slow} starts"], [f"{slow} ends"]
+    quick = [f"{fast} starts", f"{fast} ends"]
+    detach = hass.bus.async_listen("herald_event", lambda e: bus.append(e.data["type"]))
+
+    def press(entity, *, controls=qc, target=tv, **fields):
+        if controls._panel_generation:
+            fields = {"generation": controls._panel_generation, **fields}
+        target.emit("chip.button", **{"id": controls._chip_id(entity),
+                                      "button": "unlock" if entity == slow else "toggle", **fields})
+
+    async def edit(operation, **fields):
+        return await p.edit(operation, p.describe()["revision"], **fields)
+
+    def idle(controls=qc):
+        return not any(q._unfinished_tasks for q in controls._chip_queues.values())
+
+    def again():
+        order.clear()
+        gate.clear()
+        hass.states.async_set(slow, "locked", {"friendly_name": "Door"})
+
+    # Another tile runs at once. A second press on the slow one waits, and then acts on what the tile is by then.
+    hass.config_entries.async_update_entry(other, options={"quick_controls": [slow, fast]})
+    await until(lambda: quick_controls.chip_id_for(fast) in other_tv.chips)
+    for controls, target in ((qc, tv), (other.runtime_data.quick_controls, other_tv)):
+        again()
+        press(slow, controls=controls, target=target)
+        await until(lambda: order == starts)
+        press(slow, controls=controls, target=target)
+        press(fast, controls=controls, target=target)
+        await until(lambda: order == starts + quick)
+        hass.states.async_set(slow, "unlocked", {"friendly_name": "Door"})
+        gate.set()
+        await until(lambda: idle(controls))
+        assert order == starts + quick + ends, order
+    print("PASS a slow action holds up only its own tile, with and without saved panels")
+
+    # A panel change and the events behind it don't wait either. The action still finishes, before the same tile's
+    # next press, and a press from the panel that left never runs.
+    options = {**entry.options, "quick_controls_auto_close_domains": ["lock"]}
+    hass.config_entries.async_update_entry(entry, options=options)
+    await until(lambda: qc._auto_close_domains == {"lock"})
+    await qc.async_wait_idle()
+    await edit("duplicate", source="default", panel_id="slow", name="Slow")
+    await edit("link_mode", mode="cinema", panel_id="slow")
+    again()
+    old = {"id": qc._chip_id(slow), "generation": qc._panel_generation}
+    old_fast = {"id": qc._chip_id(fast), "generation": qc._panel_generation}
+    closed = len(tv.seen("PUT", "hud"))
+    press(slow)
+    await until(lambda: order == starts)
+    tv.flags["viewing_mode"] = "cinema"
+    tv.emit("viewing.changed", mode="cinema", revision=1)
+    tv.emit("card.button", id="doorbell", button="open")
+    await until(lambda: "card.button" in bus)
+    assert p.describe()["active"] == "slow" and order == starts, order
+    press(slow, **old)
+    press(fast, **old_fast)
+    press(slow)
+    press(fast)
+    await until(lambda: order == starts + quick)
+    gate.set()
+    await until(lambda: len(order) == 6)
+    assert order == starts + quick + ends + starts + ends, order
+    await until(idle)
+    assert len(tv.seen("PUT", "hud")) == closed + 1, tv.seen("PUT", "hud")
+    print("PASS a panel change passes a running action, which finishes in order and leaves the new panel's HUD open")
+
+    # A reconnect installs the same panel again: the running action survives, and a press that waited too long expires.
+    again()
+    press(slow)
+    await until(lambda: order == starts)
+    await asyncio.wait_for(p.reconnect(), timeout=5)
+    press(slow)
+    press(fast)
+    await until(lambda: order == starts + quick)
+    gate.set()
+    await until(lambda: len(order) == 6)
+    assert order == starts + quick + ends + starts + ends, order
+    again()
+    press(slow)
+    await until(lambda: order == starts)
+    await asyncio.wait_for(p.reconnect(), timeout=5)
+    age, quick_controls._PRESS_MAX_AGE_SEC = quick_controls._PRESS_MAX_AGE_SEC, 0.3
+    try:
+        press(slow)
+        await until(lambda: qc._chip_queues.get(qc._chip_id(slow)))
+        await until(lambda: not qc._chip_queues[qc._chip_id(slow)]._unfinished_tasks)
+    finally:
+        quick_controls._PRESS_MAX_AGE_SEC = age
+    gate.set()
+    await until(lambda: order == starts + ends)
+    print("PASS a reconnect doesn't cut an action short or repeat a press")
+
+    # An action that restyles its own panel used to wait for itself.
+    again()
+    before = qc._panel_generation
+
+    async def during():
+        reply = await action(hass, "set_quick_controls", device_id=box.device_id, title="Unlocking")
+        assert reply[box.device_id]["ok"], reply
+
+    press(slow)
+    await until(lambda: order == starts + ends)
+    assert qc._panel_generation == before + 1 and qc._title == "Unlocking"
+    during = None
+    print("PASS a tile's action can restyle the panel it runs from")
+
+    # A camera that opens while the panel changes shows as open on the new panel.
+    await edit("link_mode", mode="cinema", panel_id="")
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "quick_controls": [slow, camera]})
+    await until(lambda: camera in qc._entities)
+    await qc.async_wait_idle()
+    await edit("duplicate", source="slow", panel_id="cameras", name="Cameras")
+    wire, show = box.request, qc._show_camera
+    showing, opened, activating, activate = (asyncio.Event() for _ in range(4))
+
+    async def held_show(data):
+        showing.set()
+        await opened.wait()
+        return True, {"ok": True, "state": "showing"}
+
+    async def held_wire(method, path, *args, **kwargs):
+        if path == "panels/active":
+            activating.set()
+            await activate.wait()
+        return await wire(method, path, *args, **kwargs)
+
+    qc._show_camera, box.request = held_show, held_wire
+    try:
+        press(camera, button="show")
+        await asyncio.wait_for(showing.wait(), timeout=5)
+        changing = asyncio.create_task(edit("choose", panel_id="cameras"))
+        await asyncio.wait_for(activating.wait(), timeout=5)
+        opened.set()
+        await until(lambda: qc._open_camera == camera)
+        activate.set()
+        await asyncio.wait_for(changing, timeout=5)
+        await until(lambda: tv.chips[qc._chip_id(camera)]["sublabel"] == "Showing")
+    finally:
+        qc._show_camera, box.request = show, wire
+    qc._open_camera = qc._open_camera_state = None
+    print("PASS a camera that opens during a panel change shows as open on the new panel")
+
+    tv.flags["viewing_mode"] = "normal"
+    await box.process_event({"type": "viewing.changed", "mode": "normal", "seq": len(tv.events), "revision": 1})
+    await edit("choose", panel_id="default")
+    hass.config_entries.async_update_entry(
+        entry, options={k: v for k, v in entry.options.items() if k != "quick_controls_auto_close_domains"})
+    await until(lambda: not qc._auto_close_domains)
+    await qc.async_wait_idle()
+    for ident in ("slow", "cameras"):
+        await edit("delete", panel_id=ident)
+    await edit("link_mode", mode="cinema", panel_id="movie")
+    detach()
+
+
+async def unwaited_action(hass, tv, entry, lamp):
+    """An action that the tile's queue doesn't wait for finishes as well, whatever happens to its panel."""
+    from custom_components.herald import panels
+
+    box = entry.runtime_data
+    qc = box.quick_controls
+    p = qc.panels
+    cover, valve, radio, heat = "cover.blind", "valve.water", "media_player.radio", "climate.hall"
+    hass.states.async_set(cover, "closed", {"supported_features": 15, "current_position": 0})
+    hass.states.async_set(valve, "closed", {"supported_features": 3})
+    hass.states.async_set(radio, "playing", {"supported_features": 1 | 16 | 32 | 16384})
+    hass.states.async_set(heat, "heat", {"hvac_modes": ["heat", "cool"], "supported_features": 1, "temperature": 20})
+    order, gate = [], asyncio.Event()
+
+    async def act(call):
+        order.append(f"{call.service} starts")
+        try:
+            await gate.wait()
+        except asyncio.CancelledError:
+            order.append(f"{call.service} is cut short")
+            raise
+        order.append(f"{call.service} ends")
+
+    for service in ("cover.open_cover", "valve.open_valve", "media_player.media_next_track", "climate.set_hvac_mode"):
+        hass.services.async_register(*service.split("."), act)
+    saved = dict(entry.options)
+    hass.config_entries.async_update_entry(entry, options={
+        **saved, "quick_controls": [lamp, cover, valve, radio, heat], "quick_controls_auto_close_domains": ["cover"],
+        "quick_controls_overrides": {lamp: {"tap_service": "herald.set_quick_controls",
+                                            "tap_data": {"device_id": [box.device_id], "title": "By itself"}}}})
+    await until(lambda: heat in qc._entities)
+    await qc.async_wait_idle()
+
+    def press(entity, button):
+        tv.emit("chip.button", id=qc._chip_id(entity), button=button, generation=qc._panel_generation)
+
+    async def edit(operation, **fields):
+        return await p.edit(operation, p.describe()["revision"], **fields)
+
+    await edit("duplicate", source=p.describe()["active"], panel_id="copy", name="Copy")
+    first = p.describe()["active"]
+    for change in (p.reconnect, lambda: edit("choose", panel_id="copy")):
+        for entity, button, service in ((cover, "open", "open_cover"), (valve, "open", "open_valve"),
+                                        (radio, "alt_up", "media_next_track"), (heat, "alt_up", "set_hvac_mode")):
+            order.clear()
+            gate.clear()
+            closed = len(tv.seen("PUT", "hud"))
+            press(entity, button)
+            await until(lambda: order == [f"{service} starts"])
+            await asyncio.wait_for(change(), timeout=5)
+            gate.set()
+            await until(lambda: len(order) == 2)
+            assert order[1] == f"{service} ends", order
+            if p.describe()["active"] == "copy":
+                await edit("choose", panel_id=first)
+                assert len(tv.seen("PUT", "hud")) == closed, "it closed the HUD of a panel it doesn't belong to"
+    print("PASS a cover, valve, track or thermostat action outlives a panel change and a reconnect")
+
+    # Herald's own action changes the panel its tile is on. It used to cancel itself halfway, and every tile stopped.
+    before = qc._panel_generation
+    press(lamp, "tap")
+    await until(lambda: qc._panel_generation == before + 1 and qc._title == "By itself")
+    await until(lambda: not p.pending)
+    order.clear()
+    press(valve, "open")
+    await until(lambda: len(order) == 2)
+    print("PASS a tile whose Herald action changes its own panel leaves the panel working")
+
+    await edit("delete", panel_id="copy")
+    hass.config_entries.async_update_entry(
+        entry, options={**{k: v for k, v in entry.options.items() if k not in panels.CONTROL_KEYS},
+                        **{k: v for k, v in saved.items() if k in panels.CONTROL_KEYS}})
+    await until(lambda: qc._entities == saved["quick_controls"])
+    await qc.async_wait_idle()
+
+
+async def after_an_outage(hass, tv, entry, lamp):
+    """Presses made during an outage never run. The first one after it does, however soon it comes."""
+    from unittest.mock import patch
+
+    from custom_components.herald import coordinator
+    from custom_components.herald.client import ApiError
+
+    box = entry.runtime_data
+    qc, real = box.quick_controls, box.client.request
+    polls, toggled, down = [], [], False
+
+    async def request(method, path, *args, **kwargs):
+        if path == "events":
+            polls.append(kwargs["wait"])
+            if down:
+                raise ApiError(error="connection refused")
+        return await real(method, path, *args, **kwargs)
+
+    async def toggle(call):
+        toggled.append(call.data["entity_id"])
+
+    def press():
+        tv.emit("chip.button", id=qc._chip_id(lamp), button="toggle", generation=qc._panel_generation)
+
+    hass.services.async_register("homeassistant", "toggle", toggle)
+    with patch.object(box.client, "request", request), patch.object(coordinator, "LOST_RETRY_S", (0.01, 0.01)):
+        for missed in (0, 1):
+            toggled.clear()
+            down = True
+            tv.emit("screen", on=True)  # ends the poll that is still open
+            await until(lambda: box.health.backoff)
+            for _ in range(missed):
+                press()
+            tried = len(polls)
+            down = False
+            await until(lambda: any(polls[tried:]))  # it listens for new events again
+            press()
+            await until(lambda: toggled)
+            press()
+            await until(lambda: len(toggled) > 1)
+            assert len(toggled) == 2, toggled
+    print("PASS the first press after an outage runs, and one made during it doesn't")
+
+
+# good-test: caught a real mistake, 2026-12-24
 async def exercise(hass, a, b, root):
+    studio_tile_media()
     from custom_components.herald import layout_import, panels, quick_controls, studio
     from custom_components.herald.client import ApiError
 
@@ -294,7 +650,7 @@ async def exercise(hass, a, b, root):
 
     box.request = slow
     changing = asyncio.create_task(edit("choose", panel_id="movie"))
-    await asyncio.wait_for(in_flight.wait(), timeout=5)
+    await asyncio.wait_for(in_flight.wait(), timeout=30)
     assert p.pending and p.describe()["active"] == "default" and not qc._step_pending
     assert not await qc.async_handle_chip_button(lock)
     qc.enqueue_chip_button(slider)
@@ -313,6 +669,9 @@ async def exercise(hass, a, b, root):
     print("PASS current lock dispatch, stale press rejection and held dimmer cancellation")
 
     await edit("choose", panel_id="default")
+    await slow_action(hass, a, east, b, west, door, lamp)
+    await unwaited_action(hass, a, east, lamp)
+    await after_an_outage(hass, a, east, lamp)
     before = deepcopy(dict(east.options))
     a.flags.update(a.policy("current"))
     await box.async_refresh()

@@ -1,22 +1,21 @@
 # Herald on screen
 
-[Design an action in Studio](https://herald.tbrkr.co/editor.html?mode=yaml) · [Camera replies and dashboard buttons](CAMERAS.md) · [Example automations](../examples/home-assistant.md)
+[Design an action in Studio](https://herald.tbrkr.co/editor?mode=yaml) · [Camera replies and dashboard buttons](CAMERAS.md) · [Example automations](../examples/home-assistant.md)
 
 [![A Glass notification, Cinema PiP doorbell, Terminal Metrics card and Quick Controls dimmer on the same TV (includes Herald Pro Looks, Metrics and Quick Controls)](images/hero-showcase.webp)](../README.md#highlight-reel)
 
 [Watch the one-minute demo](../README.md#highlight-reel) · [Download the 13-second GIF](images/herald-demo.gif) · [Download the full 720p video](images/highlights.mp4)
 
-## Try Herald 0.11.0
+<a id="try-herald-0110"></a>
+<a id="try-herald-090"></a>
 
-1. **Try the preview-only demos in your browser first:** Open [Cinema starter](https://herald.tbrkr.co/recipes#cinema), [two-control Quick Controls](https://herald.tbrkr.co/recipes#controls) or [Three-camera watch](https://herald.tbrkr.co/recipes#watch). These simulations use local sample data and never contact a TV or Home Assistant.
-2. **Try it with your phone.** Open **Herald TV Companion** and try **Sample Mode**, or [pair a TV](COMPANION.md#pair-a-phone) running Android or Fire TV `0.11.0`, Samsung `0.4.0` or LG `0.2.0`. Ask a question with 2 answers on New Free or 4 on Original Free or Pro. Checking the current reply stays Free. With TV Pro, use a paired **Manager** phone to switch viewing modes or run a saved camera tour. You can also open **Display → Viewing mode** or **Camera tours** in Herald on the TV. Exiting Guest and returning to Normal stay Free.
-3. **Try with Home Assistant (`0.11.0`):** Link playback in [Viewing modes](HOME_ASSISTANT.md#viewing-modes) so a laundry reminder waits for pause while a doorbell stays above the subtitle band, save and link a Movie panel under **Configure → Saved panels** ([guide](QUICK_CONTROLS.md#saved-panels)), and start a saved tour under **Configure → Camera tours** ([guide](CAMERAS.md#saved-camera-tours)). Existing TVs updated in place [keep their original Free limits](MIGRATION.md#keep-your-original-free-limits).
+## Start with a demo
 
-## Try Herald 0.9.0
+1. **In your browser.** Open [Cinema starter](https://herald.tbrkr.co/recipes#cinema), [two-control Quick Controls](https://herald.tbrkr.co/recipes#controls) or [Three-camera watch](https://herald.tbrkr.co/recipes#watch). They use sample data and never contact a TV or Home Assistant.
+2. **On your phone.** Open **Herald TV Companion** and try **Sample Mode**, or [pair a TV](COMPANION.md#pair-a-phone) and ask it a question. A Manager phone can also switch viewing modes, panels and camera tours with TV Pro.
+3. **In Home Assistant.** Hold a laundry reminder until playback pauses with [Viewing modes](HOME_ASSISTANT.md#viewing-modes), keep a second panel for movie night with [Saved panels](QUICK_CONTROLS.md#saved-panels), or step through cameras with a [saved tour](CAMERAS.md#saved-camera-tours).
 
-[Hold OK on a thermostat, player or cover tile](QUICK_CONTROLS.md#a-second-action-on-one-tile) for its second pair of arrows · [Restyle the panel from an automation](QUICK_CONTROLS.md#change-the-panel-from-an-automation) with `herald.set_quick_controls` · [Use Herald without Home Assistant](WITHOUT_HOME_ASSISTANT.md) · [Pair a phone over the local Companion protocol](COMPANION.md)
-
-The earlier examples below still work in 0.11.0 (check New Free vs Original Free button and control limits where noted).
+No Home Assistant? [Send cards from another hub or a script](WITHOUT_HOME_ASSISTANT.md).
 
 ## Camera-brand quickstart
 
@@ -30,7 +29,9 @@ The earlier examples below still work in 0.11.0 (check New Free vs Original Free
 
 Ready for a turnkey doorbell workflow? Copy the [AI doorbell summary and 30-minute snooze recipe](../examples/automations.md#ai-doorbell-summary-and-30-minute-snooze), or start with [Doorbell and a reply](../examples/automations.md#doorbell-and-a-reply) and [Cameras and doorbell replies](CAMERAS.md).
 
-## Try Herald 0.8.0
+<a id="try-herald-080"></a>
+
+## Compare Looks, light and buttons in Studio
 
 [Center the light or place a single motif](#move-the-artwork) · [Preview all 74 Looks](STYLES.md#named-looks) · [Try one doorbell reply across rooms](STUDIO_RECIPES.md)
 
@@ -38,19 +39,21 @@ Ready for a turnkey doorbell workflow? Copy the [AI doorbell summary and 30-minu
 
 For a ready-to-copy monitor with the current TV selected, choose [Configure → Design Studio → Camera monitor](STUDIO_RECIPES.md#motion) in HA.
 
-[TV recipes](STUDIO_RECIPES.md) can build the matching YAML for a [remote key](https://herald.tbrkr.co/recipes.html#remote), [motion between two cameras](https://herald.tbrkr.co/recipes.html#motion), a [timed door reminder](https://herald.tbrkr.co/recipes.html#live) or [I’ll get it](STUDIO_RECIPES.md#reply) across two TVs. Try the sample TV first. Replace every sample entity before saving.
+[TV recipes](STUDIO_RECIPES.md) can build the matching YAML for a [remote key](https://herald.tbrkr.co/recipes#remote), [motion between two cameras](https://herald.tbrkr.co/recipes#motion), a [timed door reminder](https://herald.tbrkr.co/recipes#live) or [I’ll get it](STUDIO_RECIPES.md#reply) across two TVs. Try the sample TV first. Replace every sample entity before saving.
 
-[Open Floating icons in Studio](https://herald.tbrkr.co/editor.html?mode=yaml&buttons=floating&ref=ha_docs). Change **Show icons** from **When focused** to **Always**. Turn off **Preview focus** and compare. Adjust the corner, title bar and background opacity. Switch to **Labels** to get the original text back.
+[Open Floating icons in Studio](https://herald.tbrkr.co/editor?mode=yaml&buttons=floating&ref=ha_docs). Change **Show icons** from **When focused** to **Always**. Turn off **Preview focus** and compare. Adjust the corner, title bar and background opacity. Switch to **Labels** to get the original text back.
 
-[![Design Studio showing a porch with four floating icons (Original Free or Pro; New Free fits two) and the button layout choices.](images/studio-floating.png)](https://herald.tbrkr.co/editor.html?mode=yaml&buttons=floating&ref=ha_docs)
+[![Design Studio showing a porch with four floating icons (Original Free or Pro; New Free fits two) and the button layout choices.](images/studio-floating.png)](https://herald.tbrkr.co/editor?mode=yaml&buttons=floating&ref=ha_docs)
 
 [Make a bar-free camera](CAMERAS.md#floating-camera-icons) · [Copy both parts and test a quiet response](CAMERAS.md#generate-the-yaml) · [Understand the arrow and check](HA_ACTIONS.md#confirm-a-button-press)
 
-## Try Herald 0.7.8
+<a id="try-herald-078"></a>
 
-Start with the [front door example in Design Studio](https://herald.tbrkr.co/editor.html?mode=yaml&ref=ha_docs). Choose **Buttons & replies** and **Close-up** for this view. The preview uses a sample photo. You can edit and copy YAML without an account, a TV or a design import.
+## Find an example
 
-[![Design Studio with a sample porch and four buttons for Original Free or Pro. Coming is selected and set to Notify in HA.](images/studio-camera.png)](https://herald.tbrkr.co/editor.html?mode=yaml&ref=ha_docs)
+Start with the [front door example in Design Studio](https://herald.tbrkr.co/editor?mode=yaml&ref=ha_docs). Choose **Buttons & replies** and **Close-up** for this view. The preview uses a sample photo. You can edit and copy YAML without an account, a TV or a design import.
+
+[![Design Studio with a sample porch and four buttons for Original Free or Pro. Coming is selected and set to Notify in HA.](images/studio-camera.png)](https://herald.tbrkr.co/editor?mode=yaml&ref=ha_docs)
 
 | I want to… | Start here |
 | --- | --- |
@@ -62,7 +65,7 @@ Start with the [front door example in Design Studio](https://herald.tbrkr.co/edi
 | Show several cameras or give each one different actions | [Use a camera wall](#watch-several-cameras-at-once) or [give each feed its own buttons](../examples/home-assistant.md#use-different-buttons-on-each-camera) (Pro). |
 | Show the driveway only while there’s motion | [Choose the Follow motion mode](HOME_ASSISTANT.md#follow-motion) (Pro). [Try two sensors](../examples/home-assistant.md#follow-two-motion-sensors). |
 | Send a saved reminder or camera from a dashboard | [Set up a profile](CAMERAS.md#add-dashboard-buttons) and [paste a Manual card](../examples/camera-dashboard.yaml). |
-| Choose a font or try a new Look | [Preview fonts](https://herald.tbrkr.co/editor.html?mode=fonts&ref=ha_docs), [browse starter themes](https://herald.tbrkr.co/themes.html?ref=ha_docs) or [save a design on your TV](QUICK_CONTROLS.md#design-a-layout-in-your-browser). |
+| Choose a font or try a new Look | [Preview fonts](https://herald.tbrkr.co/editor?mode=fonts&ref=ha_docs), [browse starter themes](https://herald.tbrkr.co/themes?ref=ha_docs) or [save a design on your TV](QUICK_CONTROLS.md#design-a-layout-in-your-browser). |
 | Troubleshoot one device | [Test the connection](HOME_ASSISTANT.md#test-the-tv-connection), [compare camera playback](HOME_ASSISTANT.md#test-a-camera-on-one-tv) or [check a remote key](SETUP.md#remote-keys) on the Remote shortcut edition or with the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on). |
 | Use a script outside Home Assistant | [Post a camera card and read a button event](../examples/curl.md#try-a-camera-button) or [check what your TV supports](API.md#camera-framing-and-button-events). |
 
@@ -132,7 +135,7 @@ Use a chip for something you want to see at a glance. Give it a stable ID so the
 
 ![Quick Controls Pro 2-column drawer with Living Room AC room-temperature badge, spinning Ceiling Fan, Sconces dimmer slider, and active Front Porch live PiP](images/quick-controls-panel.webp)
 
-Choose up to **2 controls with New Free**, **3 with Original Free** or **10 with [Herald Pro](https://herald.tbrkr.co/#pro)**. Free layouts include `square`, `tile`, `icon`, `chip` and `compact` in a row or column. Select a camera to see live video beside your controls. Select it again to close it. [Set up Quick Controls](QUICK_CONTROLS.md)
+Choose up to **2 controls with New Free**, **3 with Original Free** or **10 with [Herald Pro](https://herald.tbrkr.co/#pro)**. Free layouts include `square`, `tile`, `icon`, `chip` and `compact` in a row or column. Select a camera to see live video beside your controls. Select it again to move the remote to the camera, where you can choose **Expand** or **Dismiss**. [Set up Quick Controls](QUICK_CONTROLS.md)
 
 ![Original Free layout with square tiles for lamps, the porch and the front door on a dark backdrop beside the clock (new Free TVs support up to two active controls)](images/quick-controls-free.webp)
 
@@ -140,7 +143,7 @@ Choose up to **2 controls with New Free**, **3 with Original Free** or **10 with
 
 ## Try the new Looks
 
-[Open Lunar Tide in Studio](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.lunar-tide). Compare its rings with the fine lines in **Pit Lane**, the dots in **Pink Press** and the grid in **Mint Grid**. Preview all four for free. To show one on a TV, update both parts to 0.8.0 and use a Pro TV.
+[Open Lunar Tide in Studio](https://herald.tbrkr.co/editor?ref=ha_docs#look.lunar-tide). Compare its rings with the fine lines in **Pit Lane**, the dots in **Pink Press** and the grid in **Mint Grid**. Preview all four for free. To show one on a TV, use a TV with Pro.
 
 In **Developer tools → Actions**, switch to YAML. Replace `notify.living_room_tv` with your Herald notify entity. This quiet reminder disappears after ten seconds.
 
@@ -177,7 +180,7 @@ For a Free version, switch to `look: classic` and remove the chip’s `style` bl
 
 ## Try moving light and buttons
 
-[Open Northern Lights in Studio](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.northern-lights). In **Buttons**, choose **Cut** to try the corners from Prism. This example pairs them with a slow aurora on a Pro TV. **Done** sends a [button event](HOME_ASSISTANT.md#events) and closes the reminder. **Dismiss** just closes it.
+[Open Northern Lights in Studio](https://herald.tbrkr.co/editor?ref=ha_docs#look.northern-lights). In **Buttons**, choose **Cut** to try the corners from Prism. This example pairs them with a slow aurora on a Pro TV. **Done** sends a [button event](HOME_ASSISTANT.md#events) and closes the reminder. **Dismiss** just closes it.
 
 Replace `notify.living_room_tv` with your Herald notify entity.
 
@@ -207,7 +210,7 @@ data:
 
 Try `effect_motion: still` for the same colors without movement. To run it on a Free TV, use `look: classic` and remove the last six style fields, from `background_effect` through `button_style`. [See all 16 lighting effects and five button finishes](STYLES.md#background-light).
 
-[Aurora Glass](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.aurora-glass) lets the picture show through on the right. The same preset below changes the two light colors. Replace the TV entity with yours.
+[Aurora Glass](https://herald.tbrkr.co/editor?ref=ha_docs#look.aurora-glass) lets the picture show through on the right. The same preset below changes the two light colors. Replace the TV entity with yours.
 
 ```yaml
 action: herald.show_card
@@ -251,11 +254,11 @@ data:
 
 ## Move the artwork
 
-These two actions target one TV. Replace `notify.living_room_tv` with its Herald notification entity. Both designs need Herald 0.8.0 and Pro on the TV. You can edit them and copy YAML in Studio for free. The previews show Studio’s sample message and buttons. Add [your own buttons](HA_ACTIONS.md#confirm-a-button-press) if you want them.
+These two actions target one TV. Replace `notify.living_room_tv` with its Herald notification entity. Both designs need Pro on the TV. You can edit them and copy YAML in Studio for free. The previews show Studio’s sample message and buttons. Add [your own buttons](HA_ACTIONS.md#confirm-a-button-press) if you want them.
 
 ### Center a glass flower
 
-[Open Glass Orchid in Studio](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.glass-orchid). Choose **Move and resize light → Fill the card**. Set both coordinates to 50 for the center. Try 20 for X to move the flower left while keeping its height.
+[Open Glass Orchid in Studio](https://herald.tbrkr.co/editor?ref=ha_docs#look.glass-orchid). Choose **Move and resize light → Fill the card**. Set both coordinates to 50 for the center. Try 20 for X to move the flower left while keeping its height.
 
 [![Glass Orchid with large translucent petals centered behind a laundry reminder.](images/looks/centered-orchid.webp)](STYLES.md#move-and-resize-light)
 
@@ -307,7 +310,7 @@ data:
     pattern_opacity: 35
 ```
 
-[See the equivalent TV API requests](API.md#position-effects-and-patterns) or [place artwork on a Quick Control](QUICK_CONTROLS.md#choose-a-starting-point).
+[See the equivalent TV API requests](API.md#position-effects-and-patterns) or [place artwork on a Quick Control](QUICK_CONTROLS.md#try-a-sculpted-panel).
 
 ## Recolor a sculpted Look or use radial Quick Controls
 
@@ -372,7 +375,7 @@ data:
 
 ### Try the dial or the slats
 
-Open [Aperture](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.aperture) or [Louver](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.louver) to try the panels before changing a TV. Both use filled Quick Controls cards. Selecting just a Look leaves your current tile appearance and layout in place.
+Open [Aperture](https://herald.tbrkr.co/editor?ref=ha_docs#controls.aperture) or [Louver](https://herald.tbrkr.co/editor?ref=ha_docs#controls.louver) to try the panels before changing a TV. Both use filled Quick Controls cards. Selecting just a Look leaves your current tile appearance and layout in place.
 
 This Pro action saves the layout for the TV’s existing entities. Change `look` to `louver` for overlapping slats or `whisper` for a compact side rail. Leave `layout: look` to follow each Look’s navigation.
 

@@ -216,6 +216,14 @@ class CameraControls:
                 if category == data["category"]:
                     self.active.pop(key)
 
+    def receiver_restarted(self, offered, cards):
+        """Forget the cards a TV lost when it restarted. One it has now was sent since then, and keeps its buttons."""
+        shown = {row.get("id") for row in cards if row.get("state") in ("showing", "waiting", "queued", "hidden")}
+        for key, offer in offered.items():
+            if key not in shown and self.active.get(key) is offer:
+                del self.active[key]
+        self.seen.clear()
+
     def observe(self, event):
         """Return HA offer time once for a fresh, offered button on the right feed."""
         kind, key = event.get("type"), event.get("id")

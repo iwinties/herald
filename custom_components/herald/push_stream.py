@@ -868,7 +868,7 @@ async def _pump_stream(box, token, entry, attempt, run):
         except Exception:  # noqa: BLE001
             source = None
 
-        ffmpeg_bin = shutil.which("ffmpeg")
+        ffmpeg_bin = await box.hass.async_add_executor_job(shutil.which, "ffmpeg")
         frames_sent = 0
         stop_requested = False
         fallback_error = None

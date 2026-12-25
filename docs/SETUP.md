@@ -160,7 +160,7 @@ adb shell dumpsys deviceidle whitelist +co.tbrkr.herald
 ```
 
 - **Home Assistant restart recovery:** Keep **Restart Herald over ADB if it stops answering** turned on under **Configure → TV settings → TV app updates (ADB)** so Home Assistant can restart Herald over local ADB if it stops answering for 2 minutes while the TV is awake.
-- **Cold reboot and standby behavior:** Both `SYSTEM_ALERT_WINDOW` and `MonitorShortcut` survive reboots, and Herald starts automatically after a reboot. On Fire OS 8, Amazon runs more than 90 serialized system and app boot receivers before user apps, so expect Herald to start answering roughly 2 to 3 minutes after a cold reboot. Standby keeps Herald running and responsive without a restart.
+- **Cold reboot and standby behavior:** Both `SYSTEM_ALERT_WINDOW` and `MonitorShortcut` survive reboots, and Herald starts automatically after a reboot. On Fire OS 8 the system starts its own services first, so expect Herald to answer about 2 to 3 minutes after a cold reboot. Standby keeps Herald running and responsive without a restart.
 
 ### Herald Pro on Fire TV
 
@@ -168,7 +168,7 @@ Sideloaded Fire TV APKs activate Herald Pro through web checkout at `herald.tbrk
 
 ## Samsung Tizen
 
-**Preview** · Tizen 4.0 or later (2018+) · Herald `0.5.0` · Installer `0.1.4`
+**Preview** · Tizen 4.0 or later (2018+) · Herald `0.6.0` · Installer `0.1.5`
 
 You’ll need a free Samsung account and a TV on the same network as the installer.
 
@@ -186,9 +186,9 @@ You’ll need a free Samsung account and a TV on the same network as the install
 3. Hold **Power** for five seconds until you see the Samsung logo, or unplug the TV for ten seconds. Standby won’t work.
 4. In the installer, scan for the TV or enter its IP address. The installer picks the right package for Tizen 4.0–8.x (`tizen40`) or 9.0 and later.
 5. Sign in with Samsung. In Home Assistant, the browser may stop at a page that won’t load. Copy the full `http://localhost:4794/signin/callback` address into the wizard and choose **Provision Certificate**. Save the backup ZIP for future updates.
-6. Choose **Install / Update Latest Release**. Once Herald opens, check **Home & Status** for the TV address and select **Test Card**.
+6. Choose **Install / Update Latest Release**. Once Herald opens, check **Home & Status** (**Home** on Tizen 4.0–8.x) for the TV address and select **Test Card**.
 
-[Pair your phone](COMPANION.md#pair-a-phone) or [send a message from Home Assistant](HOME_ASSISTANT.md#install). For a new TV you can also enable **Headless bootstrap pairing** before installation and use the one-time secret in Home Assistant.
+[Pair your phone](COMPANION.md#pair-a-phone) or [send a message from Home Assistant](HOME_ASSISTANT.md#install). To pair a new TV with Home Assistant without reading a code from the screen, [install from the command line with `--bootstrap`](../tizen/installer/README.md#option-c-standalone-cli-scriptable--headless). It prints a one-time secret that works for 10 minutes.
 
 ### Use the Samsung remote
 
@@ -207,7 +207,7 @@ Select the TV in **Herald Tizen Installer** and choose **Install / Update Latest
 <details>
 <summary>Change the Look on Samsung</summary>
 
-Open **Apps → Herald → Look Gallery**. Press **Right** to choose General, Doorbell, Camera, Alert or HUD Chips, then **OK** to apply. Choose **Edit** to copy a Free Look or change a saved one. This uses a custom slot without spending an import. Scan the **Design Studio** QR code to [import a design](QUICK_CONTROLS.md#free-import-and-custom-look-policy).
+Open **Apps → Herald → Look Gallery** (**Looks** on Tizen 4.0–8.x). Press **Right** to choose General, Doorbell, Camera, Alert or HUD Chips, then **OK** to apply. Choose **Edit** to copy a Free Look or change a saved one. This uses a custom slot without spending an import. Scan the **Design Studio** QR code to [import a design](QUICK_CONTROLS.md#free-import-and-custom-look-policy).
 
 </details>
 
@@ -222,6 +222,7 @@ Open **Apps → Herald → Look Gallery**. Press **Right** to choose General, Do
 | A web card says **This TV can’t show web pages** | Some older Samsung TVs have no browser for apps. Show a picture or a Metrics card instead. |
 | Spoken announcements are silent | Some Samsung TVs report text-to-speech without playing it. Chimes and audio clips still play. |
 | A camera won’t play on Tizen 4.0-8.x | Older TVs lack a built-in browser engine, so Herald bridges WebRTC itself and falls back to `push`. See [camera monitors](HOME_ASSISTANT.md#camera-monitors). |
+| A picture or camera from an `https://` address stays empty on a 2018 TV (Tizen 4.0) | The TV may accept only certificates from Let’s Encrypt or Google. In Home Assistant, use `image.path` or `image.camera` for a still picture, or `video.camera` with `transport: push` for a live camera. Home Assistant then sends the pictures itself. |
 | Certificate expired | Sign in again in the installer’s **Provision Certificate** step. Samsung certificates last one year. |
 
 </details>
@@ -234,7 +235,7 @@ Some sets can decode only one video stream at a time. If an image freezes when y
 
 <a id="lg-webos-preview"></a>
 
-**Preview** · webOS TV 22 or later · Herald `0.3.0` · Installer `0.1.9`
+**Preview** · webOS TV 22 or later · Herald `0.4.0` · Installer `0.1.10`
 
 Use the **Overlay** package for alerts, cameras and pairing. It’s the default. **Store Preview** is a separate gallery that replaces the receiver and can’t receive alerts.
 
@@ -328,9 +329,9 @@ Check that the fingerprint matches the one on the TV before you enter the six-di
 Update in place to keep your pairings, settings and [original Free limits](MIGRATION.md#keep-your-original-free-limits).
 
 - Use the installer for [Samsung](#update-samsung) or [LG](#update-lg). [Check daily updates](#samsung-tizen-and-lg-webos-installers).
-- Update the **Home Assistant** integration to `0.12.0` in **Settings → Updates** (2026.11+) or HACS (2026.10), then restart Home Assistant. Updating the integration alone leaves your TV app unchanged.
+- Update the **Home Assistant** integration to `0.13.0` in **Settings → Updates** (2026.11+) or HACS (2026.10), then restart Home Assistant. Updating the integration alone leaves your TV app unchanged.
 
-[What changed in 0.12.0](../CHANGELOG.md#0120)
+[What changed in 0.13.0](../CHANGELOG.md#0130)
 
 ### Android and Fire TV updates
 
@@ -340,7 +341,7 @@ Keep your installed edition. Herald itself never needs **Install unknown apps**.
 |---|---|
 | **Google Play** | Open [Herald on Google Play](https://play.google.com/store/apps/details?id=co.tbrkr.herald) and choose **Update** if available. Play updates can arrive later than GitHub releases. Keep Herald installed while you wait. |
 | **Home Assistant over local ADB** | On each paired TV, open **Configure → TV settings → TV app updates (ADB)**. [Daily updates](#automatic-tv-updates) include prereleases and keep the installed edition. For one-click installs use `update.<tv>_herald_app`. For 0.6.3 or earlier, choose **Standard** or **Remote shortcut** manually once. [Setup and verification](HOME_ASSISTANT.md#updates-and-recovery) |
-| **Obtainium** | Track GitHub releases on your TV with the preset for [Standard](obtainium/herald-standard.json) or [Remote shortcut](obtainium/herald-remote-shortcut.json). |
+| **Obtainium** | Track GitHub releases on your TV with the preset for [Standard](obtainium/herald-standard.json) or [Remote shortcut](obtainium/herald-remote-shortcut.json). The [Remote Keys add-on](obtainium/herald-remote-keys.json) has its own. |
 | **Downloader or TV browser** | Enter **`7352769`** (**Standard**), **`9414112`** (**Remote shortcut**), or **`9247254`** (**Remote Keys add-on**) in Downloader, or open **About → Update Herald** for a QR code and the link for your edition (`herald.tbrkr.co/dl/standard` or `herald.tbrkr.co/dl/remote-shortcut`). Select **Check for update** to check GitHub on demand. |
 
 ### Keeping your Free limits
@@ -348,8 +349,8 @@ Keep your installed edition. Herald itself never needs **Install unknown apps**.
 **Keep Herald installed while you update.** A TV that ran Herald before the new limits keeps [Original Free](MIGRATION.md#keep-your-original-free-limits) across updates as long as it retains its app data. Clearing storage, removing the app or resetting the TV can erase its original limits, settings and pairings. Restoring a purchase restores paid access. It can’t restore lost local data.
 
 - **Android TV, Google TV and Fire TV** need an update with a compatible app ID and signing identity. Update a Play installation in Google Play. For APKs, use your installed edition’s update path (`adb install -r`, Downloader or Home Assistant ADB updates). The Remote Keys add-on updates separately.
-- **Samsung** needs the same author signing profile. Installer `0.1.4` warns before any removal or reinstall. If the installer reports an author mismatch, choose **Cancel** and locate the original profile. Selecting reinstall can remove the existing app.
-- **LG** needs a working Developer Mode session or your existing Homebrew setup. Renew Developer Mode before expiry. LG can remove sideloaded apps when it expires, even when daily installer updates are enabled. Installer `0.1.9` warns before any uninstall with **Cancel** as the safe choice.
+- **Samsung** needs the same author signing profile. The installer warns before any removal or reinstall. If the installer reports an author mismatch, choose **Cancel** and locate the original profile. Selecting reinstall can remove the existing app.
+- **LG** needs a working Developer Mode session or your existing Homebrew setup. Renew Developer Mode before expiry. LG can remove sideloaded apps when it expires, even when daily installer updates are enabled. The installer warns before any uninstall with **Cancel** as the safe choice.
 
 After updating, check one existing automation on each TV. New Free TVs start with two buttons per card or monitor, three status chips, two active Quick Controls and three saved custom Looks. If a previously used TV reports a storage problem, retry with its data intact.
 
@@ -359,7 +360,7 @@ After updating, check one existing automation on each TV. New Free TVs start wit
 
 On each paired TV’s Home Assistant entry, open **Configure → TV settings → TV app updates (ADB)**. Turn on **Allow Home Assistant to update this TV over ADB** and [authorize the connection](HOME_ASSISTANT.md#updates-and-recovery). Leave network debugging available on your trusted network.
 
-**Keep Herald updated daily, including prereleases** is on by default for new and existing authorized TVs. Home Assistant checks GitHub about a minute after setup or restart and then daily. It retries offline TVs and temporary download failures after an hour. An update waits while Herald shows a card, camera, HUD or pairing code or plays a sound. It looks again every 10 minutes and installs after 24 hours at the latest. TVs are updated one after another. It installs only a newer official APK for the installed Standard or Remote shortcut edition. A published prerelease can put the TV ahead of the integration. HACS updates the integration separately.
+**Keep Herald updated daily, including prereleases** is on by default for new and existing authorized TVs. Home Assistant checks GitHub about a minute after setup or restart and then daily. It retries offline TVs and temporary download failures after an hour. An update waits while Herald shows a card, camera, HUD or pairing code or plays a sound. It looks again every 10 minutes and installs after 24 hours at the latest. TVs are updated one after another. It installs only a newer official APK for the installed Standard or Remote shortcut edition. A published prerelease can put the TV ahead of the integration. Home Assistant Marketplace or HACS updates the integration separately.
 
 Clear the daily option for manual updates only, even when the TV is offline. One-click installs and restart recovery stay available. An update can interrupt Herald. An installation already sent to Android may finish. ADB debugging alone, remote buttons and shortcut recovery do not authorize installs. Google Play manages its edition. Update the [Remote Keys add-on](#herald-remote-keys-add-on) separately.
 
@@ -457,6 +458,8 @@ Use the **Remote shortcut** edition or the [Herald Remote Keys add-on](#herald-r
    - **Open HUD** opens the status overlay.
    - **Focus monitor** goes to the camera on screen, or opens the HUD if there is none.
    - **Home Assistant** sends a [button event](HOME_ASSISTANT.md#events) to Home Assistant (Pro).
+
+In Home Assistant, **Configure → TV settings → Remote keys** can also set a gesture to press a **Quick Controls tile**, run a **Home Assistant action**, such as a script, or run a **Herald action**, such as opening a TV app (Pro). The TV’s Remote keys list then shows what runs, such as **Porch light** or **Tile: Porch light**. With an older TV app or integration it shows **Home Assistant**. [Remote keys in Home Assistant](HOME_ASSISTANT.md#events)
 
 To check a button first, choose **Remote keys → Test a button** and press it within 20 seconds. You’ll see its name, number and any assignment. The test is free and won’t run or save a Herald action. Choose **Test again** to check another button. Press **OK** or **Back** to cancel while you wait. If time runs out, try another button. Android reserves some keys. Others go straight to the TV or soundbar.
 

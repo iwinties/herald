@@ -7,12 +7,14 @@ import logging
 import math
 import re
 import time
+from functools import partial
 from hashlib import sha1, sha256
 from pathlib import Path
 from time import monotonic
 from uuid import uuid4
 from weakref import WeakValueDictionary
 
+import aiohttp
 import voluptuous as vol
 from homeassistant.auth.permissions.const import POLICY_READ
 from homeassistant.components import camera, media_source, tts
@@ -376,6 +378,7 @@ FIELDS = {
         "chip_dock_colors": vol.Schema({vol.In(CHIP_POSITIONS): vol.Any(None, "", COLOR)}),
         "chip_dock_opacities": vol.Schema({vol.In(CHIP_POSITIONS): vol.Any(None, vol.All(integer, vol.In(range(0, 101, 5))))}),
         "chip_dock_transitions": vol.Schema({vol.In(CHIP_POSITIONS): vol.Any(None, vol.In(["slide", "fade", "none"]))}),
+        "chip_grid_rows": vol.Schema({vol.In(CHIP_POSITIONS): vol.Any(None, vol.In(["staggered", "even"]))}),
         "hud_idle_timeout": vol.All(integer, vol.Range(min=0, max=600)),
         "status_edge_inset": vol.All(int, vol.Range(min=0, max=96)),
         "clock_size": vol.In(["small", "medium", "large", "xlarge", "huge"]),
@@ -566,7 +569,7 @@ async def media_bytes(hass, data, limit):
         if url.startswith("/"):
             url = get_url(hass, allow_external=False) + url
         async with async_get_clientsession(hass).get(
-            url, timeout=10, allow_redirects=False
+            url, timeout=aiohttp.ClientTimeout(total=10), allow_redirects=False
         ) as reply:
             if reply.status != 200:
                 raise Failure("prepare", "media unavailable")
@@ -1083,6 +1086,7 @@ MEDIA_HEADERS_MESSAGE = "update the TV app to send custom headers with image or 
 DETAIL_MESSAGE = "Update the TV app to 0.8.0 or later to use patterns and stripes, background effects or premium buttons"
 STOPS_MESSAGE = "Update the TV app to use custom gradient stops"
 TYPOGRAPHY_MESSAGE = "update the TV app to use individual typography"
+GRID_ROWS_MESSAGE = "update the TV app to choose the rows of a grid"
 CHIP_ALT_MESSAGE = "update the TV app to use a second pair of arrows on a chip"
 FOCUS_RING_MESSAGE = "update the TV app to use the focus_ring style option"
 CARD_WIDTH_MESSAGE = "update the TV app to use an exact card width"
@@ -1393,6 +1397,8 @@ async def simple(hass, box, name, data, preview, *, monitor_auto_push=None):
         await require_flag(box, "media_headers_v1", MEDIA_HEADERS_MESSAGE)
     if name == "set_display" and (bool(DISPLAY_V3_KEYS & data.keys()) or data.get("chip_layout") in ("grid", *NAV_LAYOUTS)):
         await require_style_v3(box, "the new display, HUD dock, and Quick Controls options")
+    if name == "set_display" and "chip_grid_rows" in data:
+        await require_flag(box, "chip_grid_rows_v1", GRID_ROWS_MESSAGE)
     if name == "set_display" and "hud_close_visibility" in data:
         current = await request(box, "prepare", "GET", "settings")
         if "hud_close_visibility" not in current.get("display", {}):
@@ -1640,6 +1646,13 @@ async def simple(hass, box, name, data, preview, *, monitor_auto_push=None):
         if not rows:
             raise Failure("prepare", "unknown snapshot")
         payload = rows[-1]["settings"]
+        if payload.get("display", {}).get("chip_grid_rows"):
+            await require_flag(box, "chip_grid_rows_v1", GRID_ROWS_MESSAGE)
+        elif (box.data or {}).get("chip_grid_rows_v1") is not True:
+            # An older TV app refuses the setting, even when it is empty.
+            payload = {**payload, "display": {
+                k: v for k, v in payload.get("display", {}).items() if k != "chip_grid_rows"
+            }}
         if uses_alpha_color(payload):
             await require_style_v5(box)
         for part in (payload.get("display", {}), *payload.get("categories", []), *payload.get("looks", [])):
@@ -1717,6 +1730,13 @@ async def guarded(job):
         return Failure("prepare", "preparation failed").reply
 
 
+async def in_turn(late, target, send, *args):
+    """Send to one TV. A TV in `late` has to answer first, which holds up nothing but its own card."""
+    if target in late:
+        await late[target]()
+    return await send(*args)
+
+
 JAVA_SPACE = "".join(map(chr, range(0x21)))
 
 
@@ -1751,7 +1771,16 @@ def spoken_text(data):
     return cut(text, 500)
 
 
-async def prepare_speech(hass, source, data, boxes, *, chime):
+# TVs start to speak together, also one just out of standby that needs a few seconds for its check.
+# One that is still silent this long after the first answer follows on its own.
+SPEECH_GRACE = 3
+
+
+async def prepare_speech(hass, source, data, boxes, *, chime, late):
+    """A task with what each TV needs to speak, and the clip for speakers.
+
+    Returns when the TVs that answer are ready. A task that is still running belongs to a TV that isn't there.
+    """
     speakers = hass.data[DOMAIN]["speakers"]
     defaults = speakers.options
     if source == "message" and "tts" not in data and defaults.get("default_tts"):
@@ -1803,23 +1832,13 @@ async def prepare_speech(hass, source, data, boxes, *, chime):
         label = re.sub(r"[^a-zA-Z0-9_-]+", "-", Path(data[source]).stem)[:80] or "media"
         key = f"sound-{label}-{sha256(blob).hexdigest()[:12]}"
         path = "clips/" + key
-    checks = {}
-    if path:
-        checks = dict(
-            zip(
-                boxes,
-                await asyncio.gather(
-                    *(cached(b, path) for b in boxes.values()), return_exceptions=True
-                ),
-                strict=True,
-            )
-        )
+    checks = {k: asyncio.create_task(cached(b, path)) for k, b in boxes.items() if path and k not in late}
 
     async def payload_for(target, box):
+        if target in late:
+            await late[target]()
         if path:
-            hit = checks[target]
-            if isinstance(hit, Exception):
-                raise hit
+            hit = await (checks[target] if target in checks else cached(box, path))
             payload = {"clip": key}
             if not hit:
                 try:
@@ -1841,10 +1860,20 @@ async def prepare_speech(hass, source, data, boxes, *, chime):
             raise ValueError("no internal url")
         return await speakers.prepare(await content(), chime)
 
-    payloads = await asyncio.gather(
-        *(payload_for(k, b) for k, b in boxes.items()), return_exceptions=True
-    )
-    return dict(zip(boxes, payloads, strict=True)), once(cast_clip)
+    present = [k for k in boxes if k not in late]
+    payloads = {k: asyncio.create_task(payload_for(k, b)) for k, b in boxes.items()}
+    try:
+        if checks:
+            await asyncio.wait(checks.values(), return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait(checks.values(), timeout=SPEECH_GRACE)
+            present = [k for k in present if checks[k].done()]
+        if present:
+            await asyncio.wait([payloads[k] for k in present])
+    except asyncio.CancelledError:
+        for task in (*checks.values(), *payloads.values()):
+            task.cancel()
+        raise
+    return payloads, once(cast_clip)
 
 
 def countdown_end(hass, entity_id):
@@ -1957,13 +1986,15 @@ async def _inferred_cast_suppression(tv_replies, quiet_boxes, quiet_replies):
 
 
 async def audio(
-    hass, name, data, boxes, speaker_ids, preview, *, inferred=False, quiet_boxes=None
+    hass, name, data, boxes, speaker_ids, preview, *, inferred=False, quiet_boxes=None, late
 ):
     raw_data = data
     quiet_boxes = quiet_boxes or {}
     spoken = name == "show_card"
     if spoken:
         card = {k: v for k, v in data.items() if k not in SPOKEN_FIELDS}
+        # Like a silent card: an urgent one also skips the queue on a TV with viewing modes.
+        urgent = {"urgent": data["urgent"]} if "urgent" in data else {}
         data = {**data, "message": spoken_text(data)}
         source = "message"
     else:
@@ -1999,7 +2030,7 @@ async def audio(
 
     try:
         payloads, clip = await prepare_speech(
-            hass, source, data, boxes, chime=fields.get("chime") is not False
+            hass, source, data, boxes, chime=fields.get("chime") is not False, late=late
         )
     except Failure as exc:
         for box in boxes.values():
@@ -2013,8 +2044,8 @@ async def audio(
                     quiet_boxes,
                     await asyncio.gather(
                         *(
-                            guarded(simple(hass, b, name, raw_data, preview))
-                            for b in quiet_boxes.values()
+                            guarded(in_turn(late, k, simple, hass, b, name, raw_data, preview))
+                            for k, b in quiet_boxes.items()
                         )
                     ),
                     strict=True,
@@ -2026,14 +2057,13 @@ async def audio(
         return {**quiet_replies, **{k: exc.reply for k in [*boxes, *speaker_ids]}}
 
     async def send(target, box):
-        payload = payloads[target]
-        if isinstance(payload, Exception):
-            raise payload
+        payload = await payloads[target]
         if "audio_focus" in fields:
             await require_style_v3(box, "audio_focus")
         speech = {**fields, **payload}
         if spoken:
-            reply = await card_action(hass, box, {**card, "announce": speech}, preview)
+            shown = {**card, **(urgent if (box.data or {}).get("viewing_v1") is True else {}), "announce": speech}
+            reply = await card_action(hass, box, shown, preview)
             answer = reply.get("announce")
             if not isinstance(answer, dict):
                 raise Failure("request", "unsupported", 200)
@@ -2078,16 +2108,20 @@ async def audio(
 
     tv_jobs = [send_tv(k, b) for k, b in boxes.items()]
     quiet_jobs = [
-        guarded(simple(hass, b, name, raw_data, preview))
-        for b in quiet_boxes.values()
+        guarded(in_turn(late, k, simple, hass, b, name, raw_data, preview))
+        for k, b in quiet_boxes.items()
     ]
     combined = await asyncio.gather(*tv_jobs, *quiet_jobs)
     tv_replies = dict(zip(boxes, combined[: len(boxes)], strict=True))
     quiet_replies = dict(zip(quiet_boxes, combined[len(boxes) :], strict=True))
     speaker_replies = {}
-    if speaker_ids:
+    # A TV that never answered its check was not part of this card, so it has no say in what speakers do.
+    asked = {k: reply for k, reply in tv_replies.items() if k not in late}
+    if speaker_ids and asked:
         suppress = await _inferred_cast_suppression(
-            tv_replies, quiet_boxes, quiet_replies
+            asked,
+            {k: b for k, b in quiet_boxes.items() if k not in late},
+            {k: reply for k, reply in quiet_replies.items() if k not in late},
         )
         if suppress is not None:
             for target in speaker_ids:
@@ -2100,6 +2134,16 @@ async def audio(
             sp_results = await asyncio.gather(*(send_speaker(k) for k in speaker_ids))
             speaker_replies = dict(zip(speaker_ids, sp_results, strict=True))
     return {**quiet_replies, **tv_replies, **speaker_replies}
+
+
+def _refusal(denied):
+    """Why a TV can't show this. A TV that doesn't answer refuses nothing: it only misses the card."""
+    return next((reply["error"] for reply in denied.values() if reply["error"] != allowances.REFRESH), None)
+
+
+def _unavailable(box):
+    """Home Assistant lists this TV as unavailable: its last status check failed."""
+    return getattr(box, "last_update_success", True) is False
 
 
 def update_snapshots(hass):
@@ -2170,8 +2214,7 @@ def register(hass):
         if any(call.data.get(target) is not None for target in ("device_id", "entity_id", "speakers")):
             return await execute(call)
         # Nobody named a TV, so one that is switched off must not hold up the others.
-        offline = {key for key, box in hass.data[DOMAIN]["boxes"].items()
-                   if getattr(box, "last_update_success", True) is False}
+        offline = {key for key, box in hass.data[DOMAIN]["boxes"].items() if _unavailable(box)}
         with CallToAll():
             return await execute(call, offline)
 
@@ -2297,6 +2340,37 @@ def register(hass):
 
         all_boxes = boxes
         tv_power.touched(boxes.values())
+        checked = (call.service in ("show_card", "show_monitor", "save_look", "restore_settings", "set_quick_controls")
+                   or call.service == "set_chip" and "timer_entity" not in data
+                   or call.service == "announce" and isinstance(card, dict))
+        requested = dict(data)
+
+        async def arrive(key, box):
+            """The steps the other TVs went through together, for one TV that Home Assistant lists as unavailable."""
+            if requested.get("wake"):
+                wakes[key] = await _wake(box, call.service, requested)
+            if checked:
+                await _preflight(box, call.service, requested)
+            if requested.get("first_reply"):
+                try:
+                    hass.data[DOMAIN]["shared_replies"].check(box, requested, call.service == "show_monitor")
+                except ServiceValidationError as exc:
+                    raise Failure("prepare", str(exc)) from None
+            if call.service == "show_monitor":
+                await own_streams(key, box)
+            if turn_off_after:
+                box.power.follow(wakes[key], data["id"])
+            del late[key]
+
+        # Such a TV is asked as part of its own card, so the TVs that are on get theirs at once.
+        # One reply across TVs stays open for 90 seconds, too short to turn a TV on in the meantime.
+        late = {}
+        if (checked or call.service in ("announce", "play_sound")) and not (data.get("first_reply") and data.get("wake")):
+            late = {key: partial(arrive, key, box) for key, box in boxes.items() if _unavailable(box)}
+            if checked and len(late) == len(boxes):
+                late = {}  # no other TV waits, so find out first whether a camera has to be opened at all
+        away = {key: boxes[key] for key in late}
+        boxes = {key: box for key, box in boxes.items() if key not in late}
         wakes, asleep = {}, {}
         if data.get("wake"):
             replies = await asyncio.gather(
@@ -2309,30 +2383,25 @@ def register(hass):
                 else:
                     wakes[key] = reply
             boxes = {key: boxes[key] for key in wakes}
-            if asleep and len(boxes) < 2:
-                # One TV left: its card needs no shared answer.
-                data.pop("first_reply", None)
             # The person asked for these TVs, on or off, so a failure is worth a warning.
             offline = frozenset()
         denied = {}
-        if (call.service in ("show_card", "show_monitor", "save_look", "restore_settings", "set_quick_controls")
-                or call.service == "set_chip" and "timer_entity" not in data
-                or call.service == "announce" and isinstance(card, dict)):
+        if checked:
             if not data.get("camera_toggle"):
                 checks = await asyncio.gather(*(guarded(_preflight(box, call.service, data))
                                                 for box in boxes.values()))
                 denied = {key: reply for key, reply in zip(boxes, checks, strict=True) if not reply["ok"]}
-            if denied and data.get("first_reply"):
-                raise ServiceValidationError(next(iter(denied.values()))["error"])
+            if data.get("first_reply") and (error := _refusal(denied)):
+                raise ServiceValidationError(error)
             boxes = {key: box for key, box in boxes.items() if key not in denied}
 
-        if boxes and call.service == "show_card":
+        if (boxes or late) and call.service == "show_card":
             data, preview = await prepare_preview(hass, data, call.context.user_id)
-        elif boxes and call.service == "announce" and isinstance(card, dict):
+        elif (boxes or late) and call.service == "announce" and isinstance(card, dict):
             data["card"], preview = await prepare_preview(hass, card, call.context.user_id)
-        per_box_monitor_streams = None
-        per_box_monitor_auto = None
-        if boxes and call.service == "show_monitor":
+        per_box_monitor_streams = {}
+        per_box_monitor_auto = {}
+        if (boxes or late) and call.service == "show_monitor":
             src_kinds = {
                 (
                     "camera"
@@ -2347,60 +2416,62 @@ def register(hass):
                 "source": next(iter(src_kinds)) if len(src_kinds) == 1 else "mixed",
                 "streams": len(sources),
             }
-            if any(webos_playback.is_webos_box(b) for b in boxes.values()):
-                per_box_monitor_streams = {}
-                per_box_monitor_auto = {}
-                monitor_id = data.get("id") or "monitor"
-                monitor_mode = data.get("mode", "single")
-                monitor_visibility = data.get("visibility", "independent")
-                for key, box in list(boxes.items()):
-                    mon_report = dict(base_report)
-                    mon_start = monotonic()
-                    try:
-                        prepared_streams = await prepare_monitor(
-                            hass,
-                            sources,
-                            call.context.user_id,
-                            webrtc.schemes_of([box]),
-                            webrtc.transports_of([box]),
-                            box=box,
-                            webos_playback_override=monitor_webos_override,
-                            mode=monitor_mode,
-                            wall_max=data.get("max"),
-                            monitor_id=monitor_id,
-                            visibility=monitor_visibility,
-                        )
-                    except ServiceValidationError as exc:
-                        mon_report["state"] = "failed"
-                        mon_report["prepare_ms"] = round((monotonic() - mon_start) * 1000)
-                        box.camera_prepare = mon_report
-                        denied[key] = Failure("prepare", str(exc)).reply
-                        boxes.pop(key, None)
-                        continue
-                    except Exception:
-                        mon_report["state"] = "failed"
-                        mon_report["prepare_ms"] = round((monotonic() - mon_start) * 1000)
-                        box.camera_prepare = mon_report
-                        denied[key] = Failure("prepare", "preparation failed").reply
-                        boxes.pop(key, None)
-                        continue
-                    transports = {_video_transport_kind(s) for s in prepared_streams}
-                    mon_report["transport"] = (
-                        next(iter(transports)) if len(transports) == 1 else "mixed"
+            monitor_id = data.get("id") or "monitor"
+            monitor_mode = data.get("mode", "single")
+            monitor_visibility = data.get("visibility", "independent")
+
+            async def own_streams(key, box):
+                mon_report = dict(base_report)
+                mon_start = monotonic()
+                try:
+                    prepared_streams = await prepare_monitor(
+                        hass,
+                        sources,
+                        call.context.user_id,
+                        webrtc.schemes_of([box]),
+                        webrtc.transports_of([box]),
+                        box=box,
+                        webos_playback_override=monitor_webos_override,
+                        mode=monitor_mode,
+                        wall_max=data.get("max"),
+                        monitor_id=monitor_id,
+                        visibility=monitor_visibility,
                     )
-                    mon_report["state"] = "prepared"
+                except ServiceValidationError as exc:
+                    mon_report["state"] = "failed"
                     mon_report["prepare_ms"] = round((monotonic() - mon_start) * 1000)
                     box.camera_prepare = mon_report
-                    per_box_monitor_streams[key] = prepared_streams
-                    per_box_monitor_auto[key] = [
-                        isinstance(s, dict)
-                        and "push" in s
-                        and not (isinstance(src, dict) and src.get("transport") == "push")
-                        for src, s in zip(sources, prepared_streams, strict=False)
-                    ]
-                if denied and data.get("first_reply"):
-                    raise ServiceValidationError(next(iter(denied.values()))["error"])
-            else:
+                    raise Failure("prepare", str(exc)) from None
+                except Exception:
+                    mon_report["state"] = "failed"
+                    mon_report["prepare_ms"] = round((monotonic() - mon_start) * 1000)
+                    box.camera_prepare = mon_report
+                    raise Failure("prepare", "preparation failed") from None
+                transports = {_video_transport_kind(s) for s in prepared_streams}
+                mon_report["transport"] = (
+                    next(iter(transports)) if len(transports) == 1 else "mixed"
+                )
+                mon_report["state"] = "prepared"
+                mon_report["prepare_ms"] = round((monotonic() - mon_start) * 1000)
+                box.camera_prepare = mon_report
+                per_box_monitor_streams[key] = prepared_streams
+                per_box_monitor_auto[key] = [
+                    isinstance(s, dict)
+                    and "push" in s
+                    and not (isinstance(src, dict) and src.get("transport") == "push")
+                    for src, s in zip(sources, prepared_streams, strict=False)
+                ]
+
+            if any(webos_playback.is_webos_box(b) for b in boxes.values()):
+                for key, box in list(boxes.items()):
+                    try:
+                        await own_streams(key, box)
+                    except Failure as exc:
+                        denied[key] = exc.reply
+                        del boxes[key]
+                if data.get("first_reply") and (error := _refusal(denied)):
+                    raise ServiceValidationError(error)
+            elif boxes:
                 mon_report = dict(base_report)
                 mon_start = monotonic()
                 try:
@@ -2426,6 +2497,7 @@ def register(hass):
                 for box in boxes.values():
                     box.camera_prepare = dict(mon_report)
                 data["streams"] = prepared_streams
+        boxes.update(away)
         if call.service == "create_pairing_invite" and len(boxes) != 1:
             raise ServiceValidationError("Select exactly one connected Herald TV")
         if call.service == "collect_diagnostics":
@@ -2433,11 +2505,13 @@ def register(hass):
                 raise ServiceValidationError("Select at least one TV target when run_probe is true")
             if not boxes:
                 raise ServiceValidationError("No loaded Herald TVs were selected")
-        if data.pop("first_reply", False):
-            hass.data[DOMAIN]["shared_replies"].start(data, boxes, bool(ids), call.service == "show_monitor")
+        if data.pop("first_reply", False) and boxes:
+            # Also with one TV left: the listener for one reply ignores a press on an ordinary card.
+            hass.data[DOMAIN]["shared_replies"].start(data, all_boxes, bool(ids), call.service == "show_monitor")
         if turn_off_after:
             for key, box in boxes.items():
-                box.power.follow(wakes[key], data["id"])
+                if key not in late:
+                    box.power.follow(wakes[key], data["id"])
         if call.service in ("announce", "play_sound") or (
             call.service == "show_card" and data.get("announce")
         ):
@@ -2447,7 +2521,7 @@ def register(hass):
                 else entities or []
             )
             result = await audio(
-                hass, call.service, data, boxes, list(dict.fromkeys(selected)), preview
+                hass, call.service, data, boxes, list(dict.fromkeys(selected)), preview, late=late
             )
         elif call.service == "show_card" and "announce" not in data:
             excluded_visual = (
@@ -2459,7 +2533,10 @@ def register(hass):
             if excluded_visual:
                 jobs = [
                     guarded(
-                        simple(
+                        in_turn(
+                            late,
+                            k,
+                            simple,
                             hass,
                             b,
                             call.service,
@@ -2469,7 +2546,7 @@ def register(hass):
                             preview,
                         )
                     )
-                    for b in boxes.values()
+                    for k, b in boxes.items()
                 ]
                 result = dict(zip(boxes, await asyncio.gather(*jobs), strict=True))
             else:
@@ -2494,33 +2571,34 @@ def register(hass):
                         preview,
                         inferred=True,
                         quiet_boxes=quiet_boxes,
+                        late=late,
                     )
                 else:
                     jobs = [
-                        guarded(simple(hass, b, call.service, data, preview))
-                        for b in boxes.values()
+                        guarded(in_turn(late, k, simple, hass, b, call.service, data, preview))
+                        for k, b in boxes.items()
                     ]
                     result = dict(zip(boxes, await asyncio.gather(*jobs), strict=True))
         elif call.service == "run_camera_tour":
             result = await tours.run(hass, call, boxes, notify_ids, data)
-        elif call.service == "show_monitor" and per_box_monitor_streams is not None:
-            jobs = [
-                guarded(
-                    simple(
-                        hass,
-                        b,
-                        call.service,
-                        {**data, "streams": per_box_monitor_streams[k]},
-                        preview,
-                        monitor_auto_push=per_box_monitor_auto[k],
-                    )
+        elif call.service == "show_monitor":
+
+            async def monitor(key, box):
+                return await simple(
+                    hass,
+                    box,
+                    call.service,
+                    {**data, "streams": per_box_monitor_streams.get(key, data["streams"])},
+                    preview,
+                    monitor_auto_push=per_box_monitor_auto.get(key),
                 )
-                for k, b in boxes.items()
-            ]
+
+            jobs = [guarded(in_turn(late, k, monitor, k, b)) for k, b in boxes.items()]
             result = dict(zip(boxes, await asyncio.gather(*jobs), strict=True))
         else:
             jobs = [
-                guarded(simple(hass, b, call.service, data, preview)) for b in boxes.values()
+                guarded(in_turn(late, k, simple, hass, b, call.service, data, preview))
+                for k, b in boxes.items()
             ]
             result = dict(zip(boxes, await asyncio.gather(*jobs), strict=True))
         if turn_off_after:

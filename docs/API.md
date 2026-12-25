@@ -8,9 +8,9 @@ Home Assistant and script clients pair with full access. [Herald Companion](COMP
 
 | Platform | Version | `edition` in `GET /v1/info` | Notes |
 |---|---|---|---|
-| Android TV, Google TV, Fire TV | `0.12.0` | `standard`, `remote_shortcut` or `play` | [Saved Looks](#looks) use this TV’s storage limit. |
-| Samsung Tizen 9.0+ and 4.0-8.x | `0.5.0` | `tizen` | Preview. `ancs_v1: false`. `camera_crop_v1: false` on Tizen 4.0-8.x. [Free Look import and storage](#looks). |
-| LG webOS overlay receiver | `0.3.0` | `webos` | Preview. No ANCS. Remote keys only on rooted TVs. [Free Look import and storage](#looks). |
+| Android TV, Google TV, Fire TV | `0.13.0` | `standard`, `remote_shortcut` or `play` | [Saved Looks](#looks) use this TV’s storage limit. |
+| Samsung Tizen 9.0+ and 4.0-8.x | `0.6.0` | `tizen` | Preview. `ancs_v1: false`. `camera_crop_v1: false` on Tizen 4.0-8.x. [Free Look import and storage](#looks). |
+| LG webOS overlay receiver | `0.4.0` | `webos` | Preview. No ANCS. Remote keys only on rooted TVs. [Free Look import and storage](#looks). |
 
 Check capability flags in [`GET /v1/status`](#get-v1status) rather than the platform. Every platform uses the same pairing, lockout and error rules.
 
@@ -55,7 +55,7 @@ auth() { printf 'Authorization: Bearer %s\n' "$HERALD_TOKEN"; }
 
 1. Read the request line and headers (8192 bytes total). Malformed requests, duplicate Authorization headers and unsupported transfer framing return 400 `bad request`. Use Content-Length for uploads.
 2. Check Content-Length before authentication or body parsing. The limit is 65536 bytes except for POST cards (1572864), POST announce (3145728), PUT clips (4194304) and PUT images (2097152). Phone uploads to [`POST /v1/companion/images`](COMPANION.md#photos) stop at 1048576, and [theme code lookups](COMPANION.md#theme-codes) at 1024. Overflow returns 413 `body too large`, even for an invalid key.
-3. Authorize the client, except on the four public routes below. Missing or unknown credentials return 401 `unauthorized`. Match the Bearer scheme case-insensitively followed by one space. During shutdown authentication can return 503 `service stopped`. If refreshing the last-use timestamp fails it returns 500 `credential store failed`.
+3. Authorize the client, except on the four public routes below. Missing or unknown credentials return 401 `unauthorized`. Match the Bearer scheme case-insensitively followed by one space. During shutdown authentication can return 503 `service stopped`. A failed save of the last-use time does not fail the request.
 4. Resolve the route (404 `unknown path`) and method (405 `method not allowed`), then validate the request as described for that operation. A malformed JSON object returns 400 `bad json`. A short body can return 400 `bad request`. Errors use `{"ok":false,"error":"…"}` except for the separate compatibility listener. Success is HTTP 200. The two listeners share 16 connections.
 
 Card, button, chip and request IDs and image keys match `^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$`. Clip keys use the same alphabet with up to 160 characters total. Category IDs match `^[a-z0-9_]{1,32}$`.
@@ -83,7 +83,7 @@ Use these endpoints when `viewing_v1` is true. TV Pro or Complete enables the pr
 
 **Preset audio rules (`allow_audio`) and DND silencing.**
 - `GET /v1/viewing` always returns `allow_audio` on every preset: Cinema, Gaming and Night default to `urgent` (non-urgent audio silenced as `quiet`); Guest is locked to `none` (all audio silenced as `privacy`; non-`none` returns 400 `bad viewing`).
-- Omitting `allow_audio` in `PUT /v1/viewing` applies defaults; selection-only updates preserve custom values. On disk, `viewing-v1.json` omits default `allow_audio` for downgrade safety and writes only customized values (`none` or `all`). The on-TV Viewing Editor exposes an `Audio` row (`Silent`, `Urgent only`, `All`) on non-Guest presets.
+- Omitting `allow_audio` in `PUT /v1/viewing` applies defaults; selection-only updates preserve custom values. The on-TV Viewing Editor exposes an `Audio` row (`Silent`, `Urgent only`, `All`) on non-Guest presets.
 - `display.dnd` silences non-urgent announcements (`409 dnd`), spoken cards (`skipped: "dnd"`) and card sounds while allowing urgent alerts. Card sound muting follows `allow_audio` independently of visual compacting (Guest and Gaming glance pills stay silent).
 - Entering Guest or an `allow_audio: "none"` mode stops all active and queued audio jobs; entering an `allow_audio: "urgent"` mode or enabling `display.dnd` cancels only non-urgent jobs.
 
@@ -363,7 +363,7 @@ For push, wait for `stream.opened` and send its `attempt` on each upload. Stop o
 
 From 0.9.0, check for `companion_v1: true` in the public identity before using the [phone endpoints](COMPANION.md#local-api). Include `role` with the exact value `sender`, `household` or `manager` on both pairing calls. The finish response echoes it. A malformed role returns 400. Changing it between steps counts as a wrong code. Omitting the role on both requests retains the original full-access behavior. A Sender or Household token works only under `/v1/companion` and on `DELETE /v1/clients/self`. A Manager token also works on the [management routes](COMPANION.md#tv-management-manager-role), including [camera search](COMPANION.md#camera-discovery-and-probe) and [iPhone alert status](COMPANION.md#iphone-alerts). A request outside that scope returns 403. Companion voice uploads have the same 3 MiB body limit as `POST /v1/announce`.
 
-The box generates its UUID at first start. Discovery names can change. Pairing uses a six-digit on-screen code valid for 120 seconds. One code may be active at a time. Cancelling it or entering a fifth wrong code starts a 60-second lockout on every platform (Android TV, Fire TV, Samsung Tizen and LG webOS). Restarting the service discards the code. A successful pairing removes it and displays the client name for five seconds.
+The TV app generates its UUID at first start. Discovery names can change. Pairing uses a six-digit on-screen code valid for 120 seconds. One code may be active at a time. Canceling it or entering a fifth wrong code starts a 60-second lockout on every platform (Android TV, Fire TV, Samsung Tizen and LG webOS). Restarting the service discards the code. A successful pairing removes it and displays the client name for five seconds.
 
 A network-started code appears in its own non-focusable overlay and binds to the trimmed client name and requested permissions. A code started under **Pairing & clients → Pair an app or script** takes its client name at finish. A TV-started code stays valid until it times out, also after you leave the pairing screen, and shows again when you come back. The code stays out of card history, events, backups and MQTT. Save the token returned at finish on the client. The box stores its SHA-256 digest, name and timestamps. Tokens contain 32 random bytes encoded as unpadded base64url. Up to 16 clients may pair; use the TV to remove a named client.
 
@@ -444,7 +444,7 @@ herald -sS -H @<(auth) -X DELETE "$box/v1/clients/invites"
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| Paired client. | `clients` contains `client`, `created` and `last_used` (epoch seconds). Phone entries also include `role`. Last use is persisted at most once per 60 seconds. | Shared checks. |
+| Paired client. | `clients` contains `client`, `created` and `last_used` (epoch seconds). Phone entries also include `role`. `last_used` is exact while Herald runs. It is saved at most once an hour per client, so it can be up to an hour older after a restart. | Shared checks. |
 
 ```bash
 herald -sS -H @<(auth) "$box/v1/clients"
@@ -480,6 +480,8 @@ herald -sS -H @<(auth) "$box/v1/status"
 | `style_v3` | True when the receiver supports visual primitives (`blur`, `surface`, `frame_accent`, `edge_glow`, `layout: edge_glow`), `audio_focus`, `display.dnd`, `hud_open`, `hud_idle_timeout`, per-position chip bar maps (`chip_layouts`, `chip_docks`, `chip_dock_titles`, `chip_dock_clocks`, `chip_dock_colors`, `chip_dock_opacities`, `chip_dock_transitions`), countdown chips, stateful control chips (`variant`: `tile`/`square`/`quick_control`/`icon`/`compact`, `indicator`, `sublabel`, `order`, `meter`, `icon_animation`, `badge`, `tile_size`, `on_color`, `button.step`, `button.confirm`), `metrics` cards, and `web` widget cards. |
 | `webview_available` | False when this TV can’t show web pages. Missing on earlier versions of the TV app. |
 | `web_cards_v2` | True when `web` cards follow the shared rules in [Web cards](#web-cards). |
+| `web_pages` | How many web cards this TV keeps live at once: 0 when it can’t show web pages, 1 on TVs with little memory, otherwise 3. It drops to 1 until Herald restarts when a page stops while others are open. Missing on earlier versions, which keep one. |
+| `look_motifs_v1` | True when the receiver draws sculpted Looks: `motif`, its colors, `motif_motion` and `motif_navigation`. |
 | `floating_icons_v1` | Supports `camera_buttons: floating` for always-visible corner icons. Use `on_focus` on earlier TVs with `style_v4`. |
 | `shared_replies_v1` | Supports [one reply across TVs](#post-v1buttonsreply) with Pro. |
 | `button_receipts_v1` | Emits receipts for kept card and monitor presses and supports [confirmation](#post-v1buttonsconfirm). |
@@ -509,8 +511,12 @@ herald -sS -H @<(auth) "$box/v1/status"
 | `button_border_v1` | True when the receiver accepts `button_border`, `button_border_color` and `button_focus_border_color`, and `border_color` and `focus_border_color` in one button's `style`. Omit them when absent. |
 | `chip_alt_v1` | True when the receiver accepts `alt` and `alt_hint` on a chip `button`. Omit both when absent, or the chip returns 400. |
 | `chip_lit_v1` | True when the receiver accepts `lit` on a `quick_control` chip. Omit it when absent, or a saved panel returns 400. |
+| `chip_picture_v1` | True when the receiver draws `picture` on a chip. Omit the field when absent, or a saved panel returns 400. |
+| `chip_graph_v1` | True when the receiver draws `graph` on a chip. Omit the field when absent, or a saved panel returns 400. |
+| `chip_grid_rows_v1` | True when the receiver accepts `display.chip_grid_rows`. Omit it when absent, or a saved panel returns 400. |
 | `shortcut_status_v1` | True when the receiver reports `remote_shortcut` whenever this TV has a shortcut provider. |
 | `remote_keys_v1` | True when the receiver exposes the [remote keys](#remote-keys) routes: Android Remote shortcut edition, Standard/Play with the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on), Samsung Tizen when supported by the TV, or rooted LG webOS with readable `/dev/input`. False or absent otherwise. |
+| `remote_key_labels_v1` | True on Android TV and Fire TV whenever `remote_keys_v1` is: the TV shows [labels](#put-v1remote_keyslabels) for what Home Assistant runs on its Remote keys screen. Absent otherwise. |
 | `tv_state_v1` | True on Remote shortcut (`remote_shortcut`) for current app and media tracking. False on Standard and Google Play. |
 | `tv_control_v1` | True when the receiver supports TV app listing, app launch, deep links, and media/volume/navigation routes. |
 | `pro`, `pro_source`, `pro_deactivated` | Whether Herald Pro is active on this TV, its source (`free`, `license`, or `play`), and whether Pro was explicitly deactivated locally on the TV (tells Home Assistant not to auto-repush a household license). |
@@ -684,9 +690,9 @@ herald -sS -H @<(auth) -X PUT "$box/v1/images/badge" --data-binary @badge.png
 |---|---|
 | `id`, `category` | ID defaults to random 16 hex. Category defaults to `general`; unknown valid category IDs also resolve to `general`. |
 | `title`, `message`, `from` | Strings truncated without splitting a surrogate pair at 120, 1000 and 40 UTF-16 code units. Sender displays as “From …”. |
-| `wake` | Optional boolean. Turns the screen on when it is off and this card would show. Do not disturb, night rules, a hidden category, playback rules and Guest mode still apply, and such a card never turns the TV on. The card answers `waiting`, and shows for its full `duration` once the screen is on. After 15 seconds without a screen it ends as `skipped` with `screen_off`; a card with `duration: 0` keeps waiting. A TV can need several more seconds before it has a picture, so choose a longer `duration`. Ignored with a `delivery` other than `now` and where `screen_wake_v1` is false. |
+| `wake` | Optional boolean. Turns the screen on when it is off and this card would show. Do Not Disturb, night rules, a hidden category, playback rules and Guest mode still apply, and such a card never turns the TV on. The card answers `waiting`, and shows for its full `duration` once the screen is on. After 15 seconds without a screen it ends as `skipped` with `screen_off`; a card with `duration: 0` keeps waiting. A TV can need several more seconds before it has a picture, so choose a longer `duration`. Ignored with a `delivery` other than `now` and where `screen_wake_v1` is false. |
 | `live_text`, `countdown_until` | Optional. With `live_text: true`, `{clock}` in `title` and `message` shows the TV’s time in its own 12 or 24 hour format, and `{remaining}` shows the time left. It counts to `countdown_until` (Unix seconds, 0–4102444800), or to the moment the card closes, and stays at `0:00` afterwards. On a card that stays open without `countdown_until` it is empty. The card keeps its size while the text changes. Speech leaves both out. `countdown_until` without `live_text: true` returns 400 `bad countdown_until`. Needs `live_text_v1`. |
-| `image` | Exactly one of `icon` (e.g. `mdi:garage-open`, drawn locally), `key`, `url` (HTTP/S, 2097152 bytes, 5 s; optional `headers` map with the same bounds, forbidden names, and redaction rules as `video.headers`, redirects disabled, needs `media_headers_v1`) or `data` (base64, 1048576 decoded bytes). Multi-frame GIFs via `url`, `key`, or `data` animate on Android 9+ (API 28+) up to 120 frames and 1920x1080 canvas, downscaled to at most 720 px edge and 518,400 pixels per frame, and pause while hidden or retiring; Android 8 and out-of-bounds GIFs show the first frame as a still, under the same 2 MiB upload/fetch and 1 MiB inline base64 limits. Fetch at acceptance even if waiting. A cache miss, failed fetch or undecodable inline picture leaves the card up and emits image failed. No fetch retry. |
+| `image` | Exactly one of `icon` (e.g. `mdi:garage-open`, drawn locally), `key`, `url` (HTTP/S, 2097152 bytes, 5 s; optional `headers` map with the same bounds, forbidden names, and redaction rules as `video.headers`; no redirects, except on Samsung, where headers and credentials stay with the original site; needs `media_headers_v1`) or `data` (base64, 1048576 decoded bytes). Multi-frame GIFs via `url`, `key`, or `data` animate on Android 9+ (API 28+) up to 120 frames and 1920x1080 canvas, downscaled to at most 720 px edge and 518,400 pixels per frame, and pause while hidden or retiring; Android 8 and out-of-bounds GIFs show the first frame as a still, under the same 2 MiB upload/fetch and 1 MiB inline base64 limits. Fetch at acceptance even if waiting. A cache miss, failed fetch or undecodable inline picture leaves the card up and emits image failed. No fetch retry. |
 | `video` | Choose one supported source from `url` (RTSP, RTSPS, HTTP/S progressive, HLS or DASH), [`whep` or `webrtc`](#webrtc-sources), [`mjpeg` or `snapshot`](#mjpeg-snapshot-and-decoder-options), or [`push`](#outbound-push-streams-stream_push_v1). No SmoothStreaming. |
 | Video options | `tcp` defaults to true. Set it to false to try UDP first. RTSPS always uses TCP. If you omit `muted`, `style.video_sound` controls audio. `timeout` accepts 3–60 seconds. The default is 12 seconds, with a shorter start window for brief LG alerts. `decoder` accepts `auto`, `hardware` or `software`. `buffer_ms` accepts 100–10000. |
 | RTSPS | The default port is 322. The certificate must match the host and chain to a trusted authority unless `cert_sha256` pins the camera’s DER certificate by its SHA-256 digest (64 lowercase hex digits). |
@@ -698,9 +704,9 @@ herald -sS -H @<(auth) -X PUT "$box/v1/images/badge" --data-binary @badge.png
 | `priority` | low, normal (default), high, critical |
 | `look` | Optional existing look ID. Omit to keep the category appearance. An unknown ID, null or a non-string returns 400 `bad look`. |
 | `announce` | Boolean or speech options. See [Spoken cards](#spoken-cards). |
-| `style`, `icon` | Partial style object. Top-level icon takes precedence over style.icon. [Style fields, defaults and admission](STYLES.md). |
+| `style`, `icon` | Partial style object. Top-level icon takes precedence over style.icon. [Style fields](#style-fields) and [Looks](STYLES.md). |
 
-**Style object fields**
+#### Style fields
 
 Defaults below are the category base before looks and overrides.
 
@@ -714,7 +720,7 @@ Colors are `#RRGGBB`, or `#AARRGGBB` with the alpha first (`00` clear, `FF` soli
 | text_size | small, medium, large, xlarge. Title/body sizes as % of height are 2.4/1.8, 3.0/2.2, 3.8/2.8 and 4.6/3.4. | medium |
 | accent | #RRGGBB accent bar. On side and corner cards the bar faces the screen center. Other placements use the left edge. | Category accent |
 | background | #RRGGBB background color. An #AARRGGBB alpha sets `opacity`. | #000000 |
-| opacity | Background opacity, 0–100 in steps of 5. At 0 the content remains visible. | 90 |
+| opacity | Background opacity, 0–100 in steps of 5. At 0 the content remains visible. Android 12 and later caps overlays that let touches through at about 80%. | 90 |
 | icon | none, info, bell, door, camera, alarm, warning, home, media, megaphone, person, package, tv, timer, check, `mdi:<name>` (offline Material Design Icon), `emoji:<text>` (1–8 Unicode code points, no whitespace, space characters or ISO controls), `image:<key>` (cached image key). A missing picture draws no icon. | Category icon |
 | duration | Integer seconds 3–3600, or 0 for a sticky card | Category duration |
 | sticky_cap | For a sticky card, inherit the TV cap, set 60–86400 seconds, or set 0 to remove its expiry timer. Dismissal, replacement and explicit clear still apply. | inherit |
@@ -736,9 +742,9 @@ Colors are `#RRGGBB`, or `#AARRGGBB` with the alpha first (`00` clear, `FF` soli
 | ticker_speed | slow, normal, fast (1.2, 1.8 and 2.7 em per second at the displayed text size) | normal |
 | edge_margin | Whole percent of the screen on each anchored axis, 0–10. Full-width cards fill the horizontal axis. | 3 |
 | animation | Legacy entrance alias: slide, fade, none. Explicit transition_in wins within the same style. | slide |
-| layout | card, text, strip, pill, edge_glow | card |
-| blur | none, soft, strong | none |
-| surface | flat, tinted, gradient (top-to-bottom 3-stop), sweep (left-to-right 3-stop), radial (off-center vignette) | flat |
+| layout | card, text, strip, pill, edge_glow (only the glow at the edges of the TV, no card) | card |
+| blur | none, soft, strong. A frosted sheen. Android 12 and later can also blur the screen behind a centered card. | none |
+| surface | flat, tinted (a wash of the accent), gradient (top-to-bottom 3-stop), sweep (left-to-right 3-stop), radial (off-center vignette) | flat |
 | background_effect | none, aurora, chase, prism, rain, bokeh, landscape, equalizer, contours, orbit, weave, aurora_glass, ripples, fluted, bloom, liquid, layers. [Background light](STYLES.md#background-light) (Pro) | none |
 | effect_color | Main color for the effect. `auto` restores its original hues. Accepts `#RRGGBB` or `#AARRGGBB` in HA and the TV API. | auto |
 | effect_highlight_color | Secondary color for the effect. Same values as `effect_color`. | auto |
@@ -764,8 +770,8 @@ Colors are `#RRGGBB`, or `#AARRGGBB` with the alpha first (`00` clear, `FF` soli
 | motif_motion | `auto`, `still`, or `normal`. Keeps `odeon` still by default and respects system reduced-motion settings. Pro. Requires `look_motifs_v1`. | auto |
 | motif_navigation | `default`, `look`, `radial`, or `paged`. Optional per-Look Quick Controls navigation; default navigation, hold-to-adjust and confirmations stay unchanged when not opted in. Pro. Requires `look_motifs_v1`. | default |
 | gradient_stops | `auto` or three comma-separated color@percent pairs, e.g. `#103050@0,auto@35,#80501B34@100`. Use `auto`, #RRGGBB or #AARRGGBB with strictly increasing whole percentages 0–100. Requires `gradient_stops_v1`. See [Gradient stops](STYLES.md#gradient-stops). | auto |
-| frame_accent | none, brackets | none |
-| edge_glow | none, top, edges, frame | none |
+| frame_accent | none, brackets (L-shaped corners on the frame) | none |
+| edge_glow | none, top, edges (left and right), frame (all four edges). A breathing accent glow at the edges of the TV. | none |
 | corner | none, small, medium, large, pill | small |
 | border | none, thin, medium, thick. When a request sends `border_color` without `border` and the Look has no border, the card gets a thin one (`button_border_v1`). The same goes for button borders. | none |
 | border_color | #RRGGBB | #FFFFFF |
@@ -813,15 +819,18 @@ Pictures decode within 1920 px on the longest side and 2073600 pixels, then scal
 
 ## Web cards
 
-A `web` card shows any `http://` or `https://` page, on your network or a public site. It works the same on Android TV, Fire TV, Samsung and LG. TVs with `web_cards_v2` in their status (`0.11.8`, Samsung `0.4.3`, LG `0.2.8` or later) follow all the rules below.
+A `web` card shows any `http://` or `https://` page, on your network or a public site. It works the same on Android TV, Fire TV, Samsung and LG. TVs with `web_cards_v2` in their status (`0.11.8`, Samsung `0.4.3`, LG `0.2.8` or later) follow the rules below. Several pages at once, see-through and floating pages, and buttons below the page need a TV app with `web_pages` in its status.
 
-- **Size.** The page is laid out as if the screen were 960 CSS pixels wide, so it looks the same on every TV. `zoom` scales that. `height` is in pixels of a 1080-line screen, 120 to 900 and at most 78 % of the screen. Without it, or at `0`, the card follows the height of the page, up to 72 % of the screen.
+- **Size.** The page is laid out as if the screen were 960 CSS pixels wide, so it looks the same on every TV. `zoom` scales that. `height` is in pixels of a 1080-line screen, 120 to 900 and at most 78 % of the screen. Without it, or at `0`, the card follows the height of the page, up to 72 % of the screen. A page that fills its box, for example with `height: 100vh`, has no height of its own: set `height`.
+- **Background.** A page without a background of its own shows the card behind it. If its text is hard to read, set a background in the page or use a Look with a fitting color.
+- **Buttons.** On a card without a title, message, sender or metrics the page starts at the top and the buttons are below it.
+- **Floating pages.** On such a card, a page with `html, body { background: transparent }` in its CSS floats: the card has no background, border, shadow or accent, and its buttons are below the page. To keep the card, name a `look` in the request, or a style field such as `border`, `opacity` or `background`. An expanded card has its normal look. To float any other page, send `opacity: 0` with `border`, `shadow` and `accent_style` set to `none`.
 - **Links and redirects.** While the page first loads it can redirect to another site, as sign-in pages do. Once a page has loaded and stayed for half a second, or 10 seconds after the first page of that site appeared, it stays there. Downloads and pages that never arrive don’t extend those 10 seconds. It never goes from `https` to `http`, or from a public site to an address on your network. TVs judge that by the address as it is written, such as `10.0.0.5` or `nas.local`. LG also refuses a public name that leads to your network or to the TV itself. The name in the card’s own `url` may lead to your network.
 - **Sign-ins.** The page opens without your browser’s sign-ins. A Home Assistant dashboard needs a [trusted-network login](https://www.home-assistant.io/docs/authentication/providers/#trusted-networks) for the TV’s address. Never put a password or access token in the URL.
 - **Updates.** Posting the same card ID again keeps the page as it is unless `url`, `zoom`, `interactive` or the choice between a set and an automatic height changes.
-- **One page at a time.** The web card that arrived last is live. An older one says that it is paused and comes back when the newer one leaves.
+- **Several pages.** Up to three web cards are live at once, or as many as `web_pages` in the status says. An older one says that it is paused and comes back when a newer one leaves.
 - **Problems.** If the page can’t be shown, the card says why: no connection, a certificate the TV doesn’t trust, a page that needs a sign-in, or an error code from the server. If the address is a file to download, the card says that the page didn’t load. A page that is already shown stays when it offers a download or a link to an app. Herald never saves files or opens apps from a page.
-- **Differences by TV.** A self-signed `https` certificate is refused, except on LG for an address on your network, including names such as `nas.local` or `nas.lan`. On Samsung a redirect is checked at its final address. On LG before webOS 24, only the server can redirect the page, not a script in it. On every LG TV, cookies last until Herald restarts. A page there may pass through 20 sites at most.
+- **Differences by TV.** A self-signed `https` certificate is refused, except on LG for an address on your network, including names such as `nas.local` or `nas.lan`. On Samsung a redirect is checked at its final address. On LG before webOS 24, only the server can redirect the page, not a script in it. On every LG TV, cookies last until Herald restarts, and two cards of the same site keep separate page storage, so a site can ask for a sign-in in each. A page there may pass through 20 sites at most.
 
 `webview_available: false` in the status means that this TV has no web engine Herald can use. Show a picture or a `metrics` card there instead.
 
@@ -877,7 +886,7 @@ Card validation runs first, followed by the speech wrapper, announcement member 
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| Path ID and chip fields below. Upsert the whole chip. | `{"ok":true}` | 400 `bad id`, `bad json`, `bad chip` or `bad look`, 402 Herald Pro required (`variant: quick_control`, `button.step`, `button.alt`, too many status chips or controls for the installation, Pro Look, individual typography or v3 style override), 409 `too many chips` (more than 12 chips without `source`, or more than 10 with `source: quick_controls`), 500 `store failed`. |
+| Path ID and chip fields below. Upsert the whole chip. | `{"ok":true}` | 400 `bad id`, `bad json`, `bad chip` or `bad look`, 402 Herald Pro required (`variant: quick_control`, `button.step`, `button.alt`, `picture`, `graph`, too many status chips or controls for the installation, Pro Look, individual typography or v3 style override), 409 `too many chips` (more than 12 chips without `source`, or more than 10 with `source: quick_controls`), 500 `store failed`. |
 
 ```bash
 herald -sS -H @<(auth) -X PUT "$box/v1/chips/status" --json '{"text":"Ready","color":"#FFFFFF"}'
@@ -980,15 +989,19 @@ Chips persist across restarts. Delete them explicitly or set an expiry.
 | `variant` | `chip` (default), `tile` (horizontal), `square` (two per row), `quick_control` (filled cards with a 3dp white focus ring and staggered two-column grid), `icon` (square or circular button) or `compact` |
 | `indicator` | `none`, `toggle`, `action`, `level` or `lock` |
 | `icon_animation` | `none` (default), `spin` (active fans rotate at a speed scaled by the `meter` fraction) or `pulse` (heating, cooling or recording) |
-| `badge` | A top-right pill on `quick_control` cards. Use 1–16 characters on one line, such as room temperature. |
-| `tile_size` | Height hint for `quick_control` grids. Use `auto` (default), `compact`, `medium` or `tall`. |
+| `badge` | A small pill: in the top right corner of `quick_control` and `square` tiles, at the end of `tile`. Use 1–16 characters on one line, such as room temperature. A `quick_control` tile with a badge is always tall. |
+| `tile_size` | Height hint for `quick_control` grids. Use `auto` (default), `compact`, `medium` or `tall`. A tile with a `badge` is always tall. |
 | `on_color` | Fill for an active `quick_control` card (`#RRGGBB` or `#AARRGGBB`). Text contrast adjusts automatically. |
 | `lit` | Set to `false` to give a `quick_control` card that is `on` its resting fill, such as a thermostat that isn’t heating or cooling. The text, slider and button keep the real state. Check `chip_lit_v1`. |
+| `picture` | A picture on the tile, from the [image store](#put-v1imageskey). Needs Herald Pro. `key` is required. `fit` is `icon` (default, in place of the icon) or `background` (behind the tile, on full-size `square`, `tile` and `quick_control` cards; smaller ones use it as the icon). `shape` is `circle` (default), `rounded` or `square` and applies to `icon`. A missing image shows the tile's normal icon. Check `chip_picture_v1`. |
+| `graph` | A small graph behind the text of a `square`, `tile` or `quick_control` card without a `meter`. Needs Herald Pro. `points` is a list of 2–48 whole numbers from 0 (lowest) to 1000 (highest), oldest first, with `null` for a gap and at least two numbers. Check `chip_graph_v1`. |
 | `meter` | Supply `value`. Optional fields are `min`, `max`, `step`, `unit`, `color` and `style` (`bar`, `ticks` or `segmented`). |
 
 **Order and placement.** While the screen is on, high priority comes first, then explicit `order` (ascending), then newest. `display.chip_max_visible` applies to every position (1–10, default 5). Extra chips appear as a count. Use `display.chip_layout` for the default `row`, `column` or `grid` and `display.chip_layouts` for individual positions. Grids use two columns at the sides and two rows at the top or bottom center.
 
 **Docks.** Use `display.chip_docks` (`none`, `scrim` or `panel`), `display.chip_dock_titles` and `display.chip_dock_clocks`. Set colors and opacity with `display.chip_dock_colors` and `display.chip_dock_opacities`. `display.chip_dock_transitions` sets the animation for each edge (`none`, `slide` or `fade`).
+
+**Grid rows.** A two-column grid with only `quick_control` cards is staggered: each column runs on by itself, so a low card is followed at once by the next one. Set `display.chip_grid_rows` for that position to `even` to give cards next to each other the same height. Other grids always have even rows.
 
 **Remote and display.** In a grid, all four arrows move between tiles. Hold **OK** for about 380 ms to adjust a value with the arrows. **OK** or **Back** finishes. A visible high-priority chip pulses when it appears, gains priority or changes text, icon or color while high. At night the row uses 60% opacity. Pixel shift moves it up to 6 px every 120 seconds.
 
@@ -1006,7 +1019,7 @@ Chip `style.transition_in` and `style.transition_out` accept card transitions. I
 
 Chip `visibility` (`always`, `with_cards` or `on_demand`) overrides `display.chip_visibility` for that chip; omit it or send null to follow the TV. An open-door alert can show always while a summary waits for the HUD.
 
-Chip `style` accepts `font`, `font_weight`, `chip_font`, `chip_font_weight`, `chip_text_scale`, `blur`, `surface`, `gradient_stops`, `pattern`, `pattern_tile`, `pattern_spacing`, `pattern_mode`, `pattern_x`, `pattern_y`, `pattern_scale`, `pattern_color`, `pattern_opacity`, `stripe`, `stripe_color`, `stripe_width`, `chip_shape`, `chip_size`, `chip_padding`, `focus_ring`, `icon_color`, `text_color`, `background`, `opacity`, `border` and `border_color` (`chip_gap` is read from `display.chip_look`, not per chip). Colors use #RRGGBB, or #AARRGGBB on TV app 0.7.4 or newer. Set `icon_color` to `auto` to use the chip color. A circular icon uses equal width and height. Labeled chips fall back to a pill. Card-style tiles have their own corner defaults. Omit `style` for the existing chip appearance.
+Chip `style` accepts `font`, `font_weight`, `chip_font`, `chip_font_weight`, `chip_text_scale`, `blur`, `surface`, `gradient_stops`, `pattern`, `pattern_tile`, `pattern_spacing`, `pattern_mode`, `pattern_x`, `pattern_y`, `pattern_scale`, `pattern_color`, `pattern_opacity`, `stripe`, `stripe_color`, `stripe_width`, `chip_shape`, `chip_size`, `chip_padding`, `focus_ring`, `icon_color`, `text_color`, `background`, `opacity`, `border`, `border_color`, `transition_in`, `transition_out`, the `motif` keys and the `chip_focus_*` and `chip_tooltip_*` keys. `chip_gap` is read from `display.chip_look`, not per chip. Colors use #RRGGBB, or #AARRGGBB on TV app 0.7.4 or newer. Set `icon_color` to `auto` to use the chip color. A circular icon uses equal width and height. Labeled chips fall back to a pill. Card-style tiles have their own corner defaults. Omit `style` for the existing chip appearance.
 
 A missing or null `look` inherits `display.chip_look`. A missing or null `position` inherits `display.chip_placement`. Valid positions are top_left, top, top_right, bottom_left, bottom and bottom_right. An unknown look string gives 400 `bad look`. A non-string look or invalid position gives 400 `bad chip`. Deleting a chip's named look preserves the stored name, ID and expiry. The chip draws with the display look until its named look exists again.
 
@@ -1130,7 +1143,7 @@ herald -sS -H @<(auth) -X DELETE "$box/v1/looks/notice"
 
 ## Remote keys
 
-With the Remote shortcut edition, or Standard or Google Play with the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on), assign actions to a press, hold or double press. Without a shortcut provider, `/v1/status` omits `remote_keys_v1` and `remote_shortcut`, and these routes return 404 `not available`. [Set up remote keys on the TV](SETUP.md#remote-keys)
+With the Remote shortcut edition, or Standard or Google Play with the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on), assign actions to a press, hold or double press. Without a shortcut provider, `/v1/status` omits `remote_keys_v1` and `remote_shortcut`, and these routes return 404 `not available`. Samsung and LG TVs without readable remote keys report `remote_keys_v1: false` and answer 501 `not supported on platform`. [Set up remote keys on the TV](SETUP.md#remote-keys)
 
 A learned key is an object:
 
@@ -1141,7 +1154,7 @@ A learned key is an object:
 | `key_code` | Android key code, 1–400. Home (3), Power (26), Sleep (223), Wakeup (224), Assist (219), Voice assist (231) and 0 are refused. |
 | `device` | Android input device descriptor of one remote (up to 64 characters), or null for any remote. |
 | `device_name` | Remote name for display only (up to 64 characters), or null. |
-| `press`, `hold`, `double` | `none`, `hud` (open the HUD), `monitor` (focus the monitor on screen, or open the HUD if there is none) or `event` (send `remote.key`). At least one is not `none`. Missing means `none`. |
+| `press`, `hold`, `double` | `none`, `hud` (open the HUD), `monitor` (focus the monitor on screen, or open the HUD if there is none) or `event` (send `remote.key`). At least one is not `none`. Missing means `none`. Home Assistant can run a Quick Controls tile or an action for an `event` gesture; the TV still sends `remote.key`. |
 | `keep_normal` | True to let the button do its normal job as well. Default false. |
 
 Each `key_code` and `device` pair must be unique. A list holds up to 16 keys. Free runs one key with one `hud` or `monitor` action. Pro is required for `event` actions, additional keys or multiple actions on one key. A TV that loses Pro keeps the list and runs only the first `hud` or `monitor` action.
@@ -1170,6 +1183,25 @@ Send exactly `{"paused":true}` to pause or `{"paused":false}` to resume. This au
 Pause defaults to off and survives restarts. It stops classic and learned shortcuts, cancels button capture and leaves Home and Back navigation available when connected. The saved mode, target, keys and revision stay intact. While paused, `active` is zero. A hold already reported to Home Assistant receives its end event on pause.
 
 `filter_reason` can be `idle`, `disconnected`, `paused`, `capture`, `shortcut`, `learned_keys`, `shortcut_and_keys` or `finishing_press` (waiting for a release). An older add-on can report `unknown` while filtering. `filtering` is the provider’s last reported key filtering request. It can take a moment to catch up with a pause or resume.
+
+### `GET /v1/remote_keys/labels`
+
+| Request | Success | Route errors in check order |
+|---|---|---|
+| No fields. | `ok`, `labels` (empty until something sets them). | Shared checks; 404 `not available`. |
+
+### `PUT /v1/remote_keys/labels`
+
+Tells the TV what Home Assistant runs for a key's `event` gestures, so its Remote keys screen can show **Porch light** instead of **Home Assistant**. Labels are display only: they change no key, no revision and nothing a button does, and they emit no event. Android TV and Fire TV only; detect support with `remote_key_labels_v1` in `/v1/status`. The Herald integration keeps them up to date.
+
+| Request | Success | Route errors in check order |
+|---|---|---|
+| Exactly `{"labels": {"<key id>": {"press": text, "hold": text, "double": text}}}`. Replaces every label; `{"labels":{}}` clears them. Up to 16 keys, each with at least one of the three gestures. A text has 1–60 characters, without line breaks or control characters. An id that isn't in the key list is kept and not shown. | Same as GET after saving. | Shared checks; 404 `not available`; 400 `bad json`; 400 `bad remote key` with `field` `labels` or `labels.<key id>`; 500 `store failed`. |
+
+```bash
+herald -sS -H @<(auth) -X PUT "$box/v1/remote_keys/labels" \
+  --json '{"labels":{"red":{"press":"Porch light"}}}'
+```
 
 ### `POST /v1/remote_keys/learn`
 
@@ -1231,7 +1263,7 @@ herald -sS -H @<(auth) "$box/v1/tv/artwork" -o artwork.jpg
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| `{"package"?: "...", "uri"?: "..."}` (at least one required; both allowed to scope a deep link to a package). Package max 160 chars (`^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$`); URI max 2048 chars (rejects `file`, `content`, `javascript`, `data`, `intent` schemes and whitespace or control chars). Requires Herald Pro. | `ok`, `package`, `component`, `uri`. Android suppresses background activity launches for 5 s after pressing Home (`STOP_APP_SWITCHES` cooldown) even with overlay permission granted. | Shared checks; 405 `method not allowed`; 400 `bad json`; 400 `bad request` (unknown keys or neither field), 400 `bad package`, 400 `bad uri`; 402 `Herald Pro required for TV app launch`; 409 `not available`; 409 `overlay not allowed` (API 29+ when overlay permission is missing); 404 `app not found`. |
+| `{"package"?: "...", "uri"?: "..."}` (at least one required; both allowed to scope a deep link to a package). `package` is the ID from `GET /v1/tv/apps`, max 160 chars: a package name on Android (`^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$`), or letters, digits, `.`, `_` and `-` on Samsung and LG. URI max 2048 chars (rejects `file`, `content`, `javascript`, `data`, `intent` schemes and whitespace or control chars). Requires Herald Pro. | `ok`, `package`, `component`, `uri`. Android suppresses background activity launches for 5 s after pressing Home (`STOP_APP_SWITCHES` cooldown) even with overlay permission granted. | Shared checks; 405 `method not allowed`; 400 `bad json`; 400 `bad request` (unknown keys or neither field), 400 `bad package`, 400 `bad uri`; 402 `Herald Pro required for TV app launch`; 409 `not available`; 409 `overlay not allowed` (API 29+ when overlay permission is missing); 404 `app not found`. |
 
 ```bash
 herald -sS -H @<(auth) -X POST "$box/v1/tv/launch" --json '{"package":"com.google.android.youtube.tv"}'
@@ -1241,7 +1273,23 @@ herald -sS -H @<(auth) -X POST "$box/v1/tv/launch" --json '{"package":"com.googl
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| `{"command": "...", "package"?: "..."}` where `command` is one of `play`, `pause`, `play_pause`, `stop`, `next`, `previous`, `volume_up`, `volume_down`, `volume_set`, `mute`, `seek`, `wake`, `home`, `back`. `seek` needs `position_ms` (0–86400000) and `volume_set` needs `level` (0–100), both whole numbers. Requires Herald Pro. | `ok`, `command`, `method` (`transport`, `audio_manager`, `activity`, or `accessibility`), `confirmed` (false when only a system media key was sent and no player confirmed it, or when `wake` was sent and the screen is not on yet), plus `package` for playback commands, `volume_fixed` for volume/mute commands or `volume_level` for `volume_set`. `volume_set` uses the nearest step of the TV and reads it back. With `package`, playback commands require a controllable media session for that app. Omit `package` to allow a global media key if transport controls are unavailable. Standard and Google Play editions use global playback keys for untargeted playback. Omit `package` on these editions. To target a particular session, use Remote shortcut with Notification Access and an active controllable session. Volume, Home and Back are device commands. `home` and `back` need a shortcut provider (`tv.navigation_supported`) with its Accessibility service bound: the Remote shortcut edition, or the Herald Remote Keys add-on. | Shared checks; 405 `method not allowed`; 400 `bad json`; 400 `bad request`, 400 `bad command`, 400 `bad package`, 400 `bad position_ms`, 400 `bad level`; 402 `Herald Pro required for TV media control`; 404 `not available` (`home`/`back` without a shortcut provider); 409 `shortcut off` (`home`/`back` while unbound), 409 `navigation failed` (Android refused the Home or Back action), 504 `navigation timeout` (the add-on didn’t answer within 2 seconds), 409 `media session unavailable` for a targeted playback command without a matching controllable session, 409 `seek not supported` when the current app offers no seeking, and always on Samsung TVs with Tizen 4 to 8, 409 `volume not supported` with a fixed volume, 409 `volume not changed` when the TV kept another volume, 409 `wake not supported` (always on Samsung TVs). |
+| `{"command": "...", "package"?: "..."}` with `play`, `pause`, `play_pause`, `stop`, `next`, `previous`, `volume_up`, `volume_down`, `volume_set`, `mute`, `seek`, `wake`, `home` or `back`. `seek` needs `position_ms` (0–86400000) and `volume_set` needs `level` (0–100), both whole numbers. Requires Herald Pro. | `ok`, `command`, `method` (`transport`, `audio_manager`, `activity` or `accessibility`), `confirmed`, and `package` for playback, `volume_fixed` for volume and mute or `volume_level` for `volume_set`. | Shared checks; 405 `method not allowed`; 400 `bad json`, `bad request`, `bad command`, `bad package`, `bad position_ms` or `bad level`; 402 `Herald Pro required for TV media control`; then the errors below. |
+
+- **`package`** names the app to control. It needs a media session Herald can control: the Remote shortcut edition with Notification access. Without `package`, Herald falls back to a global media key, which is all the Standard and Google Play editions have. Volume, Home and Back are device commands.
+- **`home` and `back`** need a shortcut provider (`tv.navigation_supported`) with its Accessibility service on: the Remote shortcut edition or the Herald Remote Keys add-on.
+- **`confirmed`** is false when only a media key was sent and no player confirmed it, or when `wake` was sent and the screen isn’t on yet. `volume_set` uses the nearest step of the TV and reads it back.
+
+| Status | Error | Cause |
+|---|---|---|
+| 404 | `not available` | `home` or `back` without a shortcut provider |
+| 409 | `shortcut off` | `home` or `back` while the Accessibility service is off |
+| 409 | `navigation failed` | Android refused the Home or Back action |
+| 409 | `media session unavailable` | No session Herald can control for that `package` |
+| 409 | `seek not supported` | The app offers no seeking. Always on LG and on Samsung with Tizen 4 to 8. |
+| 409 | `volume not supported` | The TV has a fixed volume |
+| 409 | `volume not changed` | The TV kept another volume |
+| 409 | `wake not supported` | Always on Samsung and LG |
+| 504 | `navigation timeout` | The add-on didn’t answer within 2 seconds |
 
 ```bash
 herald -sS -H @<(auth) -X POST "$box/v1/tv/media" --json '{"command":"play_pause"}'
@@ -1265,7 +1313,7 @@ herald -sS -H @<(auth) "$box/v1/settings"
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| Partial document. Objects merge by key. Supplied `looks`, `categories`, `ntfy.topics`, `ancs.allow_apps`, `ancs.blocked_apps` and `ancs.app_categories` each replace their whole list or map. Pass `"replace": true` for a full-snapshot restore: all seven per-position display maps (`chip_layouts`, `chip_docks`, `chip_dock_titles`, `chip_dock_clocks`, `chip_dock_colors`, `chip_dock_opacities`, `chip_dock_transitions`) start from empty (clearing omitted maps) and colliding custom Look IDs are migrated. | Same as GET after saving. A changed port takes effect after the reply, then discovery registers again. | 400 `bad json`, 400 `bad settings` with a dotted `field` identifying the validation failure, 402 Herald Pro required, 500 `settings store failed`. |
+| Partial document. Objects merge by key. Supplied `looks`, `categories`, `ntfy.topics`, `ancs.allow_apps`, `ancs.blocked_apps` and `ancs.app_categories` each replace their whole list or map. Pass `"replace": true` for a full-snapshot restore: all eight per-position display maps (`chip_layouts`, `chip_docks`, `chip_dock_titles`, `chip_dock_clocks`, `chip_dock_colors`, `chip_dock_opacities`, `chip_dock_transitions`, `chip_grid_rows`) start from empty (clearing omitted maps) and colliding custom Look IDs are migrated. | Same as GET after saving. A changed port takes effect after the reply, then discovery registers again. | 400 `bad json`, 400 `bad settings` with a dotted `field` identifying the validation failure, 402 Herald Pro required, 500 `settings store failed`. |
 
 ```bash
 herald -sS -H @<(auth) -X PUT "$box/v1/settings" --json '{"display":{"max_visible":3}}'
@@ -1336,8 +1384,8 @@ A changed document increments `revision` and emits one settings.changed event. A
 | Root | `schema` 2, `looks` (custom only, default `[]`), `revision` integer, `categories` up to 32 unique IDs including built-ins, and groups below. |
 | `device` | `name` 1–40 Unicode code points (initially Android device name or model), `port` 1024–65535 (7979). |
 | `pairing` | `allowed` true. |
-| `display` | `max_visible` 1–6 (3), `night_start` and `night_end` HH:MM local (22:00, 07:00), `chip_visibility` and `clock_visibility` always (default), with_cards or on_demand, `hud_close_visibility` always (default), briefly or never, `hud_on_card` pause (default), keep or close, `hud_idle_timeout` 0–600 s (0 = disabled; closes the HUD after idle seconds, reset on any remote key, and paused while the remote is on a camera or a camera fills the screen), `chip_look` must name an existing look (default `glass`), `chip_placement` top_left (default), top, top_right, bottom_left, bottom or bottom_right, `chip_max_visible` 1–10 (5; global cap per bar), `chip_layout` row (default), column or grid, `chip_layouts` map of position (`top_left`..`bottom_right`) to `row`, `column` or `grid` overriding `chip_layout` for that bar (set a position to `null` to clear; default `{}`), `chip_docks` map of position to `none`, `scrim`, or `panel` adding an optional container backdrop behind that bar (set a position to `null` to clear; default `{}`), `chip_dock_titles` map of position to header title string (1–40 single-line chars, `null` clears; default `{}`), `chip_dock_clocks` map of position to boolean enabling an embedded header clock (`null` clears; default `{}`), `chip_dock_colors` map of position to `#RRGGBB` panel fill color, or `#AARRGGBB` whose alpha sets that panel's opacity in place of `chip_dock_opacities` (`null` clears; default `{}`), `chip_dock_opacities` map of position to integer `0–100` in multiples of 5 (`null` clears; default `{}`), `chip_dock_transitions` map of position to `none`, `slide`, or `fade` whole-bar entrance/exit animation (`null` clears; default `{}`), `dnd` false (skips non-critical cards as `dnd`, hides routine chips outside the open HUD, silences non-urgent announcements with `409 dnd`, non-urgent spoken cards with `skipped: "dnd"` and non-urgent card sounds, and cancels active/queued non-urgent audio jobs when enabled), `pixel_shift` true, `sticky_cap` 60–86400 s (3600 by default), or 0 for no expiry timer, `focus_while_playing` true, `video_decoder` auto (default), hardware (both hardware-first with software fallback on failure/stall) or software (software-first). |
-| `display` clock | `clock_enabled` false, `clock_placement` same six positions (top_right), `clock_font` sans (default), condensed, serif, mono, light, thin, `system:<family>` (a family the TV's fonts.xml declares; `GET /v1/fonts` lists them) or `google:<Family>[:<weight>]` (any Google Font; the TV downloads its TrueType file once over HTTPS from Google Fonts and keeps it, drawing the default sans until it arrives), `clock_weight` thin, extralight, light, normal, medium, semibold, bold, extrabold or black, `clock_size` small, medium, large, xlarge or huge (2.2 %, 3 %, 4 %, 7 % or 10 % of the screen height), `clock_color` #RRGGBB or #AARRGGBB (white), `clock_format` system, 12h or 24h, `clock_pill` false (draws a pill behind the clock styled from `display.chip_look`), `clock_date` none (default), short or full, `clock_seconds` false. Clock size is independent of chips. Text effects use `clock_stroke` none (default), thin or thick and `clock_shadow` none, soft (default) or strong. `status_edge_inset` sets the shared row’s distance from the edge in pixels at 1080p (0–96, default 16), scaled with screen height. |
+| `display` | Cards, chips and HUD: [every field](#display-fields). |
+| `display` clock | `clock_enabled` (false), `clock_placement` (top_right, the same six positions), `clock_font` ([a font](#get-v1fonts), sans), `clock_weight` (normal, thin to black), `clock_size` (small, medium, large, xlarge or huge: 2.2, 3, 4, 7 or 10 % of the screen height), `clock_color` (#RRGGBB or #AARRGGBB, white), `clock_format` (system, 12h or 24h), `clock_pill` (false, a pill styled from `display.chip_look`), `clock_date` (none, short or full), `clock_seconds` (false), `clock_stroke` (none, thin or thick), `clock_shadow` (none, soft or strong; default soft). `status_edge_inset` sets the shared row’s distance from the edge in pixels at 1080p (0–96, default 16). |
 | `display` program tint | `tint_color` #RRGGBB (black), `tint_opacity` 0–60 in steps of 5 (0 disables). An #AARRGGBB `tint_color` sets the tint itself instead of `tint_opacity` (rounded to 5%, at most 60%). A visible card with a positive backdrop takes precedence by priority, then newest. |
 | `audio` | `volume_tv` 70, `volume_speaker` 50 (both 0–100), `chime` true. `speaker_at_night` urgent (urgent requests only), always or never. |
 | `mqtt` | `enabled` false, `host` empty, `port` 1–65535 (1883), `tls` false, `username` empty, `password` write-only (empty or absent keeps it), `base_topic` herald (matches `[A-Za-z0-9_-][A-Za-z0-9_/-]{0,63}`), `discovery` true, `discovery_prefix` homeassistant, `commands` true. |
@@ -1345,6 +1393,36 @@ A changed document increments `revision` and emits one settings.changed event. A
 | `ntfy.token` | Write-only, 1–256 characters without whitespace. Null clears, empty or absent keeps it on the same server. Changing the canonical server clears it unless the same PUT supplies a replacement. GET returns `token_set`, ignored on write. |
 | `ancs` | Alerts from a paired iPhone over Bluetooth, from 0.9.0. `enabled` false, `mode` allowlist (default) or all_except_blocked, `allow_apps` and `blocked_apps` up to 64 iOS app IDs each (default `[]`, each `[A-Za-z0-9._-]{1,128}`), `app_categories` map of up to 64 app IDs to a category ID (default `{}`), `default_category` general, `skip_otp` true, `quiet_hours` true, `auto_pause_calls` false (pausing needs Pro). A supplied list or `app_categories` map replaces the saved one. Deleting a category moves its apps to `general`. See [iPhone alerts](COMPANION.md#iphone-alerts-over-bluetooth). |
 | `compat.tvoverlay` | `enabled` false, `port` 1024–65535 (5001, must differ from device.port), `allowed` empty list of up to 16 numeric IPv4/IPv6 addresses or CIDRs (at least one when enabled), `category` general (must exist). |
+
+### Display fields
+
+Fields marked Pro return 402 on Free when you change them. The `*_layouts`, `*_docks`, `*_dock_*` and `chip_grid_rows` fields are maps from a position (`top_left`, `top`, `top_right`, `bottom_left`, `bottom`, `bottom_right`) to a value. They are empty by default, and `null` clears one position.
+
+| Field | Values (default) | What it does |
+|---|---|---|
+| `max_visible` | 1–6 (3) | Cards on screen at once |
+| `night_start`, `night_end` | HH:MM, local time (22:00, 07:00) | Night hours |
+| `sticky_cap` | 60–86400 s (3600), or 0 | When a card without a duration closes. 0 means never. |
+| `dnd` | Boolean (false) | Do Not Disturb. Skips cards that aren’t critical as `dnd` and hides routine chips outside the open HUD. Announcements that aren’t urgent return `409 dnd`, spoken cards report `skipped: "dnd"`, and card sounds stay silent. Turning it on also stops audio that isn’t urgent. |
+| `focus_while_playing` | Boolean (true) | Lets card buttons take the remote while something else plays |
+| `pixel_shift` | Boolean (true) | Moves chips that stay on screen slightly to reduce burn-in |
+| `video_decoder` | `auto` (default), `hardware`, `software` | `auto` and `hardware` start with hardware and fall back to software. `software` starts there. |
+| `chip_visibility`, `clock_visibility` | `always` (default), `with_cards`, `on_demand` | When chips and the clock show |
+| `hud_close_visibility` | `always` (default), `briefly`, `never` | The **Back · Close HUD** hint. `briefly` fades it after 4 seconds. |
+| `hud_on_card` | `pause` (default), `keep`, `close` | When a card arrives: hide the HUD until the card closes, show both, or close the HUD |
+| `hud_idle_timeout` | 0–600 s (0) | Pro above 0. Closes the HUD after this long without a key press. Pauses while the remote is on a camera or a camera fills the screen. |
+| `chip_look` | An existing Look (`glass`) | Look of the chips |
+| `chip_placement` | One position (`top_left`) | Where chips go without a position of their own |
+| `chip_max_visible` | 1–10 (5) | Chips per bar |
+| `chip_layout` | `row` (default), `column`, or Pro `grid`, `look`, `radial`, `paged` | Layout of every bar |
+| `chip_layouts` | Map to the same values | Layout of one bar |
+| `chip_grid_rows` | Map to `staggered` or `even` | Rows of a two-column grid of `quick_control` cards. Staggered without a value. |
+| `chip_docks` | Map to `none`, `scrim`, or Pro `panel` | Backdrop behind the bar |
+| `chip_dock_titles` | Map to text, 1–40 characters on one line | Pro. Title above the bar |
+| `chip_dock_clocks` | Map to a boolean | Pro to turn on. Clock in the panel’s header |
+| `chip_dock_colors` | Map to `#RRGGBB` or `#AARRGGBB` | Pro. Panel color. An alpha value replaces `chip_dock_opacities`. |
+| `chip_dock_opacities` | Map to 0–100 in steps of 5 | Pro. Panel opacity |
+| `chip_dock_transitions` | Map to `none`, `fade`, or Pro `slide` | How the bar opens and closes |
 
 ## TvOverlay-compatible listener
 

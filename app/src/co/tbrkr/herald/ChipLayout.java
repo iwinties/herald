@@ -363,6 +363,29 @@ final class ChipLayout {
         return system24h ? longTime : shortTime;
     }
 
+    static final int LEVEL_TRACK = 0, LEVEL_FILL = 1, LEVEL_TICK = 2;
+
+    /** The parts of a tile's slider bar in drawing order, each {x, y, width, height, corner radius, LEVEL_*}. */
+    static float[][] levelParts(String style, float ratio, int steps, float width, float height) {
+        List<float[]> parts = new ArrayList<>();
+        if ("segmented".equals(style)) {
+            int count = Math.max(1, Math.min((int) (width / 4f), Math.max(4, Math.min(12, steps))));
+            float gap = Math.max(2f, Math.min(4f, width * .022f));
+            float each = (width - gap * (count - 1)) / count;
+            int lit = ratio > 0f ? Math.max(1, Math.round(ratio * count)) : 0;
+            for (int i = 0; i < count; i++) {
+                parts.add(new float[]{i * (each + gap), 0f, each, height, Math.min(each * .35f, height / 2f), i < lit ? LEVEL_FILL : LEVEL_TRACK});
+            }
+            return parts.toArray(new float[0][]);
+        }
+        parts.add(new float[]{0f, 0f, width, height, height / 2f, LEVEL_TRACK});
+        if (ratio > 0f) parts.add(new float[]{0f, 0f, Math.max(height, width * ratio), height, height / 2f, LEVEL_FILL});
+        if ("ticks".equals(style) && steps >= 2 && steps <= 12) {
+            for (int i = 1; i < steps; i++) parts.add(new float[]{width * i / steps - 1f, -2f, 2f, height + 4f, 1f, LEVEL_TICK});
+        }
+        return parts.toArray(new float[0][]);
+    }
+
     static int tooltipX(int center, int width, int screenWidth) {
         return Math.max(0, Math.min(center - width / 2, screenWidth - width));
     }

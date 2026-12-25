@@ -125,6 +125,8 @@ final class MotifCanvas {
                             float gx0 = op.x, gy0 = op.y, gx1 = op.w, gy1 = op.h;
                             if (Math.abs(gx1 - gx0) < 1e-3f && Math.abs(gy1 - gy0) < 1e-3f) gy1 = gy0 + 1f;
                             float[] stops = (op.gradStops != null && op.gradStops.length == scaled.length) ? op.gradStops : null;
+                            // A shader is drawn with the paint's own alpha, which the shape before may have lowered.
+                            fillPaint.setColor(0xFF000000);
                             fillPaint.setShader(new LinearGradient(gx0, gy0, gx1, gy1, scaled, stops, Shader.TileMode.CLAMP));
                         } else {
                             fillPaint.setShader(null);
@@ -160,6 +162,7 @@ final class MotifCanvas {
                     canvas.drawLine(op.x, op.y, op.w, op.h, strokePaint);
                     break;
                 case LINEAR_GRAD: {
+                    fillPaint.setColor(0xFF000000);
                     float x0 = op.points != null && op.points.length >= 4 ? op.points[0] : op.x;
                     float y0 = op.points != null && op.points.length >= 4 ? op.points[1] : op.y;
                     float x1 = op.points != null && op.points.length >= 4 ? op.points[2] : op.x;

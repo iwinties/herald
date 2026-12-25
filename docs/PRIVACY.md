@@ -1,6 +1,6 @@
 # Herald privacy policy
 
-Herald shows cards and plays announcements on your TV. You can use it without an account. Herald has no ads or third-party trackers, and Herald’s website never receives your notifications. The iOS and Android companion apps contain zero usage analytics. Starting in Herald 0.11.4 (webOS 0.2.4, Tizen 0.4.2), TV receivers and the Home Assistant integration offer an optional **Share anonymous usage statistics** setting that starts **off by default**. A formatted web copy of this policy lives at [herald.tbrkr.co/privacy](https://herald.tbrkr.co/privacy). Herald is the first product from [Tiebreaker Labs LLC](https://tbrkr.co), a small software and services company based in Texas, USA.
+Herald shows cards and plays announcements on your TV. You can use it without an account. Herald has no ads or third-party trackers, and Herald’s website never receives your notifications. The iOS and Android companion apps contain zero usage analytics. The TV apps and the Home Assistant integration offer an optional **Share anonymous usage statistics** setting that is **off by default**. A formatted web copy of this policy lives at [herald.tbrkr.co/privacy](https://herald.tbrkr.co/privacy). Herald is made by [Tiebreaker Labs LLC](https://tbrkr.co), a small software company in Texas, USA.
 
 ## Herald Companion apps (iOS and Android)
 
@@ -28,7 +28,7 @@ Herald Companion talks directly to the TVs you pair over your local network or a
 
 **TV recipes.** [Cinema starter, Quick Controls, Three-camera watch, Remote Studio, Follow motion, Live Looks and I’ll get it](STUDIO_RECIPES.md) build examples in this browser tab. The builders use sample pictures. The website measures page visits. The simulations don’t connect to your home or submit your edits. The compatibility checker uses your selections locally. The gallery builds its sample YAML in this tab and keeps your TV entity name out of requests. Copied or downloaded YAML can include private entity names. Check it before sharing.
 
-**Editing.** Design Studio creates previews, full design codes and QR links in your browser. Reloading closes the draft. Anyone with the full link can read the design and labels in its URL fragment. You can paste a full design code into Home Assistant without an online lookup.
+**Editing.** Design Studio creates previews, full design codes and QR links in your browser. Reloading closes the draft. If you start a purchase in Studio, the draft stays in this browser until you return from checkout, for up to 24 hours. A later visit to Studio deletes an expired draft. If you choose a language, that choice is saved in this browser only. Anyone with the full link can read the design and labels in its URL fragment. You can paste a full design code into Home Assistant without an online lookup.
 
 **Pattern images.** Studio turns a drawing or crop into a 24 × 24 tile with four shades. Design codes, themes, YAML and the TV use the tile. With [private examples](#private-studio-examples) on, applying an image also shares the original picture with the maintainer, including everything outside the crop. Choose **Keep local** first to prevent this.
 
@@ -88,13 +88,15 @@ With **One reply across TVs** enabled, Home Assistant keeps the current visit in
 
 The optional [Message my TV blueprint](HOME_ASSISTANT.md#message-my-tv) sends a separate Home Assistant card. Its draft, activity and reply can be visible in Home Assistant and history. The selected answer travels through your configured mobile notification service and may appear on a lock screen. The blueprint has no access to private Companion replies.
 
-Herald Companion sends messages, photos, answers and announcements directly between the phone and the paired TV over pinned HTTPS. Everyone watching or listening can see or hear what you send. A configured speech engine may have its own network policy. The TV temporarily queues a voice note for playback. A job record uses a scoped request ID and outcome. The TV holds up to 64 recent card details in memory for up to ten minutes after closure. Restarting clears them. Herald does not forward phone answers to Home Assistant, MQTT or Studio.
+What the phone apps store and send is described under [Herald Companion apps](#herald-companion-apps-ios-and-android). On the TV:
 
-The TV keeps the last four photos from each phone in its private cache for ten minutes. It also deletes them when Herald restarts and within 30 seconds after you remove the phone. A photo works only on cards from the phone that sent it. Everyone watching can see it while the card is up. Photos stay out of settings backups.
+- **Messages and answers.** The TV holds up to 64 recent card details in memory for up to ten minutes after they close. A restart clears them. Herald does not forward phone answers to Home Assistant, MQTT or Studio.
+- **Announcements.** The TV keeps a voice note only until it has played. A configured speech engine may have its own network policy.
+- **Photos.** The last four from each phone stay in a private cache for ten minutes. A restart deletes them, and removing the phone deletes them within 30 seconds. A photo works only on cards from the phone that sent it and stays out of settings backups.
+- **Pairings.** The TV stores a digest of each phone’s credential with its role. Remove a phone under **Pairing & clients**. Cards and audio it already sent may finish. Anyone who can see the TV can read a pairing QR code, like the digits.
+- **Shared cameras.** The TV saves the source URLs, including any embedded credentials, in its private storage, outside ordinary settings exports. Remove a camera under **Pairing & clients → Shared cameras**.
 
-The pairing QR code holds the TV’s local address, port, certificate fingerprint, requested access and six-digit code. It expires with the code after two minutes. Anyone who can see the TV can read it, like the digits.
-
-The TV stores a role-bound credential digest. Phones can see available Look names. A household phone can also see shared camera names and ask the TV to open one. The TV saves the source URLs, including any embedded credentials, in its private app storage, outside ordinary settings exports. Remove a camera under **Pairing & clients → Shared cameras**. Remove a phone under **Pairing & clients** to stop new requests. Already accepted cards and audio may finish. [Set up Companion](COMPANION.md).
+Everyone in the room can see and hear what you send. [Set up Companion](COMPANION.md)
 
 A phone with Household access can send the design code you paste to its selected TV for review. The code contains a Look name and visual settings. It can include a pattern. The phone never needs a TV administrator key or Pro key. On the TV, an unapproved request expires after two minutes or when the receiver restarts. A saved Look appears in TV settings and backups. This TV keeps its standalone free import time and Look ID privately, including after the Look is deleted. Home Assistant tracks its own allowance. Samsung shares the phone and direct API import record. LG keeps separate records. An unused storage slot doesn’t grant an import.
 
@@ -201,6 +203,7 @@ Herald keeps temporary records to complete activation and prevent abuse. The ser
 | Order revocations | Up to 90 days |
 | Optional saved browser session | 90 days |
 | Daily site totals and optional anonymous usage totals | Up to 180 days |
+| Companion sign-ups and feedback | Until you ask us to remove them |
 
 ### Companion updates and feedback
 
@@ -232,7 +235,9 @@ Only Herald Companion for iPhone and iPad uses this flow. It contacts `herald.tb
 
 The app sends the transaction that Apple signed over HTTPS to `https://herald.tbrkr.co/v1/apple/verify`. The service checks Apple’s signature and certificates itself, without contacting Apple, and returns the same signed offline token as a web purchase. The transaction includes the app, product, price, store region, purchase dates and Apple’s transaction numbers. It holds no Apple Account name, email or payment card.
 
-To avoid counting an order twice, Herald stores only a SHA-256 hash of the original transaction ID and deletes it after 30 days. It never stores or logs the transaction itself, and it creates no user account.
+Apple also sends signed purchase events directly to `https://herald.tbrkr.co/v1/apple/notifications`, such as trial starts, renewals, expirations and refunds. Herald keeps daily totals by product, event and store environment for up to 180 days.
+
+To avoid counting an order or event twice, Herald stores only SHA-256 hashes of the transaction and event identifiers and deletes them after 30 days. It never stores or logs the transaction itself, and it creates no user account.
 
 A monthly or yearly license from either store expires seven days after the paid period ends, unless the app gets a new one after a renewal.
 
@@ -309,7 +314,7 @@ Neither layer records camera names, Home Assistant entity IDs, card IDs, stream 
 
 The installers run on your Home Assistant host or your own computer. They communicate with the TV over your local network. For automatic updates they check the official Herald releases on GitHub and verify package checksums before installation.
 
-**[Automatic TV updates](SETUP.md#automatic-tv-updates)** are on by default (since Samsung installer `0.1.1` and LG installer `0.1.2`; current releases **Samsung `0.1.4`** and **LG `0.1.9`** also warn before any removal or reinstall) for eligible new and existing installations. The Samsung installer uses local discovery to match running Herald receivers with saved signing profiles. The LG installer checks saved TVs with verified SSH host keys. The installer checks GitHub daily for compatible packages, including published prereleases. GitHub receives ordinary requests from the installer host. The installer retries unavailable TVs after an hour.
+**[Automatic TV updates](SETUP.md#automatic-tv-updates)** are on by default for eligible new and existing installations. The Samsung installer uses local discovery to match running Herald receivers with saved signing profiles. The LG installer checks saved TVs with verified SSH host keys. The installer checks GitHub daily for compatible packages, including published prereleases. GitHub receives ordinary requests from the installer host. The installer retries unavailable TVs after an hour.
 
 The TV address, installed version, schedule and check result stay on the installer host. Samsung also stores the TV identifier, receiver certificate fingerprint and signing profile name. LG stores a fingerprint of the saved SSH connection. **Turn off** stops updates and clears the schedule. To remember your choice, Samsung retains the TV address and identifier, and LG retains an off setting with the saved TV. The signing profile or saved SSH connection remains available for manual use.
 

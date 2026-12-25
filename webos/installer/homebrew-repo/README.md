@@ -51,7 +51,7 @@ node webos/installer/homebrew-repo/generate_repo.mjs keygen \
 Upload `co.tbrkr.herald_<version>_all.ipk` to a public HTTPS host (such as a public `iwinties/herald` GitHub Release), then run `build` (omit `--sign-key` if you do not want detached Ed25519 signatures):
 
 ```bash
-VERSION=0.1.3
+VERSION=0.4.0  # The receiver version you publish
 RELEASE_TAG="v<Herald release version>"
 node webos/installer/homebrew-repo/generate_repo.mjs build \
   --ipk "out/webos/co.tbrkr.herald_${VERSION}_all.ipk" \
@@ -97,7 +97,7 @@ node webos/installer/homebrew-repo/generate_repo.mjs verify \
    - `https://herald.tbrkr.co/webos/co.tbrkr.herald.json.sig` (when signed)
    - `https://herald.tbrkr.co/webos/repo.pub.pem` (when signed)
 2. On your LG webOS TV, open **Homebrew Channel** (`org.webosbrew.hbchannel`).
-3. Open **Settings** -> **Repositories** -> **Add Repository**.
+3. Open **Settings** → **Repositories** → **Add Repository**.
 4. Enter your repository index URL (e.g., `https://herald.tbrkr.co/webos/repo.json`) and save.
 5. Return to the app list, select **Herald**, and choose **Install** (or **Update**).
 6. *(Optional, rooted TVs only)* If you want Herald's background service (`co.tbrkr.herald.service`) to auto-start on boot and retain elevated overlay privileges across reboots, run the installer's `elevate` flow (or invoke `elevate-service co.tbrkr.herald.service` and install `/var/lib/webosbrew/init.d/herald-receiver`).
@@ -111,7 +111,7 @@ node webos/installer/homebrew-repo/generate_repo.mjs verify \
 ### Step 1: Generate `co.tbrkr.herald.json` for the GitHub Release
 
 ```bash
-VERSION=0.1.3
+VERSION=0.4.0  # The receiver version you publish
 RELEASE_TAG="v<Herald release version>"
 node webos/installer/homebrew-repo/generate_repo.mjs build \
   --ipk "out/webos/co.tbrkr.herald_${VERSION}_all.ipk" \

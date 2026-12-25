@@ -106,6 +106,8 @@ action:
                   value_template: "{{ is_state(show_entity, 'on') }}"
               sequence:
                 - action: herald.show_card
+                  # One TV that does not answer must not end the updates.
+                  continue_on_error: true
                   data: >-
                     {% set ns = namespace(rows=[]) %}
                     {% for e in sensor_list[:6] %}
@@ -123,6 +125,7 @@ action:
                       'id': card_key,
                       'title': title_text | string,
                       'metrics': ns.rows,
+                      'announce': False,
                       'style': {'duration': ([([refresh | int * 3, 30] | max), 3600] | min)}
                     } %}
                     {% if look_id != 'category' %}

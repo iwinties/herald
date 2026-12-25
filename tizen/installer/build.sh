@@ -55,6 +55,11 @@ echo "==> Verifying the public add-on repository copy (repository.yaml, herald_t
 diff -r "${REPO_ROOT}/herald_tizen_installer" "${SCRIPT_DIR}/ha-addon/herald_tizen_installer" \
   || die "herald_tizen_installer/ differs from tizen/installer/ha-addon/herald_tizen_installer/"
 [ -x "${REPO_ROOT}/herald_tizen_installer/run.sh" ] || die "herald_tizen_installer/run.sh must be executable"
+version="$(sed -n 's:.*<Version>\([^<]*\)</Version>.*:\1:p' "${SCRIPT_DIR}/app/Herald.TizenInstaller.csproj" | head -n 1)"
+grep -Fxq "version: \"${version}\"" "${REPO_ROOT}/herald_tizen_installer/config.yaml" \
+  || die "herald_tizen_installer/config.yaml does not match installer ${version}"
+grep -Fxq "ARG APP_IMAGE=ghcr.io/iwinties/herald-tizen-installer:${version}" "${REPO_ROOT}/herald_tizen_installer/Dockerfile" \
+  || die "herald_tizen_installer/Dockerfile does not match installer ${version}"
 cmp "${REPO_ROOT}/repository.yaml" "${SCRIPT_DIR}/ha-addon/repository.yaml" \
   || die "repository.yaml differs from tizen/installer/ha-addon/repository.yaml"
 

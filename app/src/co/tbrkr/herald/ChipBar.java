@@ -47,8 +47,10 @@ final class ChipBar extends LinearLayout {
     private boolean lastDockShowClock, lastHasClock;
     private Map<String, Object> lastClockSig;
     private String lastLocaleTag;
+    private int lastFontChanges;
     private float targetAlpha = 1f;
     private String barLayoutMode = "row";
+    private boolean barEvenRows;
     private boolean lookPanelActive;
     private String lookPanelLayout = "row";
     private int lastGapPx;
@@ -343,17 +345,21 @@ final class ChipBar extends LinearLayout {
         boolean nextVertical = "column".equals(resolvedLayout) || nextIsGrid;
         String nextDockTitle = !"none".equals(nextDockMode) ? settings.chipDockTitle(groupPosition) : null;
         boolean nextDockShowClock = !"none".equals(nextDockMode) && settings.chipDockClock(groupPosition);
+        boolean nextEvenRows = settings.chipGridEven(groupPosition);
         String nextCfgTrans = settings.chipDockTransition(groupPosition);
         String nextDockTransition = nextCfgTrans != null ? nextCfgTrans : (nextAnyQuickControl && !"none".equals(nextDockMode) ? "slide" : "none");
         String nextLocaleTag = getResources().getConfiguration().getLocales().get(0).toLanguageTag();
         Map<String, Object> nextClockSig = clockSignature(clockSettings, nextDockShowClock ? settings.display() : null);
         int nextResolvedDockBg = SurfaceStyle.dockRgb(nextDockColor, nextDockMode, nextAnyQuickControl, nextDockThemed, nextDockLookStyle);
 
+        int nextFontChanges = Fonts.changes();
+
         // Fast zero-teardown path: when bar structure and chip order are unchanged, update modified tiles in place
         // so WindowManager never relays out, anchor.isLaidOut() stays true, and stepping/toggling never flashes.
         if (shown && !holding && activeGhosts.isEmpty()
                 && groupPosition.equals(lastGroupPosition)
                 && nextLayoutMode.equals(barLayoutMode)
+                && nextEvenRows == barEvenRows
                 && nextDockMode.equals(dockMode)
                 && java.util.Objects.equals(nextDockColor, dockColorHex)
                 && java.util.Objects.equals(nextDockOpacity, dockOpacityPct)
@@ -364,6 +370,7 @@ final class ChipBar extends LinearLayout {
                 && (clockSettings != null) == lastHasClock
                 && java.util.Objects.equals(nextClockSig, lastClockSig)
                 && java.util.Objects.equals(nextLocaleTag, lastLocaleTag)
+                && nextFontChanges == lastFontChanges
                 && height == dockScreenHeight
                 && width == lastBarWidth
                 && group.hidden == lastHiddenCount
@@ -445,6 +452,7 @@ final class ChipBar extends LinearLayout {
         motifHero = null;
         lastGroupPosition = groupPosition;
         barLayoutMode = nextLayoutMode;
+        barEvenRows = nextEvenRows;
         boolean isGrid = nextIsGrid;
         boolean vertical = nextVertical;
         verticalBar = vertical;
@@ -460,6 +468,7 @@ final class ChipBar extends LinearLayout {
         lastHasClock = clockSettings != null;
         lastClockSig = nextClockSig;
         lastLocaleTag = nextLocaleTag;
+        lastFontChanges = nextFontChanges;
         dockThemedLook = nextDockThemed;
         dockLookStyle = nextDockLookStyle;
         barHasQuickControl = nextAnyQuickControl;
@@ -638,6 +647,7 @@ final class ChipBar extends LinearLayout {
         naturalSpan = naturalSum;
         // Short labels leave their unused share to longer neighbors.
         truncated = false;
+        boolean staggered = false;
         if (lookPanel) {
             String panelMotif = LookMotif.motifOf(nextDockLookStyle);
             int count = compass ? 3 : isGrid ? panelColumns : vertical ? 1 : slots.size();
@@ -675,16 +685,13 @@ final class ChipBar extends LinearLayout {
                 else slot.fitExact(Math.max(1, uniformW), slot.quickControlMinHeight());
                 if (slot.fittedWidth < slot.naturalWidth) truncated = true;
             }
-            if (!allIcons && !(allQuickControl && cols == 2)) {
-                int uniformH = 0;
-                for (Slot slot : slots) {
-                    if (!slot.isIcon) uniformH = Math.max(uniformH, slot.pillHeight());
-                }
-                for (Slot slot : slots) {
-                    if (!slot.isIcon && slot.pillHeight() < uniformH) {
-                        slot.fitExact(Math.max(1, uniformW), uniformH);
-                    }
-                }
+            staggered = allQuickControl && cols == 2 && slots.size() > 1 && !nextNav.optedIn && !nextEvenRows;
+            // The tiles of a row are as high as its highest one, unless each column runs on by itself.
+            for (int first = 0; first < slots.size() && !allIcons && !staggered; first += cols) {
+                List<Slot> inRow = slots.subList(first, Math.min(slots.size(), first + cols));
+                int rowH = 0;
+                for (Slot slot : inRow) if (!slot.isIcon) rowH = Math.max(rowH, slot.pillHeight());
+                for (Slot slot : inRow) if (!slot.isIcon && slot.pillHeight() < rowH) slot.fitExact(Math.max(1, uniformW), rowH);
             }
         } else if (vertical) {
             int tileCap = Math.min(available, Math.round(height * (hasQuickControl ? .26f : .34f)));
@@ -821,7 +828,9 @@ final class ChipBar extends LinearLayout {
             LayoutParams hlp = new LayoutParams(Math.max(contentSpanW, dockHeader.getMeasuredWidth()), LayoutParams.WRAP_CONTENT);
             hlp.leftMargin = edgePadL;
             hlp.rightMargin = edgePadR;
-            hlp.bottomMargin = Math.max(4, Math.round(height * .008f));
+            hlp.bottomMargin = headerGap(height);
+            // The first row starts with the room its shadow and pulse need, which is not part of the gap.
+            if (!compass && !hasMotifHero) hlp.bottomMargin -= vertical ? firstPadT : maxPadT;
             addView(dockHeader, hlp);
             prev = dockHeader;
         }
@@ -849,10 +858,6 @@ final class ChipBar extends LinearLayout {
         }
         if (isGrid) {
             int cols = panelColumns;
-            boolean staggeredQb = !nextNav.optedIn && hasQuickControl && cols == 2 && slots.size() > 1;
-            if (staggeredQb) {
-                for (Slot s : slots) if (!s.isQuickControl) { staggeredQb = false; break; }
-            }
             if (clock != null) {
                 LayoutParams clp = (LayoutParams) clock.getLayoutParams();
                 addView(clock, clp);
@@ -905,7 +910,7 @@ final class ChipBar extends LinearLayout {
                 }
                 addView(pad, compassBox);
                 prev = pad;
-            } else if (staggeredQb) {
+            } else if (staggered) {
                 LinearLayout colsRow = new LinearLayout(getContext());
                 colsRow.setOrientation(HORIZONTAL);
                 colsRow.setClipChildren(false);
@@ -972,6 +977,8 @@ final class ChipBar extends LinearLayout {
                         if (prevCell != null) clp.leftMargin = gap - prevCell.padR - s.padL;
                         else if (leftEdge) clp.leftMargin = maxPadL - s.padL;
                         if (i == end - 1 && rightEdge) clp.rightMargin = maxPadR - s.padR;
+                        // A last row with fewer tiles starts at the left, like the rows above it.
+                        if (i == end - 1 && r > 0 && !leftEdge) clp.rightMargin += (r + cols - end) * (slots.get(0).pillWidth() + gap);
                         clp.topMargin = (rowPadT - s.padT) + Math.max(0, (rowMaxH - s.pillHeight()) / 2);
                         rowBox.addView(s, clp);
                         prevCell = s;
@@ -1059,6 +1066,11 @@ final class ChipBar extends LinearLayout {
             painter.draw(canvas, LookMotif.cutoutHeader(palette, getWidth(), getHeight(), x),
                     0, 0, getWidth(), getHeight(), 255);
         }
+    }
+
+    /** The room between the panel's title and the first tile. A sculpted Look draws a rule there. */
+    private int headerGap(int height) {
+        return Math.max(4, Math.round(height * (LookMotif.isActive(dockLookStyle) ? .015f : .010f)));
     }
 
     private LinearLayout buildDockHeader(String title, boolean showClock, Map<String, Object> display, int height, int minWidth) {
@@ -1450,7 +1462,7 @@ final class ChipBar extends LinearLayout {
             }
 
             if (showCaption) {
-                captionPaint.setTypeface(active.label == null ? active.textFace : active.label.getTypeface());
+                captionPaint.setTypeface(active.faceFont());
                 String valStr = TextUtils.isEmpty(value) ? "" : value.toString();
                 caption = ChipSpec.stripRedundantValueSuffix(active.rawText, valStr);
                 center = valStr;
@@ -1970,18 +1982,31 @@ final class ChipBar extends LinearLayout {
         private final Map<String, Object> row, visual;
         private final Typography type;
         private final android.graphics.Typeface textFace;
+        private final int fontChanges = Fonts.changes();
         private final int screenHeight;
         /** Unconstrained content size; fit() narrows the content, so later rebuilds start from these. */
         final int naturalWidth, naturalHeight;
         final LinearLayout content;
         private View iconView;
+        /** The row's picture, or null without one the TV can read. The icon stays for the panel's artwork. */
+        private final TilePicture picture;
+        /** The picture is the tile's background. Otherwise it stands in the icon's place, in pictureView. */
+        private final boolean pictureFills, sculpted;
+        private final ImageStore images;
+        private final String pictureKey;
+        private final long pictureRevision;
+        private View pictureView;
+        /** The icon's own size, and the room the tile's height counts for the picture. */
+        private int iconSize, pictureRoom, restPaddingBottom;
+        private final boolean hasGraph;
+        private int iconInk;
         private TextView label, sublabelView, levelBadge, badgeView;
         private GradientDrawable badgePillBg, iconBadgeBg;
         private ToggleBadge toggleBadge;
         private ChevronBadge chevronBadge;
         private StatusDotBadge statusDotBadge;
         private final String countdownFormat, variant, indicator, tileSize;
-        private final boolean qbCompactRow, tallLayout;
+        private final boolean qbCompactRow, tallLayout, levelInCorner;
         private String rawText, chipState, iconAnimation, badgeText, currentIcon, onColorHex;
         private final Long countdownUntil;
         private final int dockBgRgb, slotIndex;
@@ -2061,6 +2086,7 @@ final class ChipBar extends LinearLayout {
             iconAnimation = row.get("icon_animation") instanceof String ? (String) row.get("icon_animation") : "none";
             badgeText = row.get("badge") instanceof String ? (String) row.get("badge") : null;
             tileSize = row.get("tile_size") instanceof String ? (String) row.get("tile_size") : "auto";
+            levelInCorner = isSquare && "level".equals(indicator) && row.get("meter") instanceof Map && TextUtils.isEmpty(badgeText);
             String color = (String) row.get("color");
             int tint = Color.parseColor(color);
             tintRgb = tint & 0xffffff;
@@ -2128,8 +2154,22 @@ final class ChipBar extends LinearLayout {
             }
 
             int size = Typography.chipSize(style, h, isCompact);
-            qbCompactRow = isQuickControl && !horizontalBar && ("compact".equals(tileSize) || ("auto".equals(tileSize) && !hasMeter && badgeText == null));
+            qbCompactRow = isQuickControl && !horizontalBar && TextUtils.isEmpty(badgeText)
+                    && ("compact".equals(tileSize) || ("auto".equals(tileSize) && !hasMeter));
             tallLayout = isQuickControl && !qbCompactRow && ("tall".equals(tileSize) || (badgeText != null && !badgeText.isEmpty()));
+            Map<?, ?> wantedPicture = row.get("picture") instanceof Map ? (Map<?, ?>) row.get("picture") : null;
+            this.images = images;
+            pictureKey = wantedPicture == null ? null : (String) wantedPicture.get("key");
+            pictureRevision = pictureKey == null || images == null ? 0 : images.revision(pictureKey);
+            picture = IconViews.picture(images, wantedPicture);
+            sculpted = isQuickControl && LookMotif.isActive(style)
+                    && (!overrides.containsKey("background") || LookMotif.sharesPanelPalette(row, overrides));
+            pictureFills = picture != null && "background".equals(
+                    TileMedia.mode(variant, qbCompactRow, sculpted, (String) wantedPicture.get("fit")));
+            hasGraph = row.get("graph") instanceof Map && TileMedia.showsGraph(variant, qbCompactRow, sculpted, hasMeter);
+            if (pictureFills) shape.setPicture(picture);
+            shape.setPictureOff("off".equals(ChipSpec.fillState(row, chipState)));
+            if (hasGraph) shape.setGraph((List<?>) ((Map<?, ?>) row.get("graph")).get("points"), TileMedia.lineWidth(h));
             content = new LinearLayout(context);
             content.setOrientation((isSquare || (isQuickControl && !qbCompactRow)) ? VERTICAL : HORIZONTAL);
             content.setGravity(isIcon ? Gravity.CENTER
@@ -2178,7 +2218,9 @@ final class ChipBar extends LinearLayout {
                                             : Math.max(1, Math.round((size / 3f) * padScale));
             content.setPadding(horizontalPadding, verticalPadding, horizontalPadding,
                     verticalPadding + (!circle && isCardTile && hasMeter
-                            ? Math.max(isQuickControl ? 8 : 3, Math.round(h * (isQuickControl ? .0075f : .003f))) : 0));
+                            ? Math.max(isQuickControl ? 8 : 5, Math.round(h * (isQuickControl ? .0075f : .005f))) : 0));
+
+            restPaddingBottom = content.getPaddingBottom();
 
             String icon = (String) row.get("icon");
             currentIcon = icon;
@@ -2186,10 +2228,10 @@ final class ChipBar extends LinearLayout {
             int chipOpacity = effectiveRestingOpacity(style);
             int lookTextRgb = Color.parseColor((String) style.get("text_color")) & 0xffffff;
             int lookTextAlpha = Style.alpha((String) style.get("text_color"));
-            boolean lightSurface = SurfaceStyle.isLight(chipBaseRgb);
-            int resolvedIconTint = isQuickControl ? qbInkColor
+            boolean lightSurface = !pictureFills && SurfaceStyle.isLight(chipBaseRgb);
+            int resolvedIconTint = pictureFills ? Color.WHITE : isQuickControl ? qbInkColor
                     : (ink(SurfaceStyle.chipIconColor(chipBaseRgb, chipOpacity, tintRgb, lookTextRgb), tintRgb, lookTextRgb, lookTextAlpha));
-            int resolvedLabelColor = isQuickControl ? qbInkColor
+            int resolvedLabelColor = pictureFills ? Color.WHITE : isQuickControl ? qbInkColor
                     : overrides.containsKey("text_color")
                             ? Color.parseColor((String) overrides.get("text_color"))
                             : isCardTile
@@ -2199,7 +2241,7 @@ final class ChipBar extends LinearLayout {
                     : isQuickControl ? Math.max(1, Math.round(size * (qbCompactRow ? 1.04f : 1.22f)))
                     : isSquare ? Math.max(1, Math.round(size * .96f))
                     : isTile ? Math.max(1, Math.round(size * 1.02f)) : size;
-            Object iconOverride = isQuickControl ? null : style.get("icon_color");
+            Object iconOverride = isQuickControl || pictureFills ? null : style.get("icon_color");
             if ("chip".equals(variant) && iconOverride instanceof String && Style.validColor((String) iconOverride)) {
                 int requested = Color.parseColor((String) iconOverride);
                 int shown = SurfaceStyle.over(chipBaseRgb, requested, requested >>> 24);
@@ -2209,9 +2251,17 @@ final class ChipBar extends LinearLayout {
             }
             View glyph = IconViews.styled(context, icon, iconPx, resolvedIconTint, iconOverride, images);
             this.iconView = glyph;
+            setIconInk(Style.validColor(iconOverride) ? Color.parseColor((String) iconOverride) : resolvedIconTint);
+            iconSize = iconPx;
+            if (picture != null && !pictureFills) {
+                pictureView = new View(context);
+                pictureView.setBackground(picture);
+                // The picture may be larger than the icon the padding was made for.
+                content.setClipToPadding(false);
+                glyph = pictureView;
+            }
             String text = (String) row.get("text");
             rawText = text == null ? "" : text;
-            String sub = row.get("sublabel") instanceof String ? (String) row.get("sublabel") : null;
             Object cd = row.get("countdown_until");
             countdownUntil = cd instanceof Number ? ((Number) cd).longValue() : null;
             countdownFormat = row.get("countdown_format") instanceof String ? (String) row.get("countdown_format") : "auto";
@@ -2222,6 +2272,7 @@ final class ChipBar extends LinearLayout {
             android.graphics.Typeface emphasized = type.custom && (type.fixedWeight || type.weight >= 700) ? textFace
                     : android.graphics.Typeface.create(textFace, android.graphics.Typeface.BOLD);
             float textSize = type.size(size);
+            String line = isCardTile ? stateText()[0] : null;
             if (isIcon) {
                 if (glyph != null) {
                     content.addView(glyph, iconPx, iconPx);
@@ -2252,16 +2303,8 @@ final class ChipBar extends LinearLayout {
                         if (glyph != null) lp.setMarginStart(Math.round(size * .42f));
                         content.addView(label, lp);
                     }
-                    if (sub != null && !sub.isEmpty() && ("status".equals(row.get("kind")) || "lock".equals(indicator) || "off".equals(chipState) && !"Off".equalsIgnoreCase(sub))) {
-                        sublabelView = new TextView(context);
-                        sublabelView.setIncludeFontPadding(type.custom);
-                        sublabelView.setSingleLine(true);
-                        sublabelView.setEllipsize(TextUtils.TruncateAt.END);
-                        sublabelView.setFontFeatureSettings("tnum");
-                        sublabelView.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(10f, textSize * .70f));
-                        sublabelView.setTextColor(Style.scaleAlpha((resolvedLabelColor & 0xffffff) | 0xcc000000, resolvedLabelColor >>> 24));
-                        sublabelView.setTypeface(emphasized);
-                        sublabelView.setText(sub);
+                    if (!TextUtils.isEmpty(line)) {
+                        addStateLine(line, Math.max(10f, textSize * .70f), sublabelInk(resolvedLabelColor, 0xcc), emphasized);
                         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
                         slp.setMarginStart(Math.round(size * .28f));
                         content.addView(sublabelView, slp);
@@ -2271,23 +2314,8 @@ final class ChipBar extends LinearLayout {
                         LinearLayout badgeRow = new LinearLayout(context);
                         badgeRow.setOrientation(HORIZONTAL);
                         badgeRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-                        badgeView = new TextView(context);
-                        badgeView.setIncludeFontPadding(type.custom);
-                        badgeView.setSingleLine(true);
-                        badgeView.setFontFeatureSettings("tnum");
-                        badgeView.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(10f, textSize * .62f));
-                        badgeView.setTextColor(resolvedLabelColor);
-                        badgeView.setTypeface(textFace);
-                        badgeView.setText(badgeText);
-                        badgePillBg = new GradientDrawable();
-                        boolean lightFill = SurfaceStyle.isLight(qbFillColor & 0xffffff);
-                        badgePillBg.setColor(lightFill ? 0x24000000 : 0x28FFFFFF);
-                        badgePillBg.setCornerRadius(Math.max(4f, size * .26f));
-                        badgeView.setBackground(badgePillBg);
-                        int bx = Math.max(5, Math.round(size * .26f));
-                        int by = Math.max(2, Math.round(size * .12f));
-                        badgeView.setPadding(bx, by, bx, by);
-                        badgeRow.addView(badgeView, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+                        addBadge(context, badgeRow, resolvedLabelColor, !pictureFills && SurfaceStyle.isLight(qbFillColor & 0xffffff),
+                                size, textSize, 0);
                         content.addView(badgeRow, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
                     }
                     content.addView(new View(context), new LinearLayout.LayoutParams(1, 0, 1f));
@@ -2307,79 +2335,31 @@ final class ChipBar extends LinearLayout {
                         label.setTypeface(textFace);
                         label.setText(renderedText);
                         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-                        lp.topMargin = Math.max(4, Math.round(size * .26f));
+                        lp.topMargin = hasGraph ? 1 : Math.max(4, Math.round(size * .26f));
                         content.addView(label, lp);
                     }
-                    if (tallLayout) {
-                        content.addView(new View(context), new LinearLayout.LayoutParams(1, 0, 1f));
-                        LinearLayout foot = new LinearLayout(context);
-                        foot.setOrientation(HORIZONTAL);
-                        foot.setGravity(Gravity.CENTER_VERTICAL);
-                        if (sub != null && !sub.isEmpty()) {
-                            sublabelView = new TextView(context);
-                            sublabelView.setIncludeFontPadding(type.custom);
-                            sublabelView.setSingleLine(true);
-                            sublabelView.setEllipsize(TextUtils.TruncateAt.END);
-                            sublabelView.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(10f, textSize * .68f));
-                            sublabelView.setTextColor(Style.scaleAlpha((resolvedLabelColor & 0xffffff) | 0xd8000000, resolvedLabelColor >>> 24));
-                            sublabelView.setTypeface(textFace);
-                            sublabelView.setText(sub);
-                            foot.addView(sublabelView, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
-                        } else {
-                            foot.addView(new View(context), new LinearLayout.LayoutParams(0, 1, 1f));
-                        }
-                        if (hasMeter) {
-                            levelBadge = new TextView(context);
-                            levelBadge.setIncludeFontPadding(type.custom);
-                            levelBadge.setSingleLine(true);
-                            levelBadge.setFontFeatureSettings("tnum");
-                            levelBadge.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(11f, textSize * .78f));
-                            levelBadge.setTextColor(resolvedLabelColor);
-                            levelBadge.setTypeface(emphasized);
-                            levelBadge.setText(serverLevelText != null ? serverLevelText : "");
-                            foot.addView(levelBadge, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
-                        }
-                        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-                        flp.topMargin = Math.max(4, Math.round(size * .24f));
-                        content.addView(foot, flp);
-                    } else {
-                        String valText = hasMeter
-                                ? (serverLevelText != null ? serverLevelText : "Off")
-                                : (sub != null && !sub.isEmpty() && !"Off".equalsIgnoreCase(sub) && !"On".equalsIgnoreCase(sub) ? sub : null);
-                        if (valText != null && !valText.isEmpty()) {
-                            TextView valView = new TextView(context);
-                            valView.setIncludeFontPadding(type.custom);
-                            valView.setSingleLine(true);
-                            valView.setEllipsize(TextUtils.TruncateAt.END);
-                            valView.setGravity(Gravity.CENTER_HORIZONTAL);
-                            valView.setFontFeatureSettings("tnum");
-                            valView.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(11f, textSize * .74f));
-                            valView.setTextColor(resolvedLabelColor);
-                            valView.setTypeface(emphasized);
-                            valView.setText(valText);
-                            if (hasMeter && "off".equals(chipState)) valView.setAlpha(0.65f);
-                            LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-                            vlp.topMargin = Math.max(3, Math.round(size * .20f));
-                            content.addView(valView, vlp);
-                            if (hasMeter) levelBadge = valView;
-                            else sublabelView = valView;
-                        }
-                        content.addView(new View(context), new LinearLayout.LayoutParams(1, 0, 1f));
+                    if (!TextUtils.isEmpty(line)) {
+                        addStateLine(line, Math.max(10f, textSize * (tallLayout ? .68f : .74f)), sublabelInk(resolvedLabelColor, 0xd8),
+                                tallLayout ? textFace : emphasized);
+                        sublabelView.setGravity(Gravity.CENTER_HORIZONTAL);
+                        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+                        slp.topMargin = hasGraph ? 1 : Math.max(3, Math.round(size * .20f));
+                        content.addView(sublabelView, slp);
                     }
+                    content.addView(new View(context), new LinearLayout.LayoutParams(1, 0, 1f));
                 }
             } else if (isSquare) {
                 LinearLayout topRow = new LinearLayout(context);
                 topRow.setOrientation(HORIZONTAL);
                 topRow.setGravity(Gravity.CENTER_VERTICAL);
-                if (glyph != null) {
+                if (pictureView != null) {
+                    pictureRoom = Math.max(iconPx + 8, Math.round(size * 1.48f));
+                    topRow.addView(pictureView, new LinearLayout.LayoutParams(pictureRoom, pictureRoom));
+                } else if (glyph != null) {
                     int badgeSize = Math.max(iconPx + 8, Math.round(size * 1.48f));
                     FrameLayout badge = new FrameLayout(context);
                     iconBadgeBg = new GradientDrawable();
-                    boolean lit = "on".equals(chipState) || (chipState == null && !"status".equals(row.get("kind")));
-                    int badgeColor = lit
-                            ? Style.scaleAlpha(SurfaceStyle.withAlpha(tintRgb, lightSurface ? 44 : 58), tintAlpha)
-                            : SurfaceStyle.withAlpha(lightSurface ? 0x000000 : 0xFFFFFF, lightSurface ? 18 : 22);
-                    iconBadgeBg.setColor(badgeColor);
+                    iconBadgeBg.setColor(iconPlate(chipState, tintRgb, lightSurface));
                     iconBadgeBg.setCornerRadius(badgeSize * .28f);
                     badge.setBackground(iconBadgeBg);
                     badge.addView(glyph, new FrameLayout.LayoutParams(iconPx, iconPx, Gravity.CENTER));
@@ -2387,6 +2367,7 @@ final class ChipBar extends LinearLayout {
                 }
                 View spacer = new View(context);
                 topRow.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+                addBadge(context, topRow, resolvedLabelColor, lightSurface, size, textSize, Math.round(size * .24f));
                 addIndicatorView(context, topRow, indicator, chipState, tintRgb, lightSurface, resolvedLabelColor,
                         resolvedIconTint, hasMeter, meter, emphasized, size, textSize, Math.round(size * .24f));
                 content.addView(topRow, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
@@ -2403,33 +2384,24 @@ final class ChipBar extends LinearLayout {
                     label.setTypeface(emphasized);
                     label.setText(renderedText);
                     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-                    lp.topMargin = Math.max(5, Math.round(size * .34f));
+                    lp.topMargin = hasGraph ? 2 : Math.max(5, Math.round(size * .34f));
                     content.addView(label, lp);
                 }
-                if (sub != null && !sub.isEmpty()) {
-                    sublabelView = new TextView(context);
-                    sublabelView.setIncludeFontPadding(type.custom);
-                    sublabelView.setSingleLine(true);
-                    sublabelView.setEllipsize(TextUtils.TruncateAt.END);
-                    sublabelView.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(10f, textSize * .70f));
-                    sublabelView.setTextColor(Style.scaleAlpha((resolvedLabelColor & 0xffffff) | 0xb8000000, resolvedLabelColor >>> 24));
-                    sublabelView.setTypeface(textFace);
-                    sublabelView.setFontFeatureSettings("tnum");
-                    sublabelView.setText(sub);
+                if (!TextUtils.isEmpty(line)) {
+                    addStateLine(line, Math.max(10f, textSize * .70f), sublabelInk(resolvedLabelColor, 0xb8), textFace);
                     LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
                     slp.topMargin = Math.max(1, Math.round(size * .10f));
                     content.addView(sublabelView, slp);
                 }
             } else if (isTile) {
-                if (glyph != null) {
+                if (pictureView != null) {
+                    pictureRoom = Math.max(iconPx + 8, Math.round(size * 1.62f));
+                    content.addView(pictureView, new LinearLayout.LayoutParams(pictureRoom, pictureRoom));
+                } else if (glyph != null) {
                     int badgeSize = Math.max(iconPx + 8, Math.round(size * 1.62f));
                     FrameLayout badge = new FrameLayout(context);
                     iconBadgeBg = new GradientDrawable();
-                    boolean lit = "on".equals(chipState) || (chipState == null && !"status".equals(row.get("kind")));
-                    int badgeColor = lit
-                            ? Style.scaleAlpha(SurfaceStyle.withAlpha(tintRgb, lightSurface ? 44 : 58), tintAlpha)
-                            : SurfaceStyle.withAlpha(lightSurface ? 0x000000 : 0xFFFFFF, lightSurface ? 18 : 22);
-                    iconBadgeBg.setColor(badgeColor);
+                    iconBadgeBg.setColor(iconPlate(chipState, tintRgb, lightSurface));
                     iconBadgeBg.setCornerRadius(badgeSize * .28f);
                     badge.setBackground(iconBadgeBg);
                     FrameLayout.LayoutParams glp = new FrameLayout.LayoutParams(iconPx, iconPx, Gravity.CENTER);
@@ -2451,16 +2423,8 @@ final class ChipBar extends LinearLayout {
                     label.setText(renderedText);
                     textCol.addView(label, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
                 }
-                if (sub != null && !sub.isEmpty()) {
-                    sublabelView = new TextView(context);
-                    sublabelView.setIncludeFontPadding(type.custom);
-                    sublabelView.setSingleLine(true);
-                    sublabelView.setEllipsize(TextUtils.TruncateAt.END);
-                    sublabelView.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(10f, textSize * .74f));
-                    sublabelView.setTextColor(Style.scaleAlpha((resolvedLabelColor & 0xffffff) | 0xb8000000, resolvedLabelColor >>> 24));
-                    sublabelView.setTypeface(textFace);
-                    sublabelView.setFontFeatureSettings("tnum");
-                    sublabelView.setText(sub);
+                if (!TextUtils.isEmpty(line)) {
+                    addStateLine(line, Math.max(10f, textSize * .74f), sublabelInk(resolvedLabelColor, 0xb8), textFace);
                     LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
                     slp.topMargin = Math.max(1, Math.round(size * .10f));
                     textCol.addView(sublabelView, slp);
@@ -2468,6 +2432,7 @@ final class ChipBar extends LinearLayout {
                 LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
                 if (glyph != null) colLp.setMarginStart(Math.round(size * .46f));
                 content.addView(textCol, colLp);
+                addBadge(context, content, resolvedLabelColor, lightSurface, size, textSize, Math.round(size * .46f));
                 addIndicatorView(context, content, indicator, chipState, tintRgb, lightSurface, resolvedLabelColor,
                         resolvedIconTint, hasMeter, meter, emphasized, size, textSize, Math.round(size * .46f));
             } else {
@@ -2487,9 +2452,15 @@ final class ChipBar extends LinearLayout {
                     content.addView(label, labelParams);
                 }
             }
+            if (pictureView != null && pictureRoom == 0) pictureRoom = iconPx;
             content.measure(0, 0);
-            int measuredW = content.getMeasuredWidth();
             int measuredH = content.getMeasuredHeight();
+            if (pictureView != null && !isCardTile) {
+                // A chip grows sideways for its picture. Every other tile keeps its size.
+                sizePicture(measuredH);
+                content.measure(0, 0);
+            }
+            int measuredW = content.getMeasuredWidth();
             if (isMotifStatus()) {
                 float factor = "small".equals(style.get("chip_size")) ? .86f : "large".equals(style.get("chip_size")) ? 1.18f : 1f;
                 naturalWidth = Math.round(288 * factor * h / 1080f);
@@ -2540,6 +2511,72 @@ final class ChipBar extends LinearLayout {
             addView(content);
         }
 
+        /** The pill with a tile's second value, such as a room's temperature, or with Pro. */
+        private void addBadge(Context context, LinearLayout target, int ink, boolean lightFill, int size, float textSize, int margin) {
+            if (TextUtils.isEmpty(badgeText)) return;
+            badgeView = new TextView(context);
+            badgeView.setIncludeFontPadding(type.custom);
+            badgeView.setSingleLine(true);
+            badgeView.setFontFeatureSettings("tnum");
+            badgeView.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(10f, textSize * .62f));
+            badgeView.setTextColor(ink);
+            badgeView.setTypeface(textFace);
+            badgeView.setText(badgeText);
+            badgePillBg = new GradientDrawable();
+            badgePillBg.setColor(lightFill ? 0x24000000 : 0x28FFFFFF);
+            badgePillBg.setCornerRadius(Math.max(4f, size * .26f));
+            badgeView.setBackground(badgePillBg);
+            int bx = Math.max(5, Math.round(size * .26f));
+            int by = Math.max(2, Math.round(size * .12f));
+            badgeView.setPadding(bx, by, bx, by);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+            lp.setMarginStart(margin);
+            target.addView(badgeView, lp);
+        }
+
+        private void addStateLine(String line, float px, int ink, android.graphics.Typeface face) {
+            sublabelView = new TextView(getContext());
+            sublabelView.setIncludeFontPadding(type.custom);
+            sublabelView.setSingleLine(true);
+            sublabelView.setEllipsize(TextUtils.TruncateAt.END);
+            sublabelView.setFontFeatureSettings("tnum");
+            sublabelView.setTextSize(TypedValue.COMPLEX_UNIT_PX, px);
+            sublabelView.setTextColor(ink);
+            sublabelView.setTypeface(face);
+            sublabelView.setText(line);
+        }
+
+        /** The line under the name and the value apart from it, with a change that waits for Home Assistant already in both. */
+        private String[] stateText() {
+            String state = chipState;
+            String sub = row.get("sublabel") instanceof String ? (String) row.get("sublabel") : null;
+            String level = hasMeter ? serverLevelText : null;
+            boolean plain = ChipSpec.plainState(sub, level);
+            if (optimisticDirty && optimisticValueText != null) {
+                state = "on";
+                level = optimisticValueText;
+                if (plain || sub.startsWith("Closed")) sub = level;
+            } else if (optimisticToggle && plain) {
+                state = optimisticToggleState;
+                sub = "off".equals(state) ? "Off" : level != null && !"Off".equals(level) ? level
+                        : "mdi:fan".equals(optimisticPairIcon(currentIcon, true)) ? "Running" : "On";
+                if (hasMeter) level = sub;
+            }
+            // A wide tile always keeps the value at its end, so its line is the state alone.
+            return isTile ? new String[]{sub, level} : ChipSpec.stateText(state, sub, level, levelInCorner);
+        }
+
+        private void showState() {
+            String[] text = stateText();
+            if (sublabelView != null && text[0] != null && !text[0].contentEquals(sublabelView.getText())) sublabelView.setText(text[0]);
+            if (levelBadge != null) showLevel(text[1]);
+        }
+
+        private void showLevel(String level) {
+            levelBadge.setText(level);
+            levelBadge.setVisibility(level == null ? GONE : VISIBLE);
+        }
+
         private void addIndicatorView(Context context, LinearLayout target, String indicator, String chipState,
                 int tintRgb, boolean lightSurface, int resolvedLabelColor, int resolvedIconTint,
                 boolean hasMeter, Map<?, ?> meter, android.graphics.Typeface emphasized, int size, float textSize, int indMargin) {
@@ -2563,7 +2600,7 @@ final class ChipBar extends LinearLayout {
                 LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dotSz, dotSz);
                 dlp.setMarginStart(indMargin);
                 target.addView(statusDotBadge, dlp);
-            } else if ("level".equals(indicator) && hasMeter) {
+            } else if ("level".equals(indicator) && hasMeter && (isTile || levelInCorner)) {
                 levelBadge = new TextView(context);
                 levelBadge.setIncludeFontPadding(false);
                 levelBadge.setSingleLine(true);
@@ -2573,7 +2610,7 @@ final class ChipBar extends LinearLayout {
                 levelBadge.setTextColor("off".equals(chipState)
                         ? (Style.scaleAlpha((resolvedLabelColor & 0xffffff) | 0x80000000, resolvedLabelColor >>> 24))
                         : resolvedIconTint);
-                levelBadge.setText(serverLevelText);
+                showLevel(stateText()[1]);
                 LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
                 llp.setMarginStart(indMargin);
                 target.addView(levelBadge, llp);
@@ -2590,16 +2627,50 @@ final class ChipBar extends LinearLayout {
             return (isCardTile && !explicitOpacity) ? Math.max(raw, 88) : raw;
         }
 
+        private void setIconInk(int argb) {
+            iconInk = argb;
+            shape.setGraphInk(argb);
+        }
+
+        private int sublabelInk(int ink, int alpha) {
+            return Style.scaleAlpha((ink & 0xffffff) | ((pictureFills ? TileMedia.SUBLABEL_ALPHA : alpha) << 24), ink >>> 24);
+        }
+
+        /** Sizes the picture in the icon's place for a tile this high, or for measuring that height when it is 0. */
+        private void sizePicture(int height) {
+            float room = hasGraph && !isTile ? height * TileMedia.GRAPH_TOP : height;
+            int side = height > 0 ? TileMedia.side(variant, qbCompactRow, sculpted, iconSize, room) : pictureRoom;
+            android.view.ViewGroup.LayoutParams at = pictureView.getLayoutParams();
+            if (at == null || at.width == side && at.height == side) return;
+            at.width = side;
+            at.height = side;
+            pictureView.setLayoutParams(at);
+        }
+
+        /** Moves the text of a square or control tile above its graph, as far as this much spare height allows. */
+        private void liftText(int spare) {
+            if (isTile) return;
+            int over = Math.round(fittedHeight * (1f - TileMedia.GRAPH_TOP)) - restPaddingBottom;
+            content.setPadding(content.getPaddingLeft(), content.getPaddingTop(), content.getPaddingRight(),
+                    restPaddingBottom + Math.max(0, Math.min(spare, over)));
+        }
+
         private void applyQuickControlInk(int inkColor) {
             currentQbInkColor = inkColor;
+            if (pictureFills) inkColor = Color.WHITE;
             if (label != null) label.setTextColor(inkColor);
-            if (sublabelView != null) sublabelView.setTextColor(Style.scaleAlpha((inkColor & 0xffffff) | (qbCompactRow ? 0xcc000000 : 0xd8000000), inkColor >>> 24));
+            if (sublabelView != null) sublabelView.setTextColor(sublabelInk(inkColor, qbCompactRow ? 0xcc : 0xd8));
             if (levelBadge != null) levelBadge.setTextColor(inkColor);
             if (badgeView != null) badgeView.setTextColor(inkColor);
             applyIconTint(inkColor);
         }
 
         private void applyIconTint(int tint) {
+            setIconInk(tint);
+            tintIcon(tint);
+        }
+
+        private void tintIcon(int tint) {
             if (iconView instanceof TextView) ((TextView) iconView).setTextColor(tint);
             else if (iconView instanceof android.widget.ImageView) ((android.widget.ImageView) iconView).setColorFilter(tint);
             else if (iconView instanceof Icons) ((Icons) iconView).setTint(tint);
@@ -2612,7 +2683,7 @@ final class ChipBar extends LinearLayout {
             qbFillColor = targetFill;
             qbInkColor = targetInk;
             if (badgePillBg != null) {
-                boolean lightFill = SurfaceStyle.isLight(targetFill & 0xffffff);
+                boolean lightFill = !pictureFills && SurfaceStyle.isLight(targetFill & 0xffffff);
                 badgePillBg.setColor(lightFill ? 0x24000000 : 0x28FFFFFF);
             }
             if (!animate || !android.animation.ValueAnimator.areAnimatorsEnabled()
@@ -2665,10 +2736,7 @@ final class ChipBar extends LinearLayout {
             }
             animateMeterFraction(optimisticTargetFraction, true);
             syncMotifSurface(visual, optimisticToggle ? optimisticToggleState : chipState);
-            if (levelBadge != null && formattedValue != null) {
-                levelBadge.setText(formattedValue);
-                levelBadge.setAlpha(1f);
-            }
+            showState();
             onValueOrLevelChanged(prevLevel, currentMotifLevel().level, prevVal, faceValueString());
         }
 
@@ -2684,10 +2752,7 @@ final class ChipBar extends LinearLayout {
             }
             animateMeterFraction(serverMeterFraction, true);
             syncMotifSurface(visual, optimisticToggle ? optimisticToggleState : chipState);
-            if (levelBadge != null && serverLevelText != null) {
-                levelBadge.setText(serverLevelText);
-                levelBadge.setAlpha(isQuickControl && !tallLayout && "off".equals(chipState) ? 0.65f : 1f);
-            }
+            showState();
             onValueOrLevelChanged(prevLevel, currentMotifLevel().level, prevVal, faceValueString());
         }
 
@@ -2728,21 +2793,7 @@ final class ChipBar extends LinearLayout {
                 ((TextView) iconView).setText(Mdi.glyph(optIcon));
             }
             applyVisualState(nextState, optimisticTintRgb, onColorHex, true);
-            if (sublabelView != null) {
-                CharSequence cur = sublabelView.getText();
-                if ("On".contentEquals(cur) || "Off".contentEquals(cur) || "Running".contentEquals(cur)) {
-                    sublabelView.setText(nextOn ? ("mdi:fan".equals(optIcon) ? "Running" : "On") : "Off");
-                }
-            }
-            if (levelBadge != null && isQuickControl && !tallLayout && hasMeter) {
-                if (!nextOn) {
-                    levelBadge.setText("Off");
-                    levelBadge.setAlpha(0.65f);
-                } else {
-                    levelBadge.setText(serverLevelText != null && !"Off".equals(serverLevelText) ? serverLevelText : "On");
-                    levelBadge.setAlpha(1f);
-                }
-            }
+            showState();
             if (hasMeter) {
                 optimisticValueText = !nextOn ? "Off"
                         : (serverLevelText != null && !"Off".equals(serverLevelText) ? serverLevelText : "On");
@@ -2775,12 +2826,7 @@ final class ChipBar extends LinearLayout {
                 ((TextView) iconView).setText(Mdi.glyph(currentIcon));
             }
             applyVisualState(chipState, tintRgb, onColorHex, true);
-            String sub = row.get("sublabel") instanceof String ? (String) row.get("sublabel") : null;
-            if (sublabelView != null && sub != null) sublabelView.setText(sub);
-            if (levelBadge != null && serverLevelText != null) {
-                levelBadge.setText(serverLevelText);
-                levelBadge.setAlpha(isQuickControl && !tallLayout && "off".equals(chipState) ? 0.65f : 1f);
-            }
+            showState();
             if (notifyMotion) {
                 onValueOrLevelChanged(prevLevel, currentMotifLevel().level, prevVal, faceValueString());
             }
@@ -2789,6 +2835,7 @@ final class ChipBar extends LinearLayout {
         private void applyVisualState(String displayedState, int displayedTintRgb, String displayedOnColor, boolean animate) {
             Map<String, Object> resolved = visual;
             Map<String, Object> overrides = Settings.object(row.getOrDefault("style", Json.fields()), "style");
+            shape.setPictureOff("off".equals(ChipSpec.fillState(row, displayedState)));
             String focusRing = SurfaceStyle.hudFocusRing(resolved.get("focus_ring"));
             activeFocusRing = focusRing;
             if (resolved.get("chip_focus_border_color") instanceof String) {
@@ -2812,7 +2859,7 @@ final class ChipBar extends LinearLayout {
             int chipOpacity = effectiveRestingOpacity(resolved);
             int lookTextRgb = Color.parseColor((String) resolved.get("text_color")) & 0xffffff;
             int lookTextAlpha = Style.alpha((String) resolved.get("text_color"));
-            boolean lightSurface = SurfaceStyle.isLight(chipBaseRgb);
+            boolean lightSurface = !pictureFills && SurfaceStyle.isLight(chipBaseRgb);
             boolean fills = focused && focusFills();
             if (!fills) {
                 String savedState = chipState;
@@ -2832,32 +2879,35 @@ final class ChipBar extends LinearLayout {
                 statusDotBadge.setState("on".equals(displayedState), SurfaceStyle.withAlpha(displayedTintRgb, tintAlpha));
             }
             if (iconBadgeBg != null) {
-                boolean lit = "on".equals(displayedState) || (displayedState == null && !"status".equals(row.get("kind")));
-                int badgeColor = lit
-                        ? Style.scaleAlpha(SurfaceStyle.withAlpha(displayedTintRgb, lightSurface ? 44 : 58), tintAlpha)
-                        : SurfaceStyle.withAlpha(lightSurface ? 0x000000 : 0xFFFFFF, lightSurface ? 18 : 22);
-                iconBadgeBg.setColor(badgeColor);
+                iconBadgeBg.setColor(iconPlate(displayedState, displayedTintRgb, lightSurface));
             }
             if (!overrides.containsKey("icon_color") && resolved.get("icon_color") == null) {
-                int resolvedIconTint = ink(SurfaceStyle.chipIconColor(chipBaseRgb, chipOpacity, displayedTintRgb, lookTextRgb), displayedTintRgb, lookTextRgb, lookTextAlpha);
-                applyIconTint(resolvedIconTint);
+                int resolvedIconTint = pictureFills ? Color.WHITE
+                        : ink(SurfaceStyle.chipIconColor(chipBaseRgb, chipOpacity, displayedTintRgb, lookTextRgb), displayedTintRgb, lookTextRgb, lookTextAlpha);
+                if (fills) {
+                    // The focus fill sets the ink of a symbol and a graph; this one is for when the focus leaves.
+                    restingIconInk = resolvedIconTint;
+                    restingGraphInk = resolvedIconTint;
+                    if (!(iconView instanceof TextView)) tintIcon(resolvedIconTint);
+                } else applyIconTint(resolvedIconTint);
             }
             if (levelBadge != null && !fills) {
-                int restLabelColor = overrides.containsKey("text_color")
+                int restLabelColor = pictureFills ? Color.WHITE : overrides.containsKey("text_color")
                         ? Color.parseColor((String) overrides.get("text_color"))
                         : isCardTile
                                 ? (SurfaceStyle.withAlpha(SurfaceStyle.cardTileTextColor(chipBaseRgb, lookTextRgb), lookTextAlpha))
                                 : (ink(SurfaceStyle.chipTextColor(chipBaseRgb, chipOpacity, displayedTintRgb, lookTextRgb), displayedTintRgb, lookTextRgb, lookTextAlpha));
-                int iconTint = ink(SurfaceStyle.chipIconColor(chipBaseRgb, chipOpacity, displayedTintRgb, lookTextRgb), displayedTintRgb, lookTextRgb, lookTextAlpha);
+                int iconTint = pictureFills ? Color.WHITE
+                        : ink(SurfaceStyle.chipIconColor(chipBaseRgb, chipOpacity, displayedTintRgb, lookTextRgb), displayedTintRgb, lookTextRgb, lookTextAlpha);
                 levelBadge.setTextColor("off".equals(displayedState) ? (Style.scaleAlpha((restLabelColor & 0xffffff) | 0x80000000, restLabelColor >>> 24)) : iconTint);
             }
             syncMotifSurface(resolved, displayedState);
             invalidate();
         }
 
-        // The style map can be identical while a downloaded face has replaced the fallback.
+        // The style map can be identical while a downloaded face has replaced the fallback. A sculpted Look needs two files.
         private boolean fontCurrent() {
-            return !type.watchFont() || textFace.equals(Fonts.face(type.font, type.weight));
+            return !type.watchFont() || fontChanges == Fonts.changes();
         }
 
         boolean canUpdateInPlace(Map<String, Object> nextRow, Map<String, Object> nextVisual, long nextStarted,
@@ -2877,6 +2927,8 @@ final class ChipBar extends LinearLayout {
             if (!tileSize.equals(nextTileSize)) return false;
             String nextBadge = nextRow.get("badge") instanceof String ? (String) nextRow.get("badge") : null;
             if ((badgeText != null && !badgeText.isEmpty()) != (nextBadge != null && !nextBadge.isEmpty())) return false;
+            if (!java.util.Objects.equals(row.get("picture"), nextRow.get("picture")) || !pictureCurrent()) return false;
+            if (row.get("graph") instanceof Map != nextRow.get("graph") instanceof Map) return false;
             boolean nextHasMeter = nextRow.get("meter") instanceof Map;
             if (hasMeter != nextHasMeter) return false;
             Object nextCd = nextRow.get("countdown_until");
@@ -2894,19 +2946,7 @@ final class ChipBar extends LinearLayout {
             if (isCardTile && !isIcon && (label == null) != nextText.isEmpty()) return false;
             String nextSub = nextRow.get("sublabel") instanceof String ? (String) nextRow.get("sublabel") : null;
             boolean nextHasSub = nextSub != null && !nextSub.isEmpty();
-            if (isSquare || isTile) {
-                if ((sublabelView != null) != nextHasSub) return false;
-            } else if (isQuickControl && !qbCompactRow && !tallLayout && !hasMeter) {
-                boolean nextShowsSub = nextHasSub && !"Off".equalsIgnoreCase(nextSub) && !"On".equalsIgnoreCase(nextSub);
-                if ((sublabelView != null) != nextShowsSub) return false;
-            } else if (isQuickControl && qbCompactRow) {
-                String nextState = nextRow.get("state") instanceof String ? (String) nextRow.get("state") : null;
-                boolean nextShowsSub = nextHasSub && ("status".equals(nextRow.get("kind")) || "lock".equals(indicator)
-                        || ("off".equals(nextState) && !"Off".equalsIgnoreCase(nextSub)));
-                if ((sublabelView != null) != nextShowsSub) return false;
-            } else if (isQuickControl && tallLayout) {
-                if ((sublabelView != null) != nextHasSub) return false;
-            }
+            if (isCardTile && !isIcon && (sublabelView != null) != (nextHasSub || hasMeter && !isTile)) return false;
             return true;
         }
 
@@ -2914,6 +2954,9 @@ final class ChipBar extends LinearLayout {
             if (!optimisticDirty && !optimisticToggle && this.row.equals(nextRow) && this.visual.equals(nextVisual)) return;
             int prevLevel = currentMotifLevel().level;
             String prevVal = faceValueString();
+            if (hasGraph && !row.get("graph").equals(nextRow.get("graph"))) {
+                shape.setGraph((List<?>) ((Map<?, ?>) nextRow.get("graph")).get("points"), TileMedia.lineWidth(screenHeight));
+            }
             this.row.clear();
             this.row.putAll(nextRow);
             String color = (String) nextRow.get("color");
@@ -2955,10 +2998,6 @@ final class ChipBar extends LinearLayout {
                 if (!rendered.contentEquals(label.getText())) label.setText(rendered);
             }
             String sub = nextRow.get("sublabel") instanceof String ? (String) nextRow.get("sublabel") : null;
-            if (sublabelView != null && sub != null && !optimisticToggle) {
-                if (!sub.contentEquals(sublabelView.getText())) sublabelView.setText(sub);
-            }
-
             if (hasMeter) {
                 Map<?, ?> meter = (Map<?, ?>) nextRow.get("meter");
                 double mVal = meter.get("value") instanceof Number ? ((Number) meter.get("value")).doubleValue() : 0d;
@@ -2977,24 +3016,17 @@ final class ChipBar extends LinearLayout {
                         if (!optimisticToggle) optimisticValueText = null;
                         animateMeterFraction(serverMeterFraction, true);
                         syncMotifSurface(visual, displayedState);
-                        if (levelBadge != null) {
-                            levelBadge.setText(serverLevelText);
-                            levelBadge.setAlpha(isQuickControl && !tallLayout && "off".equals(displayedState) ? 0.65f : 1f);
-                        }
                     }
                 } else {
                     if (!optimisticToggle) optimisticValueText = null;
                     animateMeterFraction(serverMeterFraction, true);
                     syncMotifSurface(visual, displayedState);
-                    if (levelBadge != null && !optimisticToggle) {
-                        levelBadge.setText(serverLevelText);
-                        levelBadge.setAlpha(isQuickControl && !tallLayout && "off".equals(displayedState) ? 0.65f : 1f);
-                    }
                 }
             } else if (!optimisticToggle) {
                 optimisticValueText = null;
             }
 
+            showState();
             applyVisualState(displayedState, displayedTintRgb, onColorHex, true);
             onValueOrLevelChanged(prevLevel, currentMotifLevel().level, prevVal, faceValueString());
 
@@ -3021,7 +3053,7 @@ final class ChipBar extends LinearLayout {
             int rawW = content.getMeasuredWidth();
             int w = maxPillWidth > 0 ? Math.min(rawW, maxPillWidth) : rawW;
             content.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), 0);
-            int h = content.getMeasuredHeight();
+            int h = pictureView != null ? fittedHeight : content.getMeasuredHeight();
             if (w != fittedWidth || h != fittedHeight) {
                 fittedWidth = w;
                 fittedHeight = h;
@@ -3056,7 +3088,7 @@ final class ChipBar extends LinearLayout {
 
         private void startIconAnim() {
             stopIconAnim();
-            if (iconView == null || "none".equals(iconAnimation) || !android.animation.ValueAnimator.areAnimatorsEnabled()) return;
+            if (iconView == null || pictureView != null || "none".equals(iconAnimation) || !android.animation.ValueAnimator.areAnimatorsEnabled()) return;
             if ("spin".equals(iconAnimation)) {
                 float speed = hasMeter ? Math.max(0.15f, meterFraction) : 0.55f;
                 long revMs = Math.max(500L, Math.round(1800f - 1150f * speed));
@@ -3451,7 +3483,15 @@ final class ChipBar extends LinearLayout {
         }
 
         private boolean focused;
-        private boolean focusFills() { return Boolean.TRUE.equals(visual.get(FOCUS_FILL)); }
+        /** The plate behind a tile's icon. On a picture it is as neutral as the icon. */
+        private int iconPlate(String state, int tint, boolean light) {
+            if (pictureFills) return 0x22FFFFFF;
+            boolean lit = "on".equals(state) || (state == null && !"status".equals(row.get("kind")));
+            return lit ? Style.scaleAlpha(SurfaceStyle.withAlpha(tint, light ? 44 : 58), tintAlpha)
+                    : SurfaceStyle.withAlpha(light ? 0x000000 : 0xFFFFFF, light ? 18 : 22);
+        }
+
+        private boolean focusFills() { return !pictureFills && Boolean.TRUE.equals(visual.get(FOCUS_FILL)); }
 
         private void strokeFocus(Map<String, Object> resolved, String focusRing) {
             String border = (String)resolved.get("border");
@@ -3461,7 +3501,7 @@ final class ChipBar extends LinearLayout {
             shape.setStroke(SurfaceStyle.focusStrokePx(focusRing, screenHeight, base), focusBorderArgb);
         }
 
-        private int restingIconInk;
+        private int restingIconInk, restingGraphInk;
         private void focus(boolean value) { focus(value, false); }
         private void focus(boolean value, boolean animateFocus) {
             if (focused == value) return;
@@ -3497,13 +3537,12 @@ final class ChipBar extends LinearLayout {
             int chipOpacity = effectiveRestingOpacity(resolved);
             int lookTextRgb = Color.parseColor((String) resolved.get("text_color")) & 0xffffff;
             int lookTextAlpha = Style.alpha((String) resolved.get("text_color"));
-            boolean lightSurface = SurfaceStyle.isLight(chipBaseRgb);
             boolean fills = value && focusFills();
             if (fills) shape.setChipStateFill(focusFill);
             else applyRestingSurface(resolved, screenHeight);
             if (value) strokeFocus(resolved, focusRing);
             content.setAlpha(!value && "off".equals(chipState) ? (isCardTile ? .86f : .78f) : 1f);
-            int restLabelColor = overrides.containsKey("text_color")
+            int restLabelColor = pictureFills ? Color.WHITE : overrides.containsKey("text_color")
                     ? Color.parseColor((String) overrides.get("text_color"))
                     : isCardTile
                             ? (SurfaceStyle.withAlpha(SurfaceStyle.cardTileTextColor(chipBaseRgb, lookTextRgb), lookTextAlpha))
@@ -3513,21 +3552,30 @@ final class ChipBar extends LinearLayout {
                 if (value) restingIconInk = symbol.getCurrentTextColor();
                 symbol.setTextColor(value ? focusTextColor : restingIconInk);
             }
+            if (hasGraph && focusFills()) {
+                if (value) restingGraphInk = iconInk;
+                setIconInk(value ? focusTextColor : restingGraphInk);
+            }
             int shownText = fills ? focusTextColor : restLabelColor;
             if (label != null) label.setTextColor(shownText);
-            if (sublabelView != null) sublabelView.setTextColor(fills ? shownText
-                    : Style.scaleAlpha((shownText & 0xffffff) | 0xb8000000, shownText >>> 24));
+            if (sublabelView != null) sublabelView.setTextColor(fills ? shownText : sublabelInk(shownText, 0xb8));
+            if (badgeView != null) {
+                badgeView.setTextColor(shownText);
+                boolean light = !pictureFills && SurfaceStyle.isLight(fills ? focusFill & 0xffffff : chipBaseRgb);
+                badgePillBg.setColor(light ? 0x24000000 : 0x28FFFFFF);
+            }
             if (chevronBadge != null) chevronBadge.setColor(Style.scaleAlpha((shownText & 0xffffff) | 0x99000000, shownText >>> 24));
             if (toggleBadge != null) {
                 int bg = fills ? (Color.parseColor((String) resolved.get("chip_focus_background")) & 0xffffff) : chipBaseRgb;
-                boolean bgLight = SurfaceStyle.isLight(bg);
+                boolean bgLight = !pictureFills && SurfaceStyle.isLight(bg);
                 toggleBadge.setColors(bgLight ? 0x2E000000 : 0x33FFFFFF, 0xFFFFFFFF);
             }
             if (levelBadge != null) {
                 if (fills) {
                     levelBadge.setTextColor(focusTextColor);
                 } else {
-                    int iconTint = ink(SurfaceStyle.chipIconColor(chipBaseRgb, chipOpacity, tintRgb, lookTextRgb), tintRgb, lookTextRgb, lookTextAlpha);
+                    int iconTint = pictureFills ? Color.WHITE
+                            : ink(SurfaceStyle.chipIconColor(chipBaseRgb, chipOpacity, tintRgb, lookTextRgb), tintRgb, lookTextRgb, lookTextAlpha);
                     levelBadge.setTextColor("off".equals(chipState) ? (Style.scaleAlpha((restLabelColor & 0xffffff) | 0x80000000, restLabelColor >>> 24)) : iconTint);
                 }
             }
@@ -3542,7 +3590,13 @@ final class ChipBar extends LinearLayout {
                 boolean horizontalBar, boolean themedLook, int dockBgRgb, int slotIndex) {
             return !optimisticDirty && !optimisticToggle && this.started == started && screenHeight == h
                     && this.horizontalBar == horizontalBar && this.themedLook == themedLook
-                    && this.dockBgRgb == dockBgRgb && this.slotIndex == slotIndex && this.row.equals(row) && visual.equals(style) && fontCurrent();
+                    && this.dockBgRgb == dockBgRgb && this.slotIndex == slotIndex && this.row.equals(row) && visual.equals(style) && fontCurrent()
+                    && pictureCurrent();
+        }
+
+        /** False once the TV got another image under the picture's key. */
+        private boolean pictureCurrent() {
+            return pictureKey == null || images == null || images.revision(pictureKey) == pictureRevision;
         }
 
         int pillWidth() { return fittedWidth > 0 ? fittedWidth : naturalWidth; }
@@ -3566,15 +3620,31 @@ final class ChipBar extends LinearLayout {
         private void fitWidth(int widthPx, int minHeight) {
             fittedWidth = Math.max(1, widthPx);
             boolean squareFace = circle || isIcon;
+            if (pictureView != null) sizePicture(0);
+            if (hasGraph) liftText(0);
+            // A long state in a compact row gets half of it, or more beside a short name.
+            if (qbCompactRow && sublabelView != null) {
+                int inner = fittedWidth - content.getPaddingLeft() - content.getPaddingRight(), others = 0;
+                for (int i = 0; i < content.getChildCount(); i++) {
+                    View part = content.getChildAt(i);
+                    LinearLayout.LayoutParams at = (LinearLayout.LayoutParams) part.getLayoutParams();
+                    others += at.getMarginStart() + (part == sublabelView ? 0
+                            : part == label ? (int) Math.ceil(label.getPaint().measureText(label.getText().toString())) : at.width);
+                }
+                sublabelView.setMaxWidth(Math.max(1, Math.max(inner / 2, inner - others)));
+            }
             if ("status".equals(faceLayout)) minHeight = Math.min(naturalHeight, Math.round(fittedWidth * 84f / 288f));
             content.measure(MeasureSpec.makeMeasureSpec(fittedWidth, MeasureSpec.EXACTLY),
                     squareFace ? MeasureSpec.makeMeasureSpec(fittedWidth, MeasureSpec.EXACTLY) : 0);
+            int needed = content.getMeasuredHeight();
             fittedHeight = faceLayout != null && minHeight > 0 ? minHeight
                     : squareFace ? fittedWidth : Math.max(minHeight, content.getMeasuredHeight());
             if (!squareFace && fittedHeight > content.getMeasuredHeight()) {
                 content.measure(MeasureSpec.makeMeasureSpec(fittedWidth, MeasureSpec.EXACTLY),
                         MeasureSpec.makeMeasureSpec(fittedHeight, MeasureSpec.EXACTLY));
             }
+            if (pictureView != null) sizePicture(fittedHeight);
+            if (hasGraph) liftText(fittedHeight - needed);
             setClipChildren(false);
             setClipToPadding(false);
             shape.setCornerRadius(fixedRadius >= 0 ? fixedRadius : fittedHeight / 2f);
@@ -3596,10 +3666,15 @@ final class ChipBar extends LinearLayout {
             Map<String, Object> own = Settings.object(row.getOrDefault("style", Json.fields()), "style");
             boolean plain = LookMotif.isActive(visual) && (LookMotif.sharesPanelPalette(row, own)
                     || (!own.containsKey("background") && !own.containsKey("text_color") && !own.containsKey("icon_color")))
-                    && (iconView == null || iconView instanceof TextView) && TextUtils.isEmpty(badgeText);
+                    && (iconView == null || iconView instanceof TextView || pictureView != null) && TextUtils.isEmpty(badgeText);
             faceLayout = plain ? (isMotifStatus() ? "status" : isQuickControl ? layout : null) : null;
             if (faceLayout != null && faceCanvas == null) faceCanvas = new MotifCanvas();
             artwork = null;
+        }
+
+        /** The font of a sculpted Look: bold unless the Look or the chip sets a weight, as in Design Studio and on the other TVs. */
+        private android.graphics.Typeface faceFont() {
+            return type.fixedWeight || type.weight != 400 ? textFace : Fonts.face(type.font, 700);
         }
 
         private void faceText(Canvas canvas, CharSequence text, android.graphics.Typeface font,
@@ -3622,7 +3697,7 @@ final class ChipBar extends LinearLayout {
             String state = optimisticToggle ? optimisticToggleState : chipState;
             if (hasMeter) {
                 if ("off".equals(state)) return "Off";
-                value = levelBadge != null ? levelBadge.getText() : serverLevelText;
+                value = serverLevelText;
             } else if (optimisticToggle) {
                 if (sublabelView != null) value = sublabelView.getText();
                 else if (state != null) {
@@ -3729,9 +3804,11 @@ final class ChipBar extends LinearLayout {
             }
             CharSequence name = label != null ? label.getText() : rawText;
             CharSequence value = faceValue();
-            android.graphics.Typeface font = label != null ? label.getTypeface() : textFace;
-            boolean symbol = iconView instanceof TextView && b.ix > 0;
-            if (symbol) {
+            android.graphics.Typeface font = faceFont();
+            boolean symbol = (pictureView != null || iconView instanceof TextView) && b.ix > 0;
+            if (symbol && pictureView != null) {
+                picture.drawIcon(canvas, b.ix, b.iy, TileMedia.side(variant, false, true, b.glyphSize, b.h), cw / (float) b.w);
+            } else if (symbol) {
                 TextView glyph = (TextView) iconView;
                 faceText(canvas, glyph.getText(), glyph.getTypeface(), b.icon, b.ix - 23, b.ix + 23,
                         b.iy, b.glyphSize, Paint.Align.CENTER);
@@ -3769,6 +3846,25 @@ final class ChipBar extends LinearLayout {
                 canvas.drawRoundRect(b.x, top, b.x + (b.right - b.x) * meterFraction, top + 4, 2, 2, facePaint);
             }
             canvas.restoreToCount(save);
+        }
+
+        /** The slider's value as a bar along the tile's bottom edge, in the style its meter asks for. */
+        private void drawLevel(Canvas canvas, float left, float top, float right, float bottom) {
+            Map<?, ?> meter = (Map<?, ?>) row.get("meter");
+            int ink = pictureFills ? Color.WHITE
+                    : isQuickControl && !Style.validColor(meter.get("color")) ? currentQbInkColor != 0 ? currentQbInkColor : qbInkColor
+                    : SurfaceStyle.withAlpha(meterAccentRgb, meterAlpha);
+            int fill = currentQbFillColor != 0 ? currentQbFillColor : qbFillColor;
+            boolean light = isQuickControl && !pictureFills && SurfaceStyle.isLight(fill & 0xffffff);
+            int track = isQuickControl ? light ? 0x33003543 : 0x38FFFFFF : 0x28FFFFFF;
+            meterPaint.setStyle(Paint.Style.FILL);
+            for (float[] part : ChipLayout.levelParts((String) meter.get("style"), meterFraction, ChipSpec.meterSteps(meter),
+                    right - left, bottom - top)) {
+                meterPaint.setColor(part[5] == ChipLayout.LEVEL_TRACK ? track
+                        : part[5] == ChipLayout.LEVEL_FILL ? ink : Style.scaleAlpha(ink, 136));
+                meterRect.set(left + part[0], top + part[1], left + part[0] + part[2], top + part[1] + part[3]);
+                canvas.drawRoundRect(meterRect, part[4], part[4], meterPaint);
+            }
         }
 
         @Override protected void dispatchDraw(Canvas canvas) {
@@ -3829,7 +3925,8 @@ final class ChipBar extends LinearLayout {
                             radius + glow, radius + glow, paint);
                 }
             }
-            if (focused) {
+            // A Look that draws the panel shows the selection in its artwork.
+            if (focused && !inLookPanel) {
                 paint.setStyle(Paint.Style.STROKE);
                 int backing = SurfaceStyle.focusBackingColor(isQuickControl ? qbFocusRingColor : focusBorderArgb);
                 float rimW = Math.max(2f, screenHeight * ("large".equals(activeFocusRing) ? .0030f : .0020f));
@@ -3845,7 +3942,7 @@ final class ChipBar extends LinearLayout {
             else super.dispatchDraw(canvas);
             String displayedState = optimisticToggle ? optimisticToggleState : chipState;
             if (faceLayout == null && hasMeter && !"off".equals(displayedState) && (isCardTile || "level".equals(indicator)) && content.getWidth() > 16) {
-                float barH = Math.max(2.5f, screenHeight * .0028f);
+                float barH = Math.max(3f, screenHeight * (circle ? .0028f : .0046f));
                 if (circle) {
                     float ringInset = Math.max(5f, screenHeight * .0048f);
                     float leftR = content.getLeft() + ringInset;
@@ -3872,22 +3969,7 @@ final class ChipBar extends LinearLayout {
                     float bx1 = content.getLeft() + insetX;
                     float bx2 = content.getRight() - insetX;
                     float by2 = content.getBottom() - (isQuickControl ? Math.max(6f, screenHeight * .0058f) : Math.max(3f, screenHeight * .0032f));
-                    float by1 = by2 - barH;
-                    if (bx2 > bx1 + barH) {
-                        meterPaint.setStyle(Paint.Style.FILL);
-                        int activeFill = currentQbFillColor != 0 ? currentQbFillColor : qbFillColor;
-                        int activeInk = currentQbInkColor != 0 ? currentQbInkColor : qbInkColor;
-                        boolean qbLight = isQuickControl && SurfaceStyle.isLight(activeFill & 0xffffff);
-                        meterPaint.setColor(isQuickControl ? (qbLight ? 0x33003543 : 0x38FFFFFF) : 0x28FFFFFF);
-                        meterRect.set(bx1, by1, bx2, by2);
-                        canvas.drawRoundRect(meterRect, barH / 2f, barH / 2f, meterPaint);
-                        if (meterFraction > 0f) {
-                            float fillRight = Math.max(bx1 + barH, bx1 + (bx2 - bx1) * meterFraction);
-                            meterPaint.setColor(isQuickControl ? activeInk : SurfaceStyle.withAlpha(meterAccentRgb, meterAlpha));
-                            meterRect.set(bx1, by1, fillRight, by2);
-                            canvas.drawRoundRect(meterRect, barH / 2f, barH / 2f, meterPaint);
-                        }
-                    }
+                    if (bx2 > bx1 + barH) drawLevel(canvas, bx1, by2 - barH, bx2, by2);
                 }
             }
             canvas.restoreToCount(save);

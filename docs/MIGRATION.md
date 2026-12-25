@@ -2,7 +2,7 @@
 
 Move existing automations to Herald one at a time. Jump to [TvOverlay](#moving-from-tvoverlay), [PiPup](#moving-from-pipup) or [Notifications for Android TV and Fire TV](#moving-from-nfandroidtv) (`nfandroidtv`). The PiPup examples also cover forks such as `mhoogenbosch/PiPup` and `alex-savin/PiPup` and the `ha-pipup` integration.
 
-Herald runs on Android TV and Google TV (Android 8+) and Amazon Fire TV (Fire OS 7 and 8), with previews for Samsung Tizen (`0.5.0`) and LG webOS (`0.3.0`). It pairs with Home Assistant 2026.10+ over local HTTPS.
+Herald runs on Android TV and Google TV (Android 8+) and Amazon Fire TV (Fire OS 7 and 8), with previews for Samsung Tizen (`0.6.0`) and LG webOS (`0.4.0`). It pairs with Home Assistant 2026.10+ over local HTTPS.
 
 ## Keep your original Free limits
 
@@ -25,7 +25,7 @@ The 10 Free built-in Looks use no slots. Copy and edit a Free Look on the TV (**
 
 ### Upgrade checklist
 
-1. Note the TV’s edition and your update method. Keep the app installed. On Android and Fire TV, use a compatible package and signing identity (`install -r`, Downloader, Home Assistant ADB updates or Google Play). On Samsung, keep the original author profile and choose **Cancel** if installer `0.1.4` warns of a mismatch or removal. On LG, renew Developer Mode before it expires and choose **Cancel** on any removal prompt in installer `0.1.9`. [See update methods](SETUP.md#keeping-your-free-limits).
+1. Note the TV’s edition and your update method. Keep the app installed. On Android and Fire TV, use a compatible package and signing identity (`install -r`, Downloader, Home Assistant ADB updates or Google Play). On Samsung, keep the original author profile and choose **Cancel** if the installer warns of a mismatch or removal. On LG, renew Developer Mode before it expires and choose **Cancel** on any removal prompt. [See update methods](SETUP.md#keeping-your-free-limits).
 2. Update the receiver in place. Update the integration and phone apps separately. The TV saves a local record of which Free limits apply. Uninstalling, clearing app data, losing a Developer Mode installation or resetting the device can erase it, along with settings and pairings. Exporting settings or restoring a purchase can’t copy that record to a fresh installation.
 3. Check each TV in Herald or read the authenticated [status response](API.md#installation-limits). `existing` means Original Free, `current` means New Free. On an older receiver without that field, keep using its original capabilities. If the app reports a storage error, fix the storage problem and restart Herald with the data intact.
 4. Test an existing automation on one TV. In a mixed group, check the smallest limit before sending. For example, a two-button camera monitor can use **Expand + Dismiss** or **Dismiss + one reply**. A phone question can offer two answers. To use a larger layout, select just the TVs that support it or review a Free copy in Studio.
@@ -56,7 +56,7 @@ Each paired TV gets a Home Assistant device and a `notify.<tv>` entity. You can 
 | `video` | `video` | Object with one source: `camera`, `url` (RTSP, RTSPS, HLS, DASH, HTTP/S), `whep`, `mjpeg`, or `snapshot`. |
 | `smallIcon` | `icon` | Built-in icon name, `mdi:<name>`, `emoji:<text>`, or `image:<key>`. |
 | `smallIconColor` | `style.icon_color` | `#RRGGBB` or `#AARRGGBB` (alpha first). |
-| `corner` | `style.placement` | `top_start` -> `top_left`, `top_end` -> `top_right`, `bottom_start` -> `bottom_left`, `bottom_end` -> `bottom_right`. Herald also supports `top`, `bottom`, `left`, `right`, `center`, `fullscreen`. |
+| `corner` | `style.placement` | `top_start` → `top_left`, `top_end` → `top_right`, `bottom_start` → `bottom_left`, `bottom_end` → `bottom_right`. Herald also supports `top`, `bottom`, `left`, `right`, `center`, `fullscreen`. |
 | `duration` (or HA `seconds`) | `style.duration` | Seconds from 3 to 3600, or `0` to keep the card until cleared or capped. |
 
 **Before (TvOverlay REST notify):**
@@ -108,7 +108,7 @@ For a live camera instead of a snapshot, replace `image` with `video: {camera: c
 | `messageColor` / `textColor` | `style.text_color` | Label color (`#RRGGBB` or `#AARRGGBB`). |
 | `backgroundColor` | `style.background` | Chip background color (`#RRGGBB` or `#AARRGGBB`). |
 | `borderColor` | `style.border` + `style.border_color` | Set `style.border: thin` with `style.border_color`. |
-| `shape` | `style.chip_shape` | `rectangular` -> `rectangle`, `rounded` -> `rounded`, `circle` -> `circle` (also `auto`, `pill`). |
+| `shape` | `style.chip_shape` | `rectangular` → `rectangle`, `rounded` → `rounded`, `circle` → `circle` (also `auto`, `pill`). |
 | `expiration` | `expires` | Seconds from 0 to 604800. Use `0` to keep the chip until cleared. |
 
 **Before (TvOverlay fixed notification):**
@@ -169,7 +169,7 @@ If PiPup is still installed on the TV, stop or uninstall it before starting Hera
 
 Keep one working automation while testing Herald on a different port. Replace `pipup.show` with `herald.show_card`. Choose a paired TV, give the card a stable ID and test one video source. For a doorbell or motion sensor, the [one-camera blueprint](CAMERAS.md#set-up-one-camera) handles opening, replies and clearing the card.
 
-[Build an example in Studio](https://herald.tbrkr.co/editor.html?mode=yaml). Choose **Camera card**, enter the TV and camera entities and add buttons. Copy both the show action and the button automation. Check the IDs against your existing automations before enabling the new trigger. Disable the old trigger when switching over so the same press cannot run both.
+[Build an example in Studio](https://herald.tbrkr.co/editor?mode=yaml). Choose **Camera card**, enter the TV and camera entities and add buttons. Copy both the show action and the button automation. Check the IDs against your existing automations before enabling the new trigger. Disable the old trigger when switching over so the same press cannot run both.
 
 ### PiPup `POST /notify` and `/cancel` to Herald actions
 
@@ -357,15 +357,14 @@ The list below describes a new installation with the updated receiver and integr
 
 ### Optional Herald Pro
 
-[Herald Pro](https://herald.tbrkr.co/#pro) costs $5.99 once for the household. The TV purchase has no recurring fee. Activate on one TV and Home Assistant can sync the license to the others you’ve paired. Each TV verifies it offline. Herald Complete adds mobile reply history, sending to multiple TVs and advanced editing from the phone. The current answer stays Free. Eligible TV Pro purchases before January 1, 2027 (00:00 UTC) keep mobile Complete. Supporter includes Complete regardless of purchase date. GitHub APKs (`0.11.0`) and the Home Assistant integration ship together; Google Play TV updates and App Store / Google Play Companion updates follow each store’s review schedule.
+[Herald Pro](https://herald.tbrkr.co/#pro) costs $5.99 once for the household. The TV purchase has no recurring fee. Activate on one TV and Home Assistant can sync the license to the others you’ve paired. Each TV verifies it offline. Herald Complete adds mobile reply history, sending to multiple TVs and advanced editing from the phone. The current answer stays Free. Eligible TV Pro purchases before January 1, 2027 (00:00 UTC) keep mobile Complete. Supporter includes Complete regardless of purchase date. GitHub APKs and the Home Assistant integration ship together; Google Play TV updates and App Store / Google Play Companion updates follow each store’s review schedule.
 
 - Cinema, Gaming, Guest and Night, [pause-aware alerts](HOME_ASSISTANT.md#viewing-modes), 8 saved Quick Controls panels, 8 saved camera tours and 32 custom Look slots.
 - Up to 6 buttons on a card or monitor, 4 choices on a phone message, 12 status chips, rotation, automatic wall paging, 9 simultaneous wall feeds and preload-all on compatible streams.
-
-- Embedded Home Assistant Lovelace and web cards (`web.url`, `web.lovelace_path`) and the Show a dashboard blueprint.
+- Dashboards and web pages on cards (`web.url`, `web.lovelace_path`), up to three at once where the TV has enough memory, the Show a dashboard blueprint and [pinned web pages](HOME_ASSISTANT.md#pinned-web-pages).
 - Native Metrics cards (`metrics`) with up to 6 key/value rows and progress bars, plus the Live Metrics card blueprint.
-- Up to 10 Quick Controls, a two-column grid, filled `quick_control` cards and panels with room titles, clocks, slide animations and idle timers. Adjust dimmers, fans, thermostats, volume and covers with the remote.
+- Up to 10 Quick Controls, a two-column grid, filled `quick_control` cards and panels with room titles, clocks, slide animations and idle timers. Seven more kinds of tile: vacuums, valves, timers, automations, humidifiers, water heaters and people. [Pictures and small graphs](QUICK_CONTROLS.md#pictures-and-graphs-pro) on tiles.
 - 64 extra Pro Looks, including [30 sculpted designs](STYLES.md#sculpted-looks) and these 34 Looks (`terminal`, `daylight`, `spotlight`, `turntable`, `ember`, `editorial`, `chyron`, `ambient-glow`, `blueprint`, `swiss`, `terracotta`, `subtitle`, `vfd`, `quick-controls`, `pit-lane`, `pink-press`, `lunar-tide`, `mint-grid`, `northern-lights`, `marquee`, `prism`, `after-rain`, `golden-hour`, `ridgeline`, `soundcheck`, `atlas`, `orbit`, `weave`, `aurora-glass`, `tidal-glass`, `fluted-glass`, `glass-orchid`, `liquid-pearl`, `levitate`), [16 background effects and five button finishes](STYLES.md#background-light), [patterns and stripes](STYLES.md#patterns-and-stripes), [individual typography](STYLES.md#individual-typography) and visual effects (`blur`, `surface`, `frame_accent`, `edge_glow`).
-- Up to 16 learned keys with Accessibility, in the Remote shortcut edition or the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on). Assign a press, hold or double press to a Home Assistant trigger. Keep the classic shortcut alongside learned keys.
+- Up to 16 learned keys with Accessibility, in the Remote shortcut edition or the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on). A press, hold or double press can press a Quick Controls tile, run a Home Assistant or Herald action, or trigger an automation. [Buttons read over ADB](HOME_ASSISTANT.md#remote-buttons-over-adb) can do the same. Keep the classic shortcut alongside learned keys.
 - Switch cameras using `herald.select_monitor_feed`, `POST /v1/monitors/{id}/select` or the [Follow motion blueprint](HOME_ASSISTANT.md#follow-motion). Re-import the blueprint after updating the integration to 0.7.8. Keep any explicit monitor ID, including `follow`. Existing monitors need TV app 0.7.5 or later. Automatic opening, optional restart recovery and motion-only closing require selected TVs with TV app 0.7.8 or later.
 - Open apps or deep links and control playback and volume with `herald.launch_app`, `herald.media_command` and `media_player`. Home and Back also need Accessibility, in Remote shortcut or the Herald Remote Keys add-on.

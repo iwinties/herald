@@ -5,20 +5,25 @@ from datetime import UTC, datetime
 from pathlib import Path
 import shutil
 import time
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
 import yaml
 
-from fake_herald import action, pair, run
+from fake_herald import action, away, pair, run, until
 
 
 async def exercise(hass, a, b, root):
     from homeassistant.core import callback
     from homeassistant.exceptions import ServiceValidationError
     from homeassistant.helpers import area_registry as ar, device_registry as dr
-    from custom_components.herald import camera_actions
+    from custom_components.herald import camera_actions, shared_replies
     from custom_components.herald.client import ApiError
+
+    # A TV gets 2 s to confirm that it still shows the press. A busy machine can take longer, and
+    # then a claim is refused as designed. No check here is about that limit.
+    shared_replies.asyncio = SimpleNamespace(**{**vars(asyncio), "timeout": lambda _seconds: asyncio.timeout(30)})
 
     x, y = [(await pair(hass, tv)).runtime_data for tv in (a, b)]
     ids = [x.device_id, y.device_id]
@@ -120,6 +125,84 @@ async def exercise(hass, a, b, root):
     await y.process_event(press(first))
     assert phases(b) == ["pending"] and not a.seen("POST", "buttons/confirm")
     print("PASS authenticated offer, one claim across racing scripts, no stale confirmation or session in state")
+
+    # Home Assistant lists one TV as unavailable. The doorbell reaches the other one at once and its reply counts.
+    def cards(tv):
+        return tv.seen("POST", "cards")
+
+    async def answer(box, tv, doc):
+        hit = press(doc)
+        await box.process_event(hit)
+        assert events[-1]["first_reply"] and await claim(ticket(hit, box)), events[-1]
+        await hass.async_block_till_done()
+        assert feedback(tv)[-1]["phase"] == "claim"
+
+    monitor = dict(id="front", streams=["rtsp://fixture.invalid/outside"], first_reply=True,
+                   camera_controls=data["camera_controls"], device_id=ids)
+    for service, fields, resource in (("show_card", data, "cards"), ("show_monitor", monitor, "monitors")):
+        for back in (False, True):
+            before = [len(tv.seen("POST", resource)) for tv in (a, b)]
+            heard = len(feedback(b))
+            with away(y) as gate:
+                job = hass.async_create_task(action(hass, service, **fields))
+                await until(lambda: len(a.seen("POST", resource)) > before[0])
+                assert gate.pending == 1 and not job.done()
+                doc = a.seen("POST", resource)[-1]
+                await until(lambda: x.camera_controls.session_for("front") == doc["reply_session"])
+                hit = press(doc, **({"stream_index": 0, "mode": "single"} if resource == "monitors" else {}))
+                await x.process_event(hit)
+                assert events[-1]["first_reply"] and await claim(ticket(hit)), "one TV is enough for a reply"
+                gate.back = back
+                gate.open.set()
+                reply = await job
+            assert list(reply) == ids and reply[ids[0]]["ok"] and reply[ids[1]]["ok"] is back, reply
+            assert [len(tv.seen("POST", resource)) for tv in (a, b)] == [before[0] + 1, before[1] + back]
+            # The TV that came back shows at once that the other room is replying.
+            assert phases(b)[heard:] == ["pending"] * back
+            if back:
+                assert b.seen("POST", resource)[-1]["reply_session"] == doc["reply_session"]
+    # It answers but can't take part. The others have their card by then, so this is its own error.
+    count = len(cards(a)), len(cards(b))
+    with away(y) as gate, patch.dict(b.flags, shared_replies_v1=False):
+        gate.back = True
+        gate.open.set()
+        reply = await action(hass, "show_card", **data)
+    assert reply[ids[0]]["ok"] and "needs Herald Pro" in reply[ids[1]]["error"], reply
+    assert (len(cards(a)), len(cards(b))) == (count[0] + 1, count[1])
+    await y.async_refresh()
+    # A TV that is on and can't take part still stops the action, before any TV gets the card.
+    count = len(cards(a)), len(cards(b))
+    with away(y) as gate, patch.dict(x.data, pro=False):
+        gate.open.set()
+        await refused(data)
+    # Both are listed as unavailable and one is back: it gets a card that can be answered.
+    with away(x) as gone, away(y) as gate:
+        gone.open.set()
+        gate.back = True
+        gate.open.set()
+        reply = await action(hass, "show_card", **data)
+        assert not reply[ids[0]]["ok"] and reply[ids[1]]["ok"], reply
+        await answer(y, b, cards(b)[-1])
+    assert (len(cards(a)), len(cards(b))) == (count[0], count[1] + 1)
+    # None answers: the earlier visit stays open and the action fails.
+    visits = list(hub.visits)
+    with away(x) as gone, away(y) as gate:
+        gone.open.set()
+        gate.open.set()
+        try:
+            await hass.services.async_call("herald", "show_card", data, blocking=True)
+        except ServiceValidationError as exc:
+            assert "could not complete show_card on" in str(exc)
+        else:
+            raise AssertionError("no TV got the card")
+    assert list(hub.visits) == visits
+    # wake: one TV can't be turned on. The other one's reply counts as well.
+    with away(y) as gate:
+        gate.open.set()
+        reply = await action(hass, "show_card", wake=True, **data)
+        assert reply[ids[0]]["ok"] and not reply[ids[1]]["ok"], reply
+        await answer(x, a, cards(a)[-1])
+    print("PASS an unavailable TV drops out of one reply, a TV that refuses stops it")
 
     for cause in ("no_reply", "closed", "elapsed", "restarted", "lost", "superseded"):
         doc = await offer()
@@ -260,6 +343,17 @@ async def exercise(hass, a, b, root):
         await hass.async_block_till_done()
         assert len(replies) == 5 and len(speech) == 1
         print("PASS an offline peer cannot stop the winner, an ambiguous claim cannot run either action")
+        with away(y) as gate:
+            gate.open.set()
+            shown = len(a.seen("POST", "cards"))
+            hass.states.async_set("event.door", datetime.now(UTC).isoformat(timespec="microseconds"),
+                                  {"event_type": "ding"})
+            await until(lambda: len(a.seen("POST", "cards")) > shown)
+            await hass.async_block_till_done()
+            await x.process_event(press(a.seen("POST", "cards")[-1], "reply_2"))
+            await hass.async_block_till_done()
+        assert len(replies) == 6 and replies[-1]["source"] == x.device_id
+        print("PASS the doorbell blueprint shows and answers one reply with a TV switched off")
 
 
 run(exercise)

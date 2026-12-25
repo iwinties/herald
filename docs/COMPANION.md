@@ -19,14 +19,14 @@ On Android TV or Google TV, install [Herald for TV](https://play.google.com/stor
 
 Start pairing on your phone. **Pair an app or script** creates a full-access code for Home Assistant or scripts. Wait for any existing code to expire. The TV may show only digits if it has no IPv4 address. After five incorrect attempts, wait one minute before trying again.
 
-If the certificate changes, check the TV and pair again. If you lose your phone, remove it from **Pairing & clients** on each TV.
+If the TV has a new address, open it under **TVs** and choose **Change address**. The app saves the address only if the same TV answers there. If the certificate changes, check the TV and pair again. If you lose your phone, remove it from **Pairing & clients** on each TV.
 
 </details>
 
 <details>
 <summary>Which TV versions work with Companion?</summary>
 
-Basic pairing on Android TV, Google TV and Fire TV needs Herald `0.9.0` or later. For the latest controls, use `0.12.0` on those devices, `0.5.0` on Samsung Tizen (Preview) or the `0.3.0` Overlay package on LG webOS (Preview).
+Basic pairing on Android TV, Google TV and Fire TV needs Herald `0.9.0` or later. For the latest controls, use `0.13.0` on those devices, `0.6.0` on Samsung Tizen (Preview) or the `0.4.0` Overlay package on LG webOS (Preview).
 
 All three versions support photos, voice notes and shared cameras. Bluetooth alerts from an iPhone require Android 12 or later with Bluetooth LE advertising.
 
@@ -46,7 +46,7 @@ TV Pro purchases before January 1, 2027 (00:00 UTC) include Complete. Supporter 
 
 1. Pair at home. **Sender** is enough for messages and replies. Leave the receiver online.
 2. Connect the phone to your private network. For Tailscale on both devices, use the TV’s Tailscale IPv4 address. With a subnet router or a home VPN, use the TV’s reachable private LAN IPv4 address. Allow your phone to reach that TV’s HTTPS port, usually 7979. A VPN used only for internet browsing won’t provide a route home. Never forward this port to the internet.
-3. In **TVs**, open the paired TV’s **Private VPN** settings (**Private VPN and replies** on Android). Enter that numeric address and port. Enable **Allow cellular for this address** only if you want to use mobile data. Choose **Test and save**. The phone checks the pinned certificate, TV identity and pairing role. Remove the private address here to stop trying it.
+3. In **TVs**, open the paired TV’s **Private VPN** settings (**Details & connection** on Android, under **Private VPN address**). Enter that numeric address and port. Enable **Allow cellular for this address** only if you want to use mobile data. Choose **Test and save**. The phone checks the pinned certificate, TV identity and pairing role. Remove the private address here to stop trying it.
 4. Try a question with a reply button while away. Keep the app open. The phone tries the home address first when available. A changed certificate stops the request. If the outcome is uncertain, check the TV before sending again.
 
 This address applies to the whole pairing, including Manager controls and phone automations. Herald does not install a VPN (Android requires an active VPN for the alternate address; iOS uses system routing).
@@ -58,6 +58,12 @@ This address applies to the whole pairing, including Manager controls and phone 
 Free includes private addresses, delivery status and the current reply. **Reply inbox** (Herald Complete) optionally keeps up to 20 answers per TV on-device (off by default; hidden and paused if Complete ends, and erased when you turn saving off or forget the TV).
 
 Prefer to send through the Home Assistant app? [Set up Message my TV](HOME_ASSISTANT.md#message-my-tv). Those messages use Home Assistant’s own permissions and phone notifications.
+
+## Use the phone as a remote
+
+Pair as **Manager**, open the TV under **TVs** and choose **Remote & Apps**. You see what is playing and the TV’s apps for free. The buttons for play, pause, volume and opening an app need Pro on the TV and Herald Complete on the phone. [What works on each TV](API.md#tv-state-and-control)
+
+**Start TV timer** (Herald Complete) shows a countdown in the corner of the TV.
 
 ## Switch modes, panels and camera tours
 
@@ -154,17 +160,17 @@ To stop, turn the switch off. To forget the pairing, remove the TV under **Setti
 | --- | --- |
 | Sender (`sender`) | Send and update cards (with optional category, Look or photo), check their answers, clear them, send text or a short voice note with its own output, volume and chime, list available Looks and categories. |
 | Household (`household`) | All sender features, showing approved cameras by name, looking up a theme code and requesting a Look review. |
-| Manager (`manager`) | Sending, shared cameras and theme lookup plus TV shortcuts, full TV settings, secrets readback (MQTT password, ntfy token), camera URLs, categories, custom Looks/styles, camera search, iPhone alerts, paired client management, remote keys, HUD, status and Pro activation. |
+| Manager (`manager`) | Sending, shared cameras and theme lookup plus TV shortcuts, full TV settings, reading back the MQTT password and ntfy token (Android TV and Fire TV), camera URLs, categories, custom Looks/styles, camera search, iPhone alerts, paired client management, remote keys, HUD, status and Pro activation. |
 
 The TV checks premium Looks and its normal display and audio rules. Phone buttons return an answer to the sending phone. They never trigger Home Assistant or MQTT button events. An existing administrator can see card activity and clear cards. Phone answers stay out of the general card detail endpoint. The TV keeps up to 64 recent card results, normally for ten minutes, in memory. A restart or heavy traffic can clear a result earlier.
 
-Sender and Household access does not include general TV settings, playback controls, raw camera URLs, arbitrary web content or the public automation event stream. Remove and re-pair to change permissions. See [privacy](PRIVACY.md#phones) for local storage.
+Sender and Household access does not include general TV settings, playback controls, raw camera URLs, arbitrary web content or the public automation event stream. To change what a phone may do, pair it again with another role. The new pairing replaces the old one on the TV. See [privacy](PRIVACY.md#phones) for local storage.
 
 A photo belongs to the phone that sent it. Other phones can’t use it on a card. The TV keeps the last four photos from each phone for ten minutes. They are also deleted when Herald restarts. Removing the phone deletes its photos within 30 seconds. A card already on screen keeps its picture until it closes.
 
 ## Send a Studio Look to a TV
 
-1. In [Design Studio](https://herald.tbrkr.co/editor.html), choose a notification Look. Select **Apply or share → Copy design code**. Quick Controls still use Home Assistant to connect entities.
+1. In [Design Studio](https://herald.tbrkr.co/editor), choose a notification Look. Select **Apply or share → Copy design code**. Quick Controls still use Home Assistant to connect entities.
 2. On a phone with Household access, open **TVs → Import a Look**. Verify the selected TV and paste the code. Send it for review. No notification interrupts the TV.
 3. Within two minutes, open **Pairing & clients → Review phone Look** on the TV. Preview it for free, then go back to save or discard the request. Confirm the name and whether an existing Look will be replaced.
 4. Refresh the phone and choose the new Look when sending a message. Saving leaves your default notifications unchanged.
@@ -192,7 +198,26 @@ Discover `_herald._tcp.` over Bonjour or mDNS, or accept a host and port (defaul
 
 All routes below require the paired bearer. Do not include optional fields when absent. Use JSON encoded in UTF-8. Fields and types are strict. Each TV is independent.
 
-- `GET /v1/companion` returns `{"ok":true,"id":"<TV UUID>","name":"Living room","role":"household","pro":false,"companion_pro":false,"reply_limit":2,"manager_v1":false,"images_v1":true,"announce_options_v1":true,"outputs":["speaker","tv"],"camera_discovery_v1":false,"ancs_v1":false,"look_resolve_v1":true,"cameras":[{"id":"porch","name":"Porch"}],"looks":[{"id":"glass","name":"Glass"}],"categories":[{"id":"doorbell","name":"Doorbell","look":"classic","builtin":true}]}`. A sender always sees an empty camera list. In Guest, both this list and the Manager camera profile list are empty. `manager_v1` is true only for Manager/Admin pairings, which also receive the independent `viewing_v1`, `panels_v1` and `tours_v1` booleans when supported ([TV shortcuts](#tv-shortcuts-for-a-paired-manager)). `images_v1` is true for every role on receivers that accept [photos](#photos). `announce_options_v1` is true for every role on receivers that accept [announcement audio options](#announcement-audio-options), and `outputs` lists the sound outputs that work right now, from `tv` and `speaker`. It can be empty. `camera_discovery_v1` and `ancs_v1` are true only for Manager/Admin pairings. `look_resolve_v1` is true for Household, Manager and Admin pairings on receivers that look up [theme codes](#theme-codes). `pro` covers the TV. `companion_pro` is true when the TV’s active license also covers Pro features in the phone app. Every license issued before January 1, 2027 (UTC) includes it. `GET /v1/license` and `GET /v1/status` report the same `companion_pro` to Manager phones. Older receivers omit all of these except `pro`.
+- `GET /v1/companion` describes the TV and what this phone may do:
+
+  ```json
+  {"ok":true,"id":"<TV UUID>","name":"Living room","role":"household","pro":false,"companion_pro":false,
+   "reply_limit":2,"manager_v1":false,"images_v1":true,"announce_options_v1":true,"outputs":["speaker","tv"],
+   "camera_discovery_v1":false,"ancs_v1":false,"look_resolve_v1":true,
+   "cameras":[{"id":"porch","name":"Porch"}],"looks":[{"id":"glass","name":"Glass"}],
+   "categories":[{"id":"doorbell","name":"Doorbell","look":"classic","builtin":true}]}
+  ```
+
+  | Field | Can be true for | Meaning |
+  | --- | --- | --- |
+  | `pro` | Every role | TV Pro is active on this TV |
+  | `companion_pro` | Every role | The TV’s license also covers Pro in the phone app. Every license issued before January 1, 2027 (UTC) includes it. `GET /v1/license` and `GET /v1/status` report the same to Manager phones |
+  | `images_v1` | Every role | The TV accepts [photos](#photos) |
+  | `announce_options_v1` | Every role | The TV accepts [announcement audio options](#announcement-audio-options). `outputs` lists the sound outputs that work right now, from `tv` and `speaker`, and can be empty |
+  | `look_resolve_v1` | Household, Manager, Admin | The TV looks up [theme codes](#theme-codes) |
+  | `manager_v1`, `camera_discovery_v1`, `ancs_v1` | Manager, Admin | TV management, [camera search](#camera-discovery-and-probe) and [iPhone alerts](#iphone-alerts). These roles also get `viewing_v1`, `panels_v1` and `tours_v1` ([TV shortcuts](#tv-shortcuts-for-a-paired-manager)) |
+
+  A Sender always gets an empty camera list, and in Guest it is empty for everyone. Older receivers omit every flag except `pro`.
 - `POST /v1/companion/cards` accepts `{"id":"<key>","title":"Dinner","message":"Ready in five","category":"doorbell","look":"glass","duration":20,"buttons":[{"id":"coming","label":"On my way"}]}`. Only id is mandatory if camera is present. Otherwise send a nonblank title (max 80 UTF-16 units), a nonblank message (max 500) or an `image_key`. Optional `image_key` is a key from [`POST /v1/companion/images`](#photos); when `image_key` is present, optional boolean `expandable` defaults to `true` (see [Photos](#photos)). Optional `category` is an existing TV category id (applying its Look, icon, accent, stacking and default duration when `duration` is omitted). Optional `duration` is 3 through 120 integer seconds. Optional buttons are 1 to 4 distinct event choices with key id and nonblank label up to 24 UTF-16 units. A camera card uses camera set to a saved camera id, no buttons or `image_key`, and requires household or manager access. Optional `look` is the exact available Look id. The TV enforces Pro. No raw URL, HTML or action fields. Card, button, announcement and camera keys match `[a-z0-9_-]{1,32}`. Use a fresh lowercase UUID without hyphens per card or utterance. Repeat the same card key to update it. Success includes id and state. A skipped card did not display.
 - `GET /v1/companion/cards/<key>` returns `{"ok":true,"id":"<key>","state":"ended","reason":"button","button":"coming"}`. Nullable reason and button. Optional boolean `shown` records whether the TV attached the card to its display. An absent field means unknown. This is never a read receipt. Match the returned card key to the request. Count an answer only for an ended card with reason `button` and a button ID submitted on that card. A DELETE with `found: false` means the card was already absent. Active states include showing, queued and waiting. Ended and skipped are terminal. Read only the current phone's own cards. Missing or expired results return 404. Keep polling bounded and foreground only. DELETE the same path to clear that card.
 - `POST /v1/companion/announce` accepts `{"request_id":"<key>","text":"Dinner is ready"}` or `audio` (unwrapped base64 AAC/M4A with an `ftyp` header, up to 2,097,152 decoded bytes; supported uniformly across Android/Fire TV, Tizen 9.0/4.0 and webOS). Text is nonblank up to 500 UTF-16 units; never attach a URL. Response includes `job` (queue admission, not playback confirmation). Reuse `request_id` only when retrying the same utterance.
@@ -260,7 +285,7 @@ A picture alone is enough, without a title or message. It can’t share a card w
 - **Buttons:** With 0 user buttons, the TV attaches **Expand** (`mdi:fullscreen`) and **Dismiss**. With 1–4 reply buttons, it appends **Expand** at the end using the first free ID from `expand`, `_herald_expand`, `_herald_expand_1`..`_4`.
 - **Free reply count & Cinema:** Free-tier limits count only `"event"` reply buttons (so 2 replies + auto-Expand pass on New Free). Passive photo cards (only local Expand/Dismiss) stay holdable during Cinema playback.
 - **Fullscreen & Back-to-minimize:** **Expand** opens fullscreen (`1920×1080`, black backdrop, uncropped aspect-preserving fit, bottom caption scrim) even over active viewing-mode safe zones; switching to another viewing mode clears that override. On an expanded compact Companion photo, the first **Back** minimizes and the second dismisses (other cards keep existing Back dismissal).
-- **Natural aspect rendering across all TVs:** Android/Fire TV, Tizen 9.0, Tizen 4.0 and webOS size compact photos proportionally up to half screen height (`540 px` at 1080p), support `image_position: "top"`, omit placeholder headers on photo-only cards, and (on webOS) normalize strip Looks (**Banner**, **On Air**) so photos expand cleanly.
+- **Natural aspect rendering across all TVs:** Android/Fire TV, Tizen 9.0, Tizen 4.0 and webOS size compact photos proportionally up to half screen height (`540 px` at 1080p), omit placeholder headers on photo-only cards, and (on webOS) normalize strip Looks (**Banner**, **On Air**) so photos expand cleanly.
 
 | Response | Cause |
 | --- | --- |
@@ -324,7 +349,7 @@ A stale choice or HTTP 409 requires a fresh read and another user action. Never 
 
 Check `manager_v1` in `GET /v1/companion` and `role == "manager"`. Manager phones have full access to TV management routes:
 - `GET/PUT /v1/settings`, `GET /v1/status`, `GET /v1/fonts`, `GET/PUT /v1/hud`
-- `GET /v1/companion/secrets`: returns `{"ok":true,"mqtt_password":"...","ntfy_token":"..."}` on demand; keep in screen memory only, masked by default, never cache to disk or log.
+- `GET /v1/companion/secrets`: returns `{"ok":true,"mqtt_password":"...","ntfy_token":"..."}` on demand; keep in screen memory only, masked by default, never cache to disk or log. Samsung and LG TVs never return the values. They answer `mqtt_password_set` and `ntfy_token_set`, and a phone can only replace or clear them.
 - `GET /v1/companion/cameras`: returns full camera profiles (`id`, `name`, `kind`, `source`); `PUT`/`DELETE /v1/companion/cameras/<id>` create, update or remove profiles.
 - `GET /v1/categories`, `PUT`/`DELETE /v1/categories/<id>`: manage built-in and custom categories.
 - `GET /v1/looks`, `PUT`/`DELETE /v1/looks/<id>`: manage custom Looks directly. The TV checks storage, paid effects and the separate [import rules](QUICK_CONTROLS.md#free-import-and-custom-look-policy).

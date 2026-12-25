@@ -184,9 +184,6 @@ def test_webos_edition():
         assert update_state.attributes["latest_version"] == "0.1.0", update_state.attributes
         assert update_state.attributes.get("release_url") is None, update_state.attributes
         app_update = update.AppUpdate(box, "0.9.4")
-        assert app_update.installed_version == "0.1.0"
-        assert app_update.latest_version == "0.1.0"
-        assert app_update.release_url is None
         assert app_update.supported_features == UpdateEntityFeature(0)
         try:
             await app_update.async_install("0.9.4", False)

@@ -126,7 +126,10 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
 
         Updates = new AutomaticUpdates(options, _profileStore, _workflow, _activeTvJobs);
         _allowedIngressIps = new HashSet<IPAddress>();
-        IEnumerable<string> rawIps = options.IngressAllowedRemoteIps ?? DefaultIngressAllowedIps;
+        // A custom Supervisor network has another proxy address. It replaces the default list.
+        string? ingressPeer = options.IngressMode ? Environment.GetEnvironmentVariable("HERALD_TIZEN_INGRESS_IP") : null;
+        IEnumerable<string> rawIps = options.IngressAllowedRemoteIps ??
+            (string.IsNullOrWhiteSpace(ingressPeer) ? DefaultIngressAllowedIps : IngressPeer(ingressPeer));
         foreach (string ipText in rawIps)
         {
             if (IPAddress.TryParse(ipText.Trim(), out IPAddress? parsed))
@@ -399,6 +402,11 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
         catch (PayloadTooLargeException ex)
         {
             await TryWriteErrorAsync(context.Response, 413, ex.Message, ct).ConfigureAwait(false);
+        }
+        catch (AuthorRotationRequiredException ex)
+        {
+            await WriteJsonAsync(context.Response, 409, new { error = ex.Message, code = "author_rotation_required" }, ct)
+                .ConfigureAwait(false);
         }
         catch (ConflictException ex)
         {
@@ -681,6 +689,14 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
         if (targetDuids.Count == 0)
         {
             throw new ArgumentException("At least one TV DUID (or reachable tvIp) is required to provision a Samsung certificate.");
+        }
+
+        // Ask before the captured sign-in is used up, so the answer can use the same one.
+        if (!allowAuthorRotation && _profileStore.NeedsAuthorRotation(profileName))
+        {
+            throw new AuthorRotationRequiredException(
+                $"The author certificate of profile '{profileName}' has expired or cannot be read. " +
+                "Import your backup ZIP, or confirm a new author certificate.");
         }
 
         SamsungOAuthResult? oauthResult;
@@ -1305,6 +1321,11 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
 
         return $"{trimmedDot.ToLowerInvariant()}:{sdbPort}";
     }
+
+    private static string[] IngressPeer(string text) =>
+        IPAddress.TryParse(text.Trim(), out IPAddress? ip) && !ip.Equals(IPAddress.Any) && !ip.Equals(IPAddress.IPv6Any)
+            ? [ip.ToString(), "127.0.0.1", "::1"]
+            : throw new ArgumentException("HERALD_TIZEN_INGRESS_IP must be one IP address.");
 
     private bool IsAllowedIngressClient(IPAddress? remoteAddress)
     {

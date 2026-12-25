@@ -43,6 +43,7 @@ variables:
   lifetime: !input ttl_s
   tvs: !input target_tvs
   origins: !input sources
+  matched_key: !input source_key
 triggers:
   - trigger: state
     entity_id: !input sources
@@ -63,5 +64,5 @@ actions:
       device_id: !input target_tvs
       entities: !input sources
       source_match: !input source_match
-      source_key: !input source_key
+      source_key: "{{ matched_key | string | trim or 'console' }}"
       ttl_s: !input ttl_s

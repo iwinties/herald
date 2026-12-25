@@ -1,6 +1,6 @@
 # Show ntfy messages on your TV
 
-Subscribe to up to 4 topics on one ntfy server. Turn on receiving in **Setup**, then open **Integrations → ntfy** on the TV.
+Subscribe to up to 4 topics on one ntfy server. Turn on receiving in **Setup**, then open **Integrations → ntfy** on the TV. Samsung and LG have no **Integrations** menu. There, use a [Manager phone](COMPANION.md) or [`PUT /v1/settings`](API.md#put-v1settings).
 
 1. Enter the base URL in **Server** (default `https://ntfy.sh`). You can include a path prefix. Leave off the trailing slash.
 2. For protected topics, enter a bearer token in **Token**. The TV shows whether you’ve set one. Choose **Clear token** to remove it.

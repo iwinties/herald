@@ -4,7 +4,7 @@ Use this guide to install from a computer or set up a TV without its remote. For
 
 Turn on developer options and debugging on the TV. On Fire TV, open **Settings → My Fire TV → About**, select the device name 7 times, and turn on **Developer Options → ADB Debugging**.
 
-- **Wireless.** Choose **Wireless debugging → Pair device with pairing code**. Run `adb pair <box>:<pairing-port>` and enter the code at the prompt. For the next step, use the **connection** port on the Wireless debugging screen.
+- **Wireless.** Choose **Wireless debugging → Pair device with pairing code**. Run `adb pair <tv>:<pairing-port>` and enter the code at the prompt. For the next step, use the **connection** port on the Wireless debugging screen.
 - **USB.** Approve your computer on the TV and use the serial from `adb devices`.
 
 On your computer, install Android platform-tools (`adb` on PATH) and either `aapt2` or `sha256sum`. Choose the command for your edition.
@@ -12,7 +12,7 @@ On your computer, install Android platform-tools (`adb` on PATH) and either `aap
 ```sh
 tools/install-adb.sh 192.0.2.10
 # Use this edition for physical remote shortcuts, learned keys, and TV foreground-app / now-playing state.
-tools/install-adb.sh '<box>:<connection-port>' --apk 'herald-0.11.0-remote-shortcut.apk'
+tools/install-adb.sh '<tv>:<connection-port>' --apk 'herald-<version>-remote-shortcut.apk'
 ```
 
 The helper defaults to TCP port 5555 for a bare host and to `out/herald.apk` (Standard). It installs or updates Herald in place (`adb install -r`) so an existing TV keeps its settings, pairings and [original Free limits](MIGRATION.md#keep-your-original-free-limits) when the package and signing identity match, then checks the package path and installed version against the APK. Without `aapt2`, it compares the installed and source checksums before reporting the version. Both editions use the same app ID. Choose the edition you want to keep and avoid uninstalling before updating.
@@ -21,15 +21,17 @@ Add `--start-receiving` to grant overlay access and battery exemption, open Setu
 
 ```sh
 tools/install-adb.sh '<serial>' --start-receiving
-tools/install-adb.sh '<box>:<connection-port>' --start-receiving --port 8080
+tools/install-adb.sh '<tv>:<connection-port>' --start-receiving --port 8080
 ```
 
-**Without local platform-tools**, place the release APK and checksum file under `out/`. Use the Docker image from `tools/build.sh`. Run these Bash commands with your address and release version. If wireless debugging asks for pairing, run `tools/adb.sh pair '<box>:<pairing-port>'` after starting the container.
+To pair without reading a code from the screen, add `--bootstrap` on a TV that has no paired clients. It prints a one-time `hb_…` secret that works for 10 minutes. `--bootstrap-client <name>` limits it to one client. [Redeem it through the API](API.md#post-v1pairredeem)
+
+**Without local platform-tools**, place the release APK and checksum file under `out/`. Use the Docker image from `tools/build.sh`. Run these Bash commands with your address and release version. If wireless debugging asks for pairing, run `tools/adb.sh pair '<tv>:<pairing-port>'` after starting the container.
 
 ```bash
 set -eo pipefail
 serial=192.0.2.10:5555
-version=0.11.0
+version=0.13.0  # Set this to the release you downloaded.
 apk="herald-$version.apk"  # Or herald-$version-remote-shortcut.apk
 (cd out && sha256sum -c "$apk.sha256")
 tools/adb.sh start
@@ -56,7 +58,7 @@ The container sees the host’s `out/herald-<version>.apk` as `/apk/herald-<vers
 ```bash
 set -eo pipefail
 serial=192.0.2.10:5555
-version=0.11.0  # Set this to the release you downloaded.
+version=0.13.0  # Set this to the release you downloaded.
 apk="herald-$version.apk"  # Or herald-$version-remote-shortcut.apk
 sha256sum -c "$apk.sha256"
 adb connect "$serial"

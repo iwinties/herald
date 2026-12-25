@@ -263,7 +263,8 @@ class AppUpdate(BoxEntity, UpdateEntity):
         opts = self.coordinator.entry.options or {}
         release = self._release
         async with self._install_lock:
-            self._attr_in_progress = 1
+            self._attr_in_progress = True
+            self._attr_update_percentage = 1
             self.async_write_ha_state()
             try:
                 key_path, _ = await adb_updater.ensure_adb_key(
@@ -272,7 +273,7 @@ class AppUpdate(BoxEntity, UpdateEntity):
                 adb_port = int(opts.get("adb_port") or 5555)
 
                 def _on_progress(pct: int) -> None:
-                    self._attr_in_progress = pct
+                    self._attr_update_percentage = pct
                     self.async_write_ha_state()
 
                 await adb_updater.async_install_release(
@@ -291,6 +292,7 @@ class AppUpdate(BoxEntity, UpdateEntity):
                 await self.coordinator.async_refresh()
             finally:
                 self._attr_in_progress = False
+                self._attr_update_percentage = None
                 self.async_write_ha_state()
 
 

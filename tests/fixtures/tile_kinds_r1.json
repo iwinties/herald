@@ -1,0 +1,813 @@
+{
+ "quick_control": {
+  "automation_off": {
+   "button": {
+    "id": "toggle",
+    "keep": true,
+    "label": "Turn on Porch"
+   },
+   "color": "#94A3B8",
+   "icon": "mdi:robot-off",
+   "indicator": "toggle",
+   "kind": "control",
+   "on_color": "#87D1EB",
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "off",
+   "sublabel": "Off",
+   "text": "Porch",
+   "tile_size": "compact",
+   "variant": "quick_control",
+   "visibility": "on_demand"
+  },
+  "automation_on": {
+   "button": {
+    "id": "toggle",
+    "keep": true,
+    "label": "Turn off Porch"
+   },
+   "color": "#81C784",
+   "icon": "mdi:robot",
+   "indicator": "toggle",
+   "kind": "control",
+   "on_color": "#87D1EB",
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "on",
+   "sublabel": "On",
+   "text": "Porch",
+   "tile_size": "compact",
+   "variant": "quick_control",
+   "visibility": "on_demand"
+  },
+  "humidifier_off": {
+   "badge": "38%",
+   "button": {
+    "id": "toggle",
+    "keep": true,
+    "label": "Turn on Bedroom"
+   },
+   "color": "#94A3B8",
+   "icon": "mdi:air-humidifier-off",
+   "indicator": "toggle",
+   "kind": "control",
+   "on_color": "#87D1EB",
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "off",
+   "sublabel": "Off",
+   "text": "Bedroom",
+   "tile_size": "compact",
+   "variant": "quick_control",
+   "visibility": "on_demand"
+  },
+  "humidifier_on": {
+   "badge": "38%",
+   "button": {
+    "id": "toggle",
+    "keep": true,
+    "label": "Turn off Bedroom",
+    "step": true,
+    "step_hint": "Humidity"
+   },
+   "color": "#4FC3F7",
+   "icon": "mdi:air-humidifier",
+   "indicator": "level",
+   "kind": "control",
+   "meter": {
+    "max": 80.0,
+    "min": 30.0,
+    "step": 5.0,
+    "style": "bar",
+    "unit": "%",
+    "value": 45.0
+   },
+   "on_color": "#87D1EB",
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "on",
+   "sublabel": "On",
+   "text": "Bedroom",
+   "tile_size": "tall",
+   "variant": "quick_control",
+   "visibility": "on_demand"
+  },
+  "timer_active": {
+   "button": {
+    "id": "toggle",
+    "keep": true,
+    "label": "Pause Tea"
+   },
+   "color": "#4FC3F7",
+   "icon": "mdi:timer-sand",
+   "icon_animation": "pulse",
+   "indicator": "action",
+   "kind": "control",
+   "on_color": "#87D1EB",
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "on",
+   "sublabel": "Until 18:05",
+   "text": "Tea",
+   "tile_size": "compact",
+   "variant": "quick_control",
+   "visibility": "on_demand"
+  },
+  "timer_paused": {
+   "button": {
+    "id": "toggle",
+    "keep": true,
+    "label": "Resume Tea"
+   },
+   "color": "#FFB74D",
+   "icon": "mdi:timer-pause-outline",
+   "indicator": "action",
+   "kind": "control",
+   "on_color": "#87D1EB",
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "on",
+   "sublabel": "Paused · 4:12 left",
+   "text": "Tea",
+   "tile_size": "compact",
+   "variant": "quick_control",
+   "visibility": "on_demand"
+  },
+  "vacuum_cleaning": {
+   "button": {
+    "id": "toggle",
+    "keep": true,
+    "label": "Pause Robo"
+   },
+   "color": "#4FC3F7",
+   "icon": "mdi:robot-vacuum",
+   "icon_animation": "pulse",
+   "indicator": "action",
+   "kind": "control",
+   "on_color": "#87D1EB",
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "on",
+   "sublabel": "Cleaning",
+   "text": "Robo",
+   "tile_size": "compact",
+   "variant": "quick_control",
+   "visibility": "on_demand"
+  },
+  "vacuum_docked": {
+   "button": {
+    "id": "toggle",
+    "keep": true,
+    "label": "Start Robo"
+   },
+   "color": "#94A3B8",
+   "icon": "mdi:robot-vacuum",
+   "indicator": "action",
+   "kind": "control",
+   "on_color": "#87D1EB",
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "off",
+   "sublabel": "Docked",
+   "text": "Robo",
+   "tile_size": "compact",
+   "variant": "quick_control",
+   "visibility": "on_demand"
+  },
+  "valve_closed": {
+   "button": {
+    "id": "open",
+    "keep": true,
+    "label": "Open Water",
+    "step": true,
+    "step_hint": "Position"
+   },
+   "color": "#94A3B8",
+   "icon": "mdi:valve-closed",
+   "indicator": "level",
+   "kind": "control",
+   "meter": {
+    "max": 100,
+    "min": 0,
+    "step": 10,
+    "style": "bar",
+    "unit": "%",
+    "value": 0
+   },
+   "on_color": "#87D1EB",
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "off",
+   "sublabel": "Closed",
+   "text": "Water",
+   "tile_size": "tall",
+   "variant": "quick_control",
+   "visibility": "on_demand"
+  },
+  "valve_open": {
+   "button": {
+    "id": "close",
+    "keep": true,
+    "label": "Close Water",
+    "step": true,
+    "step_hint": "Position"
+   },
+   "color": "#4FC3F7",
+   "icon": "mdi:valve-open",
+   "indicator": "level",
+   "kind": "control",
+   "meter": {
+    "max": 100,
+    "min": 0,
+    "step": 10,
+    "style": "bar",
+    "unit": "%",
+    "value": 60
+   },
+   "on_color": "#87D1EB",
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "on",
+   "sublabel": "Open",
+   "text": "Water",
+   "tile_size": "tall",
+   "variant": "quick_control",
+   "visibility": "on_demand"
+  },
+  "water_heater_eco": {
+   "badge": "47°",
+   "button": {
+    "id": "adjust",
+    "keep": true,
+    "label": "Adjust Tank temp",
+    "step": true,
+    "step_hint": "Temp"
+   },
+   "color": "#FFB74D",
+   "icon": "mdi:water-boiler",
+   "indicator": "level",
+   "kind": "control",
+   "meter": {
+    "max": 65.0,
+    "min": 40.0,
+    "step": 1.0,
+    "style": "ticks",
+    "unit": "°C",
+    "value": 50.0
+   },
+   "on_color": "#87D1EB",
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "on",
+   "sublabel": "Eco",
+   "text": "Tank",
+   "tile_size": "tall",
+   "variant": "quick_control",
+   "visibility": "on_demand"
+  },
+  "water_heater_off": {
+   "badge": "47°",
+   "button": {
+    "confirm": true,
+    "id": "toggle",
+    "keep": true,
+    "label": "Turn on Tank"
+   },
+   "color": "#94A3B8",
+   "icon": "mdi:water-boiler-off",
+   "indicator": "toggle",
+   "kind": "control",
+   "on_color": "#87D1EB",
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "off",
+   "sublabel": "Off",
+   "text": "Tank",
+   "tile_size": "compact",
+   "variant": "quick_control",
+   "visibility": "on_demand"
+  }
+ },
+ "square": {
+  "automation_off": {
+   "button": {
+    "id": "toggle",
+    "keep": true,
+    "label": "Turn on Porch"
+   },
+   "color": "#94A3B8",
+   "icon": "mdi:robot-off",
+   "indicator": "toggle",
+   "kind": "control",
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "off",
+   "sublabel": "Off",
+   "text": "Porch",
+   "variant": "square",
+   "visibility": "on_demand"
+  },
+  "automation_on": {
+   "button": {
+    "id": "toggle",
+    "keep": true,
+    "label": "Turn off Porch"
+   },
+   "color": "#81C784",
+   "icon": "mdi:robot",
+   "indicator": "toggle",
+   "kind": "control",
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "on",
+   "sublabel": "On",
+   "text": "Porch",
+   "variant": "square",
+   "visibility": "on_demand"
+  },
+  "humidifier_off": {
+   "button": {
+    "id": "toggle",
+    "keep": true,
+    "label": "Turn on Bedroom"
+   },
+   "color": "#94A3B8",
+   "icon": "mdi:air-humidifier-off",
+   "indicator": "toggle",
+   "kind": "control",
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "off",
+   "sublabel": "Off",
+   "text": "Bedroom",
+   "variant": "square",
+   "visibility": "on_demand"
+  },
+  "humidifier_on": {
+   "button": {
+    "id": "toggle",
+    "keep": true,
+    "label": "Turn off Bedroom",
+    "step": true,
+    "step_hint": "Humidity"
+   },
+   "color": "#4FC3F7",
+   "icon": "mdi:air-humidifier",
+   "indicator": "level",
+   "kind": "control",
+   "meter": {
+    "max": 80.0,
+    "min": 30.0,
+    "step": 5.0,
+    "style": "bar",
+    "unit": "%",
+    "value": 45.0
+   },
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "on",
+   "sublabel": "On",
+   "text": "Bedroom",
+   "variant": "square",
+   "visibility": "on_demand"
+  },
+  "timer_active": {
+   "button": {
+    "id": "toggle",
+    "keep": true,
+    "label": "Pause Tea"
+   },
+   "color": "#4FC3F7",
+   "icon": "mdi:timer-sand",
+   "icon_animation": "pulse",
+   "indicator": "action",
+   "kind": "control",
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "on",
+   "sublabel": "Until 18:05",
+   "text": "Tea",
+   "variant": "square",
+   "visibility": "on_demand"
+  },
+  "timer_paused": {
+   "button": {
+    "id": "toggle",
+    "keep": true,
+    "label": "Resume Tea"
+   },
+   "color": "#FFB74D",
+   "icon": "mdi:timer-pause-outline",
+   "indicator": "action",
+   "kind": "control",
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "on",
+   "sublabel": "Paused · 4:12 left",
+   "text": "Tea",
+   "variant": "square",
+   "visibility": "on_demand"
+  },
+  "vacuum_cleaning": {
+   "button": {
+    "id": "toggle",
+    "keep": true,
+    "label": "Pause Robo"
+   },
+   "color": "#4FC3F7",
+   "icon": "mdi:robot-vacuum",
+   "icon_animation": "pulse",
+   "indicator": "action",
+   "kind": "control",
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "on",
+   "sublabel": "Cleaning",
+   "text": "Robo",
+   "variant": "square",
+   "visibility": "on_demand"
+  },
+  "vacuum_docked": {
+   "button": {
+    "id": "toggle",
+    "keep": true,
+    "label": "Start Robo"
+   },
+   "color": "#94A3B8",
+   "icon": "mdi:robot-vacuum",
+   "indicator": "action",
+   "kind": "control",
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "off",
+   "sublabel": "Docked",
+   "text": "Robo",
+   "variant": "square",
+   "visibility": "on_demand"
+  },
+  "valve_closed": {
+   "button": {
+    "id": "open",
+    "keep": true,
+    "label": "Open Water",
+    "step": true,
+    "step_hint": "Position"
+   },
+   "color": "#94A3B8",
+   "icon": "mdi:valve-closed",
+   "indicator": "level",
+   "kind": "control",
+   "meter": {
+    "max": 100,
+    "min": 0,
+    "step": 10,
+    "style": "bar",
+    "unit": "%",
+    "value": 0
+   },
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "off",
+   "sublabel": "Closed",
+   "text": "Water",
+   "variant": "square",
+   "visibility": "on_demand"
+  },
+  "valve_open": {
+   "button": {
+    "id": "close",
+    "keep": true,
+    "label": "Close Water",
+    "step": true,
+    "step_hint": "Position"
+   },
+   "color": "#4FC3F7",
+   "icon": "mdi:valve-open",
+   "indicator": "level",
+   "kind": "control",
+   "meter": {
+    "max": 100,
+    "min": 0,
+    "step": 10,
+    "style": "bar",
+    "unit": "%",
+    "value": 60
+   },
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "on",
+   "sublabel": "Open",
+   "text": "Water",
+   "variant": "square",
+   "visibility": "on_demand"
+  },
+  "water_heater_eco": {
+   "button": {
+    "id": "adjust",
+    "keep": true,
+    "label": "Adjust Tank temp",
+    "step": true,
+    "step_hint": "Temp"
+   },
+   "color": "#FFB74D",
+   "icon": "mdi:water-boiler",
+   "indicator": "level",
+   "kind": "control",
+   "meter": {
+    "max": 65.0,
+    "min": 40.0,
+    "step": 1.0,
+    "style": "ticks",
+    "unit": "°C",
+    "value": 50.0
+   },
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "on",
+   "sublabel": "Eco",
+   "text": "Tank",
+   "variant": "square",
+   "visibility": "on_demand"
+  },
+  "water_heater_off": {
+   "button": {
+    "confirm": true,
+    "id": "toggle",
+    "keep": true,
+    "label": "Turn on Tank"
+   },
+   "color": "#94A3B8",
+   "icon": "mdi:water-boiler-off",
+   "indicator": "toggle",
+   "kind": "control",
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "off",
+   "sublabel": "Off",
+   "text": "Tank",
+   "variant": "square",
+   "visibility": "on_demand"
+  }
+ },
+ "tile": {
+  "automation_off": {
+   "button": {
+    "id": "toggle",
+    "keep": true,
+    "label": "Turn on Porch"
+   },
+   "color": "#94A3B8",
+   "icon": "mdi:robot-off",
+   "indicator": "toggle",
+   "kind": "control",
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "off",
+   "sublabel": "Off",
+   "text": "Porch",
+   "variant": "tile",
+   "visibility": "on_demand"
+  },
+  "automation_on": {
+   "button": {
+    "id": "toggle",
+    "keep": true,
+    "label": "Turn off Porch"
+   },
+   "color": "#81C784",
+   "icon": "mdi:robot",
+   "indicator": "toggle",
+   "kind": "control",
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "on",
+   "sublabel": "On",
+   "text": "Porch",
+   "variant": "tile",
+   "visibility": "on_demand"
+  },
+  "humidifier_off": {
+   "button": {
+    "id": "toggle",
+    "keep": true,
+    "label": "Turn on Bedroom"
+   },
+   "color": "#94A3B8",
+   "icon": "mdi:air-humidifier-off",
+   "indicator": "toggle",
+   "kind": "control",
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "off",
+   "sublabel": "Off",
+   "text": "Bedroom",
+   "variant": "tile",
+   "visibility": "on_demand"
+  },
+  "humidifier_on": {
+   "button": {
+    "id": "toggle",
+    "keep": true,
+    "label": "Turn off Bedroom",
+    "step": true,
+    "step_hint": "Humidity"
+   },
+   "color": "#4FC3F7",
+   "icon": "mdi:air-humidifier",
+   "indicator": "level",
+   "kind": "control",
+   "meter": {
+    "max": 80.0,
+    "min": 30.0,
+    "step": 5.0,
+    "style": "bar",
+    "unit": "%",
+    "value": 45.0
+   },
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "on",
+   "sublabel": "On",
+   "text": "Bedroom",
+   "variant": "tile",
+   "visibility": "on_demand"
+  },
+  "timer_active": {
+   "button": {
+    "id": "toggle",
+    "keep": true,
+    "label": "Pause Tea"
+   },
+   "color": "#4FC3F7",
+   "icon": "mdi:timer-sand",
+   "icon_animation": "pulse",
+   "indicator": "action",
+   "kind": "control",
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "on",
+   "sublabel": "Until 18:05",
+   "text": "Tea",
+   "variant": "tile",
+   "visibility": "on_demand"
+  },
+  "timer_paused": {
+   "button": {
+    "id": "toggle",
+    "keep": true,
+    "label": "Resume Tea"
+   },
+   "color": "#FFB74D",
+   "icon": "mdi:timer-pause-outline",
+   "indicator": "action",
+   "kind": "control",
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "on",
+   "sublabel": "Paused · 4:12 left",
+   "text": "Tea",
+   "variant": "tile",
+   "visibility": "on_demand"
+  },
+  "vacuum_cleaning": {
+   "button": {
+    "id": "toggle",
+    "keep": true,
+    "label": "Pause Robo"
+   },
+   "color": "#4FC3F7",
+   "icon": "mdi:robot-vacuum",
+   "icon_animation": "pulse",
+   "indicator": "action",
+   "kind": "control",
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "on",
+   "sublabel": "Cleaning",
+   "text": "Robo",
+   "variant": "tile",
+   "visibility": "on_demand"
+  },
+  "vacuum_docked": {
+   "button": {
+    "id": "toggle",
+    "keep": true,
+    "label": "Start Robo"
+   },
+   "color": "#94A3B8",
+   "icon": "mdi:robot-vacuum",
+   "indicator": "action",
+   "kind": "control",
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "off",
+   "sublabel": "Docked",
+   "text": "Robo",
+   "variant": "tile",
+   "visibility": "on_demand"
+  },
+  "valve_closed": {
+   "button": {
+    "id": "open",
+    "keep": true,
+    "label": "Open Water",
+    "step": true,
+    "step_hint": "Position"
+   },
+   "color": "#94A3B8",
+   "icon": "mdi:valve-closed",
+   "indicator": "level",
+   "kind": "control",
+   "meter": {
+    "max": 100,
+    "min": 0,
+    "step": 10,
+    "style": "bar",
+    "unit": "%",
+    "value": 0
+   },
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "off",
+   "sublabel": "Closed",
+   "text": "Water",
+   "variant": "tile",
+   "visibility": "on_demand"
+  },
+  "valve_open": {
+   "button": {
+    "id": "close",
+    "keep": true,
+    "label": "Close Water",
+    "step": true,
+    "step_hint": "Position"
+   },
+   "color": "#4FC3F7",
+   "icon": "mdi:valve-open",
+   "indicator": "level",
+   "kind": "control",
+   "meter": {
+    "max": 100,
+    "min": 0,
+    "step": 10,
+    "style": "bar",
+    "unit": "%",
+    "value": 60
+   },
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "on",
+   "sublabel": "Open",
+   "text": "Water",
+   "variant": "tile",
+   "visibility": "on_demand"
+  },
+  "water_heater_eco": {
+   "button": {
+    "id": "adjust",
+    "keep": true,
+    "label": "Adjust Tank temp",
+    "step": true,
+    "step_hint": "Temp"
+   },
+   "color": "#FFB74D",
+   "icon": "mdi:water-boiler",
+   "indicator": "level",
+   "kind": "control",
+   "meter": {
+    "max": 65.0,
+    "min": 40.0,
+    "step": 1.0,
+    "style": "ticks",
+    "unit": "°C",
+    "value": 50.0
+   },
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "on",
+   "sublabel": "Eco",
+   "text": "Tank",
+   "variant": "tile",
+   "visibility": "on_demand"
+  },
+  "water_heater_off": {
+   "button": {
+    "confirm": true,
+    "id": "toggle",
+    "keep": true,
+    "label": "Turn on Tank"
+   },
+   "color": "#94A3B8",
+   "icon": "mdi:water-boiler-off",
+   "indicator": "toggle",
+   "kind": "control",
+   "position": "bottom_right",
+   "source": "quick_controls",
+   "state": "off",
+   "sublabel": "Off",
+   "text": "Tank",
+   "variant": "tile",
+   "visibility": "on_demand"
+  }
+ }
+}

@@ -342,6 +342,7 @@
             }
             await refreshSavedTvs();
             await refreshDevModeStatus();
+            refreshAutomaticUpdates();
           } catch (err) {
             setStatus($("actionStatusMsg"), err.message, "err");
           }
@@ -1138,6 +1139,7 @@
     try {
       const res = await apiJson("./api/tv/uninstall", "POST", { tv });
       setStatus($("actionStatusMsg"), res.attention || `Uninstalled ${res.appId} from ${res.host}.`, res.attention ? "warn" : "ok");
+      refreshAutomaticUpdates();
     } catch (err) {
       setStatus($("actionStatusMsg"), err.message, "err");
     } finally {
@@ -1346,6 +1348,9 @@
       const host = $("manualIp").value.trim();
       if (host !== state.selectedHost) {
         state.selectedHost = host;
+        // Step 2 must not keep the address of the TV that was selected before.
+        $("devModeHost").value = host;
+        $("rootHost").value = host;
         const matches = state.savedTvs.filter(tv => tv.host === host);
         state.selectedTvId = matches.length === 1 ? matches[0].id : "";
       }

@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import yaml
 
-from fake_herald import action, pair, run, until
+from fake_herald import action, away, pair, run, until
 
 
 def automation(name, *, wall=False, **inputs):
@@ -608,6 +608,28 @@ async def exercise(hass, a, b, root):
             else:
                 raise AssertionError("first_reply should fail before sending")
             assert len(a.seen("POST", "monitors")) == android_before + 1 and len(b.seen("POST", "monitors")) == webos_before
+
+            # An LG TV that Home Assistant lists as unavailable gets streams of its own when it answers.
+            for cams, fits in ((three_cams, False), (three_cams[:2], True)):
+                a.calls.clear()
+                b.calls.clear()
+                with away(y) as gate:
+                    job = hass.async_create_task(action(
+                        hass, "show_monitor", device_id=[x.device_id, y.device_id],
+                        id="wall-late", mode="wall", streams=cams,
+                    ))
+                    await until(lambda: a.seen("POST", "monitors"))
+                    assert gate.pending and not job.done()
+                    gate.back = True
+                    gate.open.set()
+                    late = await job
+                assert late[x.device_id]["ok"] is True and late[y.device_id]["ok"] is fits, late
+                assert all("push" not in s for s in a.seen("POST", "monitors")[0]["streams"])
+                if fits:
+                    assert all("push" in s for s in b.seen("POST", "monitors")[0]["streams"])
+                else:
+                    assert "Wall page 1" in late[y.device_id]["error"] and not b.seen("POST", "monitors")
+            push_stream.close_all(y)
 
             # 2-camera wall (default max=4), paged max=2 wall, single, rotate, and mixed sources fit within 2 pumps.
             wall_two = await action(

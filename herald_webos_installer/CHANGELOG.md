@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.10
+
+- Renew Developer Mode soon after the installer starts, not only once a day.
+- Start with the default options if the saved options are damaged, and ignore spaces around the ingress address.
+
 ## 0.1.9
 
 - Wait with an automatic update while Herald shows a card, camera, HUD or pairing code or plays a sound. Look again every 10 minutes and install after 24 hours at the latest. Needs Herald 0.3.0 or later on the TV. Older versions update right away, as before.

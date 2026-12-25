@@ -8,9 +8,7 @@ import re
 import unicodedata
 
 from homeassistant.auth.permissions.const import POLICY_CONTROL, POLICY_READ
-from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.storage import Store
 
 from . import allowances
@@ -28,7 +26,7 @@ REQUEST = re.compile(r"[a-f0-9]{32}")
 CONTROL_KEYS = frozenset({"quick_controls"} | {
     f"quick_controls_{suffix}" for suffix in (
         "position", "layout", "appearance", "dock", "look", "style", "overrides", "title",
-        "show_clock", "on_color", "dock_color", "dock_opacity", "transition", "auto_close",
+        "show_clock", "on_color", "dock_color", "dock_opacity", "transition", "grid_rows", "auto_close",
         "auto_close_domains",
     )
 })
@@ -70,7 +68,9 @@ def label(value):
 
 def controls(options):
     """Keep the original speaker, ADB, Studio receipt and non-panel defaults outside copies."""
-    return deepcopy({k: v for k, v in options.items() if k in CONTROL_KEYS})
+    # Herald 0.12.0 refuses a saved panel with a key it doesn't know. Leave the default out, so going back works.
+    return deepcopy({k: v for k, v in options.items()
+                     if k in CONTROL_KEYS and (k, v) != ("quick_controls_grid_rows", "staggered")})
 
 
 def validate(book):
@@ -170,6 +170,9 @@ def dock(qc):
         "chip_dock_opacities": qc._dock_opacity,
         "chip_dock_transitions": None if qc._transition == "auto" else qc._transition,
     }
+    # An older TV app refuses a display setting it doesn't know.
+    if (qc.box.data or {}).get("chip_grid_rows_v1") is True:
+        values["chip_grid_rows"] = "even" if qc._grid_rows == "even" else None
     result = {k: {pos: v} for k, v in values.items()}
     if qc._auto_close is not None:
         result["hud_idle_timeout"] = qc._auto_close
@@ -475,14 +478,6 @@ class Panels:
         gen = state["generation"] + 1 if change else binding
         options = item(book)["options"]
         prepared = await self._stage(options, gen, actor)
-        changes = set()
-
-        @callback
-        def stage_change(event):
-            changes.add(event.data["entity_id"])
-
-        unsub = (async_track_state_change_event(self.hass, prepared._entities, stage_change)
-                 if prepared._entities and change else None)
         publishing = False
         before = state
         self._busy = True
@@ -550,8 +545,6 @@ class Panels:
                     raise
                 raise PanelError("invalid", 400) from None
         finally:
-            if unsub:
-                unsub()
             self._busy = False
 
         if self._stopped:
@@ -560,7 +553,9 @@ class Panels:
             self._install(book, modes, prepared, payloads)
             await self.qc._save_owned()
             await self._finish_transaction()
-            for entity in changes:
+            # The payloads are from before the switch. A state, picture, graph or open camera may have changed
+            # since, so build every tile again. Only one that differs is sent.
+            for entity in self.qc._entities:
                 self.qc._spawn(self.qc._push_one(entity))
         else:
             self._save(book, modes, gen)

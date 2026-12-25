@@ -58,6 +58,9 @@ final class Overlay implements CardBoard.Display {
     private final File spool;
     private volatile boolean closed;
     private volatile long privacyVersion;
+    /** How many web pages may be live at once. The API reads it too. */
+    private volatile int webPages;
+    private boolean webPagesClosing;
     private long paintedPrivacy;
     private final java.util.Set<HttpURLConnection> downloads = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final Map<String, Window> windows = new HashMap<>();
@@ -91,6 +94,7 @@ final class Overlay implements CardBoard.Display {
     private Map<String,Object> tipRow;
     private String tipChipId, tipMeterStyle, tipStepHint, tipStepArrows, tipAltArrows, tipConfirmChipId, tipConfirmSig, optimisticChipId, adjustingChipId;
     private Map<String,Object> tipStyleSig;
+    private int tipFontChanges;
     private boolean tipVertical, tipHasMeter, tipAdjusting, tipShowOk = true, hudWasOpen, wasWatching;
     private int lastHudIdleSec;
     private long tipSettledAt, confirmUntil, optimisticUntil;
@@ -608,10 +612,12 @@ final class Overlay implements CardBoard.Display {
                 && java.util.Objects.equals(tipAltArrows, altArrows)
                 && java.util.Objects.equals(tipMeterStyle, meterStyle)
                 && java.util.Objects.equals(tipStepHint, stepHint)
+                && tipFontChanges == Fonts.changes()
                 && java.util.Objects.equals(tipStyleSig, style);
         Map<?, ?> displayMeter = resolveDisplayMeter(chipId, meter);
         if (!sameStructure) {
             hideTip();
+            tipFontChanges = Fonts.changes();
             tooltip = new ChipTooltip(service,style,label,size.y,dim,stepArrows,stepHint,displayMeter,colorHex,showOk,altArrows,altHint);
             tipRow = selectedChip;
             tipChipId = chipId;
@@ -708,6 +714,7 @@ final class Overlay implements CardBoard.Display {
     private final class HudClose extends android.widget.Button {
         private BackRegistration back;
         private String mode;
+        private int fontChanges;
         private final Runnable fade = () -> animate().alpha(0f).setDuration(300);
         HudClose(String mode, Map<String, Object> style, int screenHeight) {
             super(service);
@@ -721,6 +728,7 @@ final class Overlay implements CardBoard.Display {
         }
 
         private void applyLook(Map<String, Object> style, int h) {
+            fontChanges = Fonts.changes();
             android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
             int opacity = (int) style.get("opacity");
             int fill = (android.graphics.Color.parseColor((String) style.get("background")) & 0xffffff)
@@ -906,6 +914,7 @@ final class Overlay implements CardBoard.Display {
         p.alpha = 1f;
         if (hudClose != null) {
             hudClose.mode(visibility);
+            if (hudClose.fontChanges != Fonts.changes()) hudClose.applyLook(settings.chipVisual(null), size.y);
             WindowManager.LayoutParams old = (WindowManager.LayoutParams) hudClose.getLayoutParams();
             if (old != null && old.copyFrom(p) != 0) wm.updateViewLayout(hudClose, old);
             boolean covers = coversStatus(windows.values()) || coversStatus(retiring.values());
@@ -1489,15 +1498,17 @@ final class Overlay implements CardBoard.Display {
         this.images = images;
         fonts = new Fonts(service.getFilesDir(), workers, () -> main.post(() -> {
             if (closed) return;
-            if (service.entitlements().isPro()) {
-                for (Window window : windows.values())
-                    if (window.view != null) window.view.fontsReady();
-            }
+            for (Window window : windows.values())
+                if (window.view != null) window.view.fontsReady();
             chipRevision = -1;
             changed();
         }));
         Fonts.shared = fonts;
         wm = (WindowManager) service.getSystemService(Context.WINDOW_SERVICE);
+        android.app.ActivityManager system = service.getSystemService(android.app.ActivityManager.class);
+        android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
+        system.getMemoryInfo(memory);
+        webPages = WebRules.pageLimit(system.isLowRamDevice() ? 0 : memory.totalMem >> 20);
         ambient = new AmbientDisplay(service, wm);
         edgeGlow = new EdgeGlowOverlay(service, wm, this::changed);
         cards = new CardBoard(settings, events, service, this, System::currentTimeMillis);
@@ -1506,6 +1517,7 @@ final class Overlay implements CardBoard.Display {
         File[] old = spool.listFiles();
         if (old != null) for (File file : old) file.delete();
         main.post(tick);
+        chips.onChanged(chipRedraw::changed);
     }
 
     private final Runnable tick = new Runnable() {
@@ -1533,6 +1545,10 @@ final class Overlay implements CardBoard.Display {
         main.removeCallbacks(redraw);
         if (!closed) main.post(redraw);
     }
+
+    /** A stored chip shares the cards' redraw. The tick stays the safety net. */
+    private final ChipRedraw chipRedraw = new ChipRedraw(SystemClock::uptimeMillis,
+            at -> { if (!closed) main.postAtTime(redraw, at); }, () -> main.removeCallbacks(redraw));
 
     static Bitmap decode(byte[] bytes) { return decode(bytes, 1280); }
 
@@ -1763,6 +1779,7 @@ final class Overlay implements CardBoard.Display {
 
     private void render() {
         if (closed) return;
+        chipRedraw.drawing(); // Before the board is read: a chip stored from here on asks for its own redraw.
         synchronized (cards) {
             if (paintedPrivacy != privacyVersion) {
                 paintedPrivacy = privacyVersion;
@@ -1810,8 +1827,10 @@ final class Overlay implements CardBoard.Display {
                 boolean pill = cards.pill(e);
                 int remaining = cards.stackCount(e);
                 w.safe = cards.needsSafePlacement(e);
-                boolean restyled = w.view != null && w.view.bound == e.spec &&
-                        (w.view.pill != pill || w.view.remaining != remaining || !e.appearance.fields.equals(w.appearance));
+                boolean expanded = !pill && e.expanded && !w.safe, same = w.view != null && w.view.bound == e.spec;
+                Map<String,Object> style = face(e, same && !pill ? w.view.webPage() : null, expanded, remaining);
+                boolean restyled = same &&
+                        (w.view.pill != pill || w.view.remaining != remaining || !style.equals(w.appearance));
                 if (w.view == null || w.view.bound != e.spec || restyled) {
                     w.perf = (e.spec.video != null || e.spec.wall != null)
                             ? new CameraPerf.Window(android.os.SystemClock::elapsedRealtime,
@@ -1822,6 +1841,7 @@ final class Overlay implements CardBoard.Display {
                     boolean switching = !restyled && w.preload != null && w.preload.monitor == e.monitor;
                     CardView previous = switching ? w.view : null;
                     WebPage page = w.view == null || pill ? null : w.view.takeWebPage(e.spec);
+                    if (!same) style = face(e, page, expanded, remaining);
                     if (!switching) {
                         if (w.view != null) w.cancelMotion();
                         w.release();
@@ -1859,7 +1879,7 @@ final class Overlay implements CardBoard.Display {
                     }
                     // A same-ID replacement (a client switching a monitor's mode) keeps the selected button.
                     String keptButton = w.view != null && w.view.spec.id.equals(e.spec.id) ? w.view.selectedButtonId() : null;
-                    w.view = new CardView(service, e, size.x, size.y, categoryName, images, () -> cards.media(e.spec, "shown"),
+                    w.view = new CardView(service, e, style, size.x, size.y, categoryName, images, () -> cards.media(e.spec, "shown"),
                             pill, remaining);
                     if (page != null) w.view.setWebPage(page);
                     if (keptButton != null) w.view.selectButtonId(keptButton);
@@ -1869,8 +1889,8 @@ final class Overlay implements CardBoard.Display {
                     if (previous != null) w.view.switchFrom(previous,e.streamDirection,w::advanceQueued);
                     w.loading = w.pictured = false;
                 }
-                w.appearance = e.appearance.fields;
-                w.view.setExpanded(!pill && e.expanded && !w.safe, size.x);
+                w.appearance = style;
+                w.view.setExpanded(expanded, size.x);
                 boolean wasOwner = w.owner;
                 w.owner = e.spec == focus;
                 w.gainedOwner = !wasOwner && w.owner;
@@ -2007,13 +2027,46 @@ final class Overlay implements CardBoard.Display {
         main.post(refreshShortcut);
     }
 
-    /** The web card that arrived last has the one live page; the others wait for it to leave. */
+    /** The style a card is drawn with: its own, without a face while its see-through page floats. */
+    private static Map<String,Object> face(CardBoard.Entry e, WebPage page, boolean expanded, int remaining) {
+        Map<String,Object> style = e.appearance.fields;
+        if (page == null || !WebRules.floats(CardView.bareWeb(e.spec, style, remaining), true, page.clear(), expanded,
+                WebRules.faceAsked(e.spec))) return style;
+        Map<String,Object> floating = new HashMap<>(style);
+        floating.putAll(WebRules.FLOATING);
+        return floating;
+    }
+
+    /** The web cards that arrived last have a live page; the others wait for one to leave. */
     private void shareWebPages() {
-        List<Long> pages = new ArrayList<>();
-        for (Window w : windows.values()) if (w.view.hasWebPage()) pages.add(w.position);
-        long live = WebRules.live(pages);
-        for (Window w : windows.values()) if (w.position != live) w.view.liveWebPage(false);
-        for (Window w : windows.values()) if (w.position == live) w.view.liveWebPage(true);
+        Map<Long,Window> pages = new HashMap<>();
+        for (Window w : windows.values()) if (w.view.hasWebPage()) pages.put(w.position, w);
+        List<Long> live = new ArrayList<>(WebRules.live(pages.keySet(), webPages));
+        // Close before opening, so their memory is free by then.
+        for (Window w : pages.values()) if (!live.contains(w.position)) w.view.liveWebPage(false, null);
+        java.util.Collections.reverse(live);
+        for (long position : live) pages.get(position).view.liveWebPage(true, this::webPageStopped);
+    }
+
+    /** The current limit of live web pages. */
+    int webPages() { return webPages; }
+
+    /** A page's browser is gone, and with it every other page. True: they are closed here, and the newest one opens again. */
+    private boolean webPageStopped() {
+        if (webPagesClosing) return true;
+        int live = 0;
+        for (Window w : windows.values()) if (w.view != null && w.view.hasLiveWebPage()) live++;
+        int limit = WebRules.limitAfterStop(live, webPages);
+        if (limit == webPages) return false;
+        webPages = limit;
+        webPagesClosing = true;
+        // Not now: a page can't be destroyed inside its own callback.
+        main.post(() -> {
+            webPagesClosing = false;
+            for (Window w : windows.values()) if (w.view != null) w.view.liveWebPage(false, null);
+            changed();
+        });
+        return true;
     }
 
     private final Runnable refreshShortcut = this::refreshShortcutNow;

@@ -9,6 +9,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Herald.TizenInstaller.Cert;
 using Herald.TizenInstaller.Cert.Tests;
@@ -25,6 +26,7 @@ public static class AppAndWizardTests
         var tests = new (string Name, Func<Task> Run)[]
         {
             ("AutomaticUpdates_EnrollmentIdentityPrereleaseAndSchedule", TestAutomaticUpdatesAsync),
+            ("WebWizard_ExpiredAuthorCertificateAsksFirst", TestAuthorRotationAsync),
             ("CLI_StatusCertLoginExportImportSignLaunchUninstall", TestCliLifecycleAsync),
             ("CLI_InstallFromMockGitHubReleaseAndLocalTpk", TestCliInstallFlowsAsync),
             ("Workflow_AuthorMismatchRetryAndTvTooOldAndMissingDuid", TestWorkflowBlockersAndRetryAsync),
@@ -61,6 +63,43 @@ public static class AppAndWizardTests
 
         Console.WriteLine($"Summary: {passed} passed, {failed} failed ({tests.Length} total).");
         return failed == 0 ? 0 : 1;
+    }
+
+    private static async Task TestAuthorRotationAsync()
+    {
+        using var env = new TempTestDir();
+        await using var cert = new MockSamsungCertServer();
+        string data = Path.Combine(env.Dir, "data");
+        await ProvisionProfileAsync(data, "default", "TESTDUID0001", cert).ConfigureAwait(false);
+        int port = MockSamsungCertServer.AllocateFreePort();
+        await using var server = new WebWizardServer(new WebWizardOptions
+        {
+            Port = 0, DataDir = data, OAuthLoopbackPortOverride = port,
+            CertEndpoints = cert.CreateEndpoints($"http://localhost:{port}/signin/callback")
+        });
+        server.Start();
+        using var http = new HttpClient();
+        using var start = await PostWizardJsonAsync(http, $"{server.BaseUrl}/api/oauth/start", new { mode = "loopback" }).ConfigureAwait(false);
+        string flowId = start.RootElement.GetProperty("flowId").GetString()!;
+        (await http.GetAsync($"http://127.0.0.1:{port}/signin/callback?access_token=TOK_ROTATE&userId=u1&inputEmailID=a%40b.com").ConfigureAwait(false)).Dispose();
+        for (int i = 0; i < 40 && !(await http.GetStringAsync($"{server.BaseUrl}/api/oauth/status?flowId={flowId}").ConfigureAwait(false))
+            .Contains("\"captured\"", StringComparison.Ordinal); i++) await Task.Delay(50).ConfigureAwait(false);
+
+        string author = new CertificateProfileStore(data).GetAuthorP12Path("default");
+        File.WriteAllText(author, "damaged");
+        string url = $"{server.BaseUrl}/api/oauth/complete";
+        using (var refused = await PostWizardJsonAsync(http, url, new { duid = "TESTDUID0001", flowId }, HttpStatusCode.Conflict).ConfigureAwait(false))
+        {
+            AssertEqual("author_rotation_required", refused.RootElement.GetProperty("code").GetString(), "The wizard has to ask");
+        }
+        AssertEqual("damaged", File.ReadAllText(author), "Nothing is replaced before the answer");
+        using (var done = await PostWizardJsonAsync(http, url, new { duid = "TESTDUID0001", flowId, allowAuthorRotation = true }).ConfigureAwait(false))
+        {
+            AssertEqual("Valid", done.RootElement.GetProperty("status").GetString(), "The same sign-in creates the new certificate");
+        }
+        string js = await http.GetStringAsync($"{server.BaseUrl}/app.js").ConfigureAwait(false);
+        AssertTrue(js.Contains("author_rotation_required", StringComparison.Ordinal) && js.Contains("confirm(ROTATION_WARNING)", StringComparison.Ordinal),
+            "The wizard asks before it replaces the author certificate");
     }
 
     private static async Task TestCliLifecycleAsync()
@@ -457,6 +496,23 @@ public static class AppAndWizardTests
             AssertEqual(HttpStatusCode.Forbidden, respRoot.StatusCode, "Ingress mode must return 403 on / for non-proxy client IP");
         }
 
+        // A custom Supervisor network: one address replaces the default proxy, and anything else is a mistake to report.
+        Environment.SetEnvironmentVariable("HERALD_TIZEN_INGRESS_IP", "not an address");
+        try
+        {
+            var custom = new WebWizardOptions { Port = 0, DataDir = Path.Combine(env.Dir, "data-ip"), IngressMode = true };
+            bool refused = false;
+            try { await using var bad = new WebWizardServer(custom); }
+            catch (ArgumentException) { refused = true; }
+            AssertTrue(refused, "A wrong supervisor_ip stops the start");
+            Environment.SetEnvironmentVariable("HERALD_TIZEN_INGRESS_IP", "172.40.32.2");
+            await using var good = new WebWizardServer(custom);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("HERALD_TIZEN_INGRESS_IP", null);
+        }
+
         // 3. Ingress mode allows allowlisted client IP and reports mode == "ha_ingress"
         await using (var ingressAllowed = new WebWizardServer(new WebWizardOptions
         {
@@ -579,6 +635,38 @@ public static class AppAndWizardTests
             using var bad = await PostWizardJsonAsync(http, endpoint, new { tv, enabled = true, profile = "missing" }, HttpStatusCode.Conflict);
             using var enrolled = await PostWizardJsonAsync(http, endpoint, new { tv, enabled = true });
             AssertEqual(1, enrolled.RootElement.GetProperty("updates").GetArrayLength(), "Enroll an installed receiver");
+            // The router gives the TV another address. The same TV keeps its updates there.
+            const string moved = "192.0.2.82";
+            string Address() => JsonSerializer.SerializeToElement(initial.Updates.List()[0]).GetProperty("Tv").GetString()!;
+            string Installed(string address, HeraldReceiverInfo? info) => initial.Updates.AfterInstall(
+                new InstallOptions { TvIp = address, SdbPort = sdb.Port, RestPort = rest.Port, HeraldPort = receiver.Port },
+                new InstallResult
+                {
+                    Success = true, Duid = "TESTDUID0001", HeraldInfo = info, TvPlatformVersion = "9.0",
+                    PackageId = CliCommandRouter.DefaultPackageId, AppId = CliCommandRouter.DefaultAppId, PackageVersion = "0.4.12"
+                }, true);
+            AssertEqual("attention", Installed(moved, found.HeraldInfo! with { CertSha256 = new string('a', 64) }), "Another receiver certificate");
+            AssertEqual(tv, Address(), "keeps the old address");
+            AssertEqual("enabled", Installed(moved, found.HeraldInfo), "Updates move along with the TV");
+            AssertEqual(1, initial.Updates.List().Length, "as one entry");
+            AssertEqual(moved, Address(), "at the new address");
+            string schedule = Path.Combine(data, "automatic-updates.json");
+            await initial.Updates.DiscoverExistingAsync(now.AddHours(3), default, Discover);
+            AssertEqual(moved, Address(), "A TV that answers is not looked for");
+            File.WriteAllText(schedule, File.ReadAllText(schedule).Replace("\"scheduled\"", "\"retry\"", StringComparison.Ordinal));
+            await initial.Updates.DiscoverExistingAsync(now.AddHours(5), default, Discover);
+            AssertEqual(tv, Address(), "The hourly search finds an unreachable TV at its new address");
+            // The TV that had that address before was opted out. Its entry says nothing about this one.
+            AssertEqual("enabled", Installed(moved, found.HeraldInfo), "Back to the first address");
+            var rows = JsonNode.Parse(File.ReadAllText(schedule))!.AsArray();
+            rows[0]!["Status"] = "retry";
+            var other = rows[0]!.DeepClone();
+            (other["Tv"], other["Duid"], other["Status"], other["Consent"], other["Version"]) =
+                (tv, "ANOTHERTV", "disabled", Guid.Empty.ToString(), "");
+            rows.Add(other);
+            File.WriteAllText(schedule, rows.ToJsonString());
+            await initial.Updates.DiscoverExistingAsync(now.AddHours(7), default, Discover);
+            AssertEqual(tv, Address(), "An opted-out TV's old address is free for another TV");
             AssertTrue(!enrolled.RootElement.GetRawText().Contains("TESTDUID") &&
                 !enrolled.RootElement.GetRawText().Contains(receiver.CertSha256Hex), "Private identity must stay off the wire");
         }

@@ -8,6 +8,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -26,6 +27,7 @@ final class ChipBoard {
     private Entitlements entitlements = Entitlements.memory(true);
     private boolean discardedStored;
     private Map<String,Object> panel = PanelState.empty();
+    private Runnable changed = () -> {};
 
     ChipBoard(File file, LongSupplier clock, Predicate<String> knownLook) {
         this(file, clock, knownLook, UnaryOperator.identity(), UnaryOperator.identity());
@@ -91,6 +93,9 @@ final class ChipBoard {
     }
 
     boolean discardedStored() { return discardedStored; }
+
+    /** Told after each stored change, on the writer's thread and inside this lock: only hand work to another thread. */
+    synchronized void onChanged(Runnable listener) { changed = listener; }
 
     private static Api.Failure storeFailed() { return new Api.Failure(500, "store failed"); }
 
@@ -175,8 +180,25 @@ final class ChipBoard {
             Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) { throw storeFailed(); }
         finally { tmp.delete(); }
+        use(next, meta);
+    }
+
+    /** Every writer ends here. The listener hears of it last, when the board already answers with the new rows. */
+    private void use(Map<String, ChipSpec> next, Map<String,Object> meta) {
+        boolean same = meta == panel && sameRows(chips, next);
         chips = next;
         panel = meta;
+        if (!same) changed.run();
+    }
+
+    private static boolean sameRows(Map<String, ChipSpec> before, Map<String, ChipSpec> after) {
+        if (before.size() != after.size()) return false;
+        Iterator<ChipSpec> old = before.values().iterator();
+        for (ChipSpec chip : after.values()) {
+            ChipSpec was = old.next();
+            if (chip != was && !chip.row().equals(was.row())) return false;
+        }
+        return true;
     }
 
     synchronized Map<String,Object> panel() { return panel; }
@@ -199,8 +221,7 @@ final class ChipBoard {
         catch (Api.Failure failure) {
             if (!revoked) throw failure;
             // Revocation takes effect now. The next write repairs storage.
-            chips = next;
-            panel = meta;
+            use(next, meta);
         }
     }
 
@@ -217,6 +238,8 @@ final class ChipBoard {
         if (chip.button != null && Boolean.TRUE.equals(chip.button.get("alt"))) {
             entitlements.requirePro("a second pair of remote arrows on one tile");
         }
+        if (chip.picture != null) entitlements.requirePro("tile pictures");
+        if (chip.graph != null) entitlements.requirePro("sensor graphs");
         if (Entitlements.isProBuiltinLook(chip.look)) {
             entitlements.requirePro("the " + chip.look + " look");
         }

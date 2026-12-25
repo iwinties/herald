@@ -102,7 +102,7 @@
         },
         "chime": {
           "name": "Zvočni signal pred najavo",
-          "description": "Pred govorjenimi najavami na televizorju predvajaj zvočni signal."
+          "description": "Pred govorjenimi najavami na televizorju predvaja zvočni signal."
         },
         "dnd": {
           "name": "Ne moti",
@@ -230,7 +230,7 @@
     },
     "select_quick_controls_panel": {
       "name": "Izberi ploščo hitrega nadzora",
-      "description": "Zamenjajte aktivno ploščo hitrega nadzora na izbranih televizorjih. Potrebni so izrecno izbrani televizorji in ID shranjene plošče.",
+      "description": "S Herald Pro zamenjajte aktivno ploščo hitrega nadzora na izbranih televizorjih. Potrebni so izrecno izbrani televizorji in ID shranjene plošče. Izbira velja, dokler se ne spremeni način gledanja.",
       "fields": {
         "device_id": {
           "name": "Televizorji"
@@ -316,7 +316,7 @@
     "pro_saved": "Licenca za gospodinjstvo je shranjena. Sinhronizirala se bo, ko seznanite televizor.",
     "pro_empty": "Seznanjenih televizorjev še ni.",
     "pro_play": "V televizorju z Google Play odprite Herald in izberite Herald Pro, da kupite ali obnovite nakup. Home Assistant obstoječo licenco za gospodinjstvo brez povezave deli s seznanjenimi televizorji.",
-    "pro_purchase": "[Kupite Herald Supporter (enkratno 19,99 $, vključuje mobilni Herald Complete) ali TV Pro (enkratno 5,99 $)]({url})",
+    "pro_purchase": "[Kupite Herald Supporter (enkratno 19,99 USD, vključuje mobilni Herald Complete) ali TV Pro (enkratno 5,99 USD)]({url})",
     "pro_web": "Odklenite vse seznanjene televizorje brez povezave. {purchase}, nato spodaj prilepite kopirano licenco za gospodinjstvo HRLD1. Ali pa v televizorju z izdajo GitHub izberite Herald Pro → Aktiviraj s telefonom. Home Assistant deli licenco s seznanjenimi televizorji.",
     "pro_import_play": "Aktivirajte Herald Pro v televizorju, nato izberite **Znova preveri ta televizor**.",
     "pro_import_web": "{purchase}, nato spodaj izberite **Herald Pro** in prilepite kopirano licenco za gospodinjstvo HRLD1.",
@@ -348,7 +348,7 @@
     "panel_notice_modes_updated": "Povezave plošč z načini gledanja so posodobljene.",
     "panel_notice_reconnected": "Shranjene plošče so znova povezane s tem televizorjem.",
     "tour_mode_rotate": "Kroženje",
-    "tour_mode_option_rotate": "Kroženje po eno kamero",
+    "tour_mode_option_rotate": "Izmenično po ena kamera",
     "tour_mode_option_wall": "Stena z več kamerami",
     "tour_preload_on_demand": "Na zahtevo",
     "tour_preload_next": "Prednaloži naslednjo (samo kroženje)",
@@ -409,7 +409,7 @@
           "host": "Naslov televizorja",
           "port": "Vrata"
         },
-        "description": "V televizorju odprite Herald in ga pustite odprtega. Naslov je v razdelku Priprava (Android TV in Fire TV) ali v nastavitvah (LG in Samsung). Vnesite ga tukaj. Na naslednjem zaslonu boste vnesli šestmestno kodo, ki jo prikaže televizor.",
+        "description": "V televizorju odprite Herald in ga pustite odprtega. Naslov je v razdelku Priprava (Android TV in Fire TV) ali Settings (LG in Samsung). Vnesite ga tukaj. Na naslednjem zaslonu boste vnesli šestmestno kodo, ki jo prikaže televizor.",
         "data_description": {
           "port": "Običajno 7979. Televizor jih prikaže za naslovom."
         },
@@ -499,6 +499,7 @@
           "camera_test": "Preskusi kamero",
           "quick_controls": "Hitri nadzor",
           "quick_controls_labels": "Oznake hitrega nadzora",
+          "quick_controls_tiles": "Uredi ploščico",
           "quick_controls_panels": "Shranjene plošče",
           "camera_tours": "Obhodi kamer",
           "studio": "Design Studio",
@@ -513,6 +514,7 @@
           "camera_test": "Preskusite 12-sekundni predogled brez zvoka.",
           "quick_controls": "Izberite kontrolnike in nastavite postavitev.",
           "quick_controls_labels": "Preimenujte kontrolnike samo v tem televizorju.",
+          "quick_controls_tiles": "Spremenite eno ploščico: ime, ikone, sliko, graf, barve, potrditev in kaj naredi OK.",
           "quick_controls_panels": "Shranite, preklapljajte in povežite plošče hitrega nadzora.",
           "camera_tours": "Ustvarite in upravljajte shranjene obhode kamer.",
           "studio": "Kopirajte YAML ali uvozite dizajn.",
@@ -542,7 +544,7 @@
           "tv_control": "Dovolite upravljanje iz sistema Home Assistant.",
           "adb_updates": "Nastavite posodobitve in obnovitev.",
           "adb_recovery": "Prek ADB znova vklopite tipke upravljalnika.",
-          "adb_remote": "Zaženite avtomatizacije ob običajnih dejanjih televizorja.",
+          "adb_remote": "Zaženite ploščice, dejanja ali avtomatizacije ob običajnih dejanjih televizorja.",
           "webos_playback": "Izberite Samodejno, Zaščiti trenutno predvajanje ali Prednost kakovosti videa.",
           "pages": "Spletno stran obdržite na zaslonu (Pro).",
           "tv_power": "Televizor vklopite za kartico in ga nato izklopite.",
@@ -596,7 +598,7 @@
         "data_description": {
           "monitor_id": "Uporabite nov ID ali ID odprtega monitorja z enakim vrstnim redom kamer.",
           "motion_only": "Novo gibanje lahko znova odpre zaprt monitor. Pustite izklopljeno, če naj se preklaplja le odprt monitor.",
-          "seconds": "Ko se oba senzorja umirita, se vrni na kamero 1 ali zapri monitor, ki se prikaže le med gibanjem."
+          "seconds": "Ko se oba senzorja umirita, se vrne na kamero 1 ali zapre monitor, ki se prikaže le med gibanjem."
         },
         "submit": "Prikaži YAML"
       },
@@ -731,6 +733,15 @@
           "key": "Tipka"
         }
       },
+      "remote_keys_actions": {
+        "title": "Izberite, kaj zažene tipka",
+        "description": "Ploščica hitrega nadzora naredi isto kot OK na njej. Ploščica, ki zahteva drugi OK, na primer za odklepanje, ali pri kateri OK nastavlja temperaturo, se s tipko upravljalnika ne zažene. Dejanje Home Assistant zažene skript, sceno ali avtomatizacijo, preklopi luč, stikalo, ventilator ali pomočnika stikala ali pritisne gumb. Dejanje Herald na tem televizorju odpre aplikacijo, zažene obhod kamer, nastavi način gledanja ali postavi monitor kamer v ospredje.",
+        "data": {
+          "press": "Pritisk",
+          "hold": "Pridržanje",
+          "double": "Dvojni pritisk"
+        }
+      },
       "tv_control": {
         "title": "Glasnost in izklop zvoka",
         "description": "{edition_note}",
@@ -755,7 +766,7 @@
       },
       "pages": {
         "title": "Pripete spletne strani",
-        "description": "Na zaslonu naprave **{name}** obdržite spletno stran, na primer uro, vremensko karto ali nadzorno ploščo. S Pro lahko shranite do štiri strani.\n\nVsaka stran na strani naprave dobi stikalo, položaj in širino. Večina televizorjev prikazuje eno stran naenkrat. Televizor se zaradi nje nikoli ne vklopi.",
+        "description": "Na zaslonu naprave **{name}** obdržite spletno stran, na primer uro, vremensko karto ali nadzorno ploščo. S Pro lahko shranite do štiri strani.\n\nVsaka stran na strani naprave dobi stikalo, položaj in širino. Nekateri televizorji prikazujejo eno stran naenkrat. Televizor se zaradi nje nikoli ne vklopi.",
         "menu_options": {
           "pages_add": "Dodaj stran",
           "pages_edit": "Spremeni stran",
@@ -956,12 +967,14 @@
               "quick_controls_dock": "Ozadje podlage",
               "quick_controls_title": "Naslov plošče",
               "quick_controls_show_clock": "Prikaži uro v glavi plošče",
-              "quick_controls_on_color": "Barva ob vklopu",
+              "quick_controls_on_color": "Barva, ko je vklopljeno",
               "quick_controls_dock_color": "Barva ozadja plošče",
               "quick_controls_dock_opacity": "Prekrivnost ozadja plošče",
-              "quick_controls_transition": "Animacija odpiranja in zapiranja"
+              "quick_controls_transition": "Animacija odpiranja in zapiranja",
+              "quick_controls_grid_rows": "Vrstice mreže"
             },
             "data_description": {
+              "quick_controls_grid_rows": "Za dvostolpčno mrežo samo s karticami hitrega nadzora. Starejše aplikacije v televizorju to prezrejo.",
               "quick_controls_title": "Vnesite največ 40 znakov, na primer Dnevna soba, ali pustite prazno.",
               "quick_controls_on_color": "Samodejno uporabi barve videza in entitete. Izberete lahko tudi prednastavljeno barvo ali vnesete šestnajstiško.",
               "quick_controls_dock_color": "Pustite prazno, če naj velja videz. Za barvo po meri vnesite #RRGGBB ali #AARRGGBB z vrednostjo alfa na začetku."
@@ -988,7 +1001,7 @@
             },
             "data_description": {
               "quick_controls_style": "S preslikavo YAML spremenite slog vrstice, podlage ali opisa orodja.",
-              "quick_controls_overrides": "Izbirna preslikava YAML s ključi entity_id (podpira name, icon, icon_on, icon_off, icon_animation, tile_size, on_color, show_room_temp, color, look, variant, step, meter_style, meter_color, confirm, confirm_label, tap_service, tap_data, tap_target, tap_label, muted, expanded, camera_look, camera_close_after, preview_camera, crop, style)."
+              "quick_controls_overrides": "Izbirna preslikava YAML s ključi entity_id (podpira name, icon, icon_on, icon_off, icon_animation, tile_size, on_color, show_room_temp, color, look, variant, step, meter_style, meter_color, confirm, confirm_label, tap_service, tap_data, tap_target, tap_label, muted, expanded, camera_look, camera_close_after, preview_camera, crop, style, picture, graph)."
             }
           }
         },
@@ -998,6 +1011,66 @@
         "title": "Oznake hitrega nadzora",
         "description": "Vsakemu kontrolniku v tem televizorju dajte kratko ime. Če polje pustite prazno, se uporabi ime iz sistema Home Assistant.\n\nTrenutna imena · {entities}",
         "submit": "Shrani oznake"
+      },
+      "quick_controls_tiles": {
+        "title": "Uredi ploščico",
+        "description": "Izberite ploščico hitrega nadzora, ki jo želite spremeniti. Sprememba velja za ta televizor.",
+        "data": {
+          "tile": "Ploščica"
+        }
+      },
+      "quick_controls_tile": {
+        "title": "Uredi {tile}",
+        "description": "Pustite polje prazno za privzeto vrednost. Možnosti z oznako (Pro) zahtevajo Herald Pro. V različici Free ploščica ostane vidna z značko Pro, dejanje Pro pa ne naredi ničesar.",
+        "data": {
+          "name": "Ime",
+          "icon": "Ikona",
+          "icon_on": "Ikona, ko je vklopljeno",
+          "icon_off": "Ikona, ko je izklopljeno",
+          "color": "Barva",
+          "reset_color": "Uporabi privzeto barvo",
+          "on_color": "Barva, ko je vklopljeno",
+          "tile_size": "Velikost ploščice",
+          "icon_animation": "Animacija ikone",
+          "picture": "Slika",
+          "picture_fit": "Mesto slike",
+          "picture_shape": "Oblika slike",
+          "graph": "Graf",
+          "confirm": "Zahtevaj drugi OK",
+          "step": "Korak puščic",
+          "ok_action": "Kaj naredi OK",
+          "tap_label": "Oznaka za OK"
+        },
+        "data_description": {
+          "on_color": "auto, sky, amber, lavender, coral, mint ali barva, na primer #FFB74D.",
+          "picture": "Slika se posodablja, dokler je plošča odprta.",
+          "picture_shape": "Uporabljena namesto ikone. Ozadje sledi obliki ploščice.",
+          "graph": "Tanka črta za vrednostjo. Zanjo je potreben Recorder v sistemu Home Assistant.",
+          "step": "Za koliko se spremeni vrednost ob vsakem pritisku puščice. 0 izklopi puščice.",
+          "ok_action": "Dejanje Home Assistant zažene skript, sceno ali avtomatizacijo, preklopi luč, stikalo, ventilator ali pomočnika stikala ali pritisne gumb. Dejanje Herald na tem televizorju odpre aplikacijo, zažene obhod kamer, nastavi način gledanja ali postavi monitor kamer v ospredje.",
+          "tap_label": "Prikazano na televizorju za OK. Če je prazno, se uporabi ime dejanja."
+        }
+      },
+      "quick_controls_tile_camera": {
+        "title": "Kamera za sliko",
+        "description": "Izberite kamero, katere posnetek prikazuje ta ploščica.",
+        "data": {
+          "camera": "Kamera"
+        }
+      },
+      "quick_controls_tile_url": {
+        "title": "Slika z URL-ja",
+        "description": "Vnesite naslov slike, ki jo lahko odpre Home Assistant. Dokler je plošča odprta, se znova naloži vsakih 15 minut.",
+        "data": {
+          "url": "URL slike"
+        }
+      },
+      "quick_controls_tile_action": {
+        "title": "Kaj naredi OK",
+        "description": "Izberite, kaj OK zažene na tej ploščici.",
+        "data": {
+          "target": "Dejanje"
+        }
       },
       "quick_controls_panels": {
         "title": "Shranjene plošče",
@@ -1024,7 +1097,7 @@
       },
       "panels_free": {
         "title": "Shranjene plošče (Pro)",
-        "description": "{summary}\n\nHerald Pro omogoča shranjevanje do 8 plošč hitrega nadzora v televizorju **{tv}**, preklapljanje iz HUD-a ali avtomatizacij z `herald.select_quick_controls_panel` ter povezovanje plošč z načini gledanja Običajno, Kino, Igranje in Noč.\n\n{pro_hint}",
+        "description": "{summary}\n\nHerald Pro omogoča shranjevanje do 8 plošč hitrega nadzora v televizorju **{tv}**, preklapljanje iz HUD-a ali avtomatizacij s `herald.select_quick_controls_panel` ter povezovanje plošč z načini gledanja Običajno, Kino, Igranje in Noč.\n\n{pro_hint}",
         "menu_options": {
           "quick_controls": "Uredi trenutni hitri nadzor",
           "pro": "Herald Pro",
@@ -1136,7 +1209,7 @@
       },
       "tours_free": {
         "title": "Obhodi kamer (Pro)",
-        "description": "{summary}\n\nHerald Pro omogoča shranjevanje do 8 poimenovanih obhodov kamer v televizorju **{tv}** in zagon iz HUD-a ali avtomatizacij z `herald.run_camera_tour`.\n\n{pro_hint}",
+        "description": "{summary}\n\nHerald Pro omogoča shranjevanje do 8 poimenovanih obhodov kamer v televizorju **{tv}** in zagon iz HUD-a ali avtomatizacij s `herald.run_camera_tour`.\n\n{pro_hint}",
         "menu_options": {
           "tours_delete": "Izbriši shranjeni obhod",
           "tours_yaml": "Kopiraj YAML za avtomatizacijo",
@@ -1174,7 +1247,7 @@
         },
         "data_description": {
           "name": "Vnesite od 1 do 40 navadnih znakov, na primer Pregled dvorišča.",
-          "tour_id": "Pustite prazno, da se iz imena ustvari stalni ID. Uporabite ga z herald.run_camera_tour.",
+          "tour_id": "Pustite prazno, da se iz imena ustvari stalni ID. Uporabite ga s herald.run_camera_tour.",
           "feeds": "Po vrsti izberite od 1 do 16 entitet kamer iz sistema Home Assistant.",
           "interval": "Cele sekunde od 5 do 600 med kamerami ali stranmi stene.",
           "max": "Uporablja se le v načinu Stena z več kamerami (od 1 do 9 virov na stran).",
@@ -1197,7 +1270,7 @@
         },
         "data_description": {
           "name": "Vnesite od 1 do 40 navadnih znakov.",
-          "tour_id": "Predlagani ID je watch_three. Ta stalni ID uporabite z herald.run_camera_tour.",
+          "tour_id": "Predlagani ID je watch_three. Ta stalni ID uporabite s herald.run_camera_tour.",
           "feeds": "Izberite svoje entitete kamer iz sistema Home Assistant (od 1 do 16).",
           "interval": "Cele sekunde od 5 do 600 med kamerami ali stranmi stene.",
           "max": "Uporablja se le v načinu Stena z več kamerami (od 1 do 9 virov na stran).",
@@ -1236,7 +1309,7 @@
       },
       "tours_reorder": {
         "title": "Preuredi kamere obhoda",
-        "description": "Izberite shranjeni obhod v televizorju **{tv}** z vsaj dvema kamerama, da spremenite njun vrstni red.",
+        "description": "Izberite shranjeni obhod v televizorju **{tv}** z vsaj dvema kamerama, da spremenite njihov vrstni red.",
         "data": {
           "tour_id": "Obhod kamer"
         },
@@ -1289,7 +1362,7 @@
       },
       "tours_delete_confirm": {
         "title": "Potrditev izbrisa obhoda",
-        "description": "Želite izbrisati {tour} iz televizorja **{tv}**? Avtomatizacije z `tour_id: {tour_id}` tega obhoda ne bodo več našle.",
+        "description": "Želite izbrisati {tour} iz televizorja **{tv}**? Avtomatizacije s `tour_id: {tour_id}` tega obhoda ne bodo več našle.",
         "data": {
           "confirm": "Trajno izbriši ta obhod kamer"
         },
@@ -1325,7 +1398,7 @@
       },
       "adb_remote": {
         "title": "Gumbi daljinskega upravljalnika (ADB)",
-        "description": "Uporabljajte le v zaupanja vrednem omrežju. ADB omogoča dostop do lupine in lahko pošilja podatke nešifrirano. Zaznani gumbi pri tem televizorju ustvarijo entitete dogodkov gumbov v sistemu Home Assistant za avtomatizacije. Brez avtomatizacije ne odprejo HUD-a, Android pa še vedno izvede običajno dejanje vsakega gumba. Za ustavitev to izklopite.\n\nADB · MD5 · {fingerprint}",
+        "description": "Uporabljajte le v zaupanja vrednem omrežju. ADB omogoča dostop do lupine in lahko pošilja podatke nešifrirano. Vsak zaznani gumb dobi entiteto dogodka za avtomatizacije. S Herald Pro lahko v razdelku **Dejanja gumbov** tudi pritisne ploščico hitrega nadzora ali zažene dejanje. Android še vedno izvede običajno dejanje vsakega gumba. Za ustavitev to izklopite.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Dovoli spremljanje upravljalnika prek ADB",
           "port": "Vrata TCP za ADB"
@@ -1333,7 +1406,7 @@
       },
       "adb_remote_setup": {
         "title": "Gumbi daljinskega upravljalnika (ADB)",
-        "description": "Uporabljajte le v zaupanja vrednem omrežju. ADB omogoča dostop do lupine in lahko pošilja podatke nešifrirano. Zaznani gumbi pri tem televizorju ustvarijo entitete dogodkov gumbov v sistemu Home Assistant za avtomatizacije. Brez avtomatizacije ne odprejo HUD-a, Android pa še vedno izvede običajno dejanje vsakega gumba. Za ustavitev to izklopite.\n\nADB · MD5 · {fingerprint}",
+        "description": "Uporabljajte le v zaupanja vrednem omrežju. ADB omogoča dostop do lupine in lahko pošilja podatke nešifrirano. Vsak zaznani gumb dobi entiteto dogodka za avtomatizacije. S Herald Pro lahko v razdelku **Dejanja gumbov** tudi pritisne ploščico hitrega nadzora ali zažene dejanje. Android še vedno izvede običajno dejanje vsakega gumba. Za ustavitev to izklopite.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Dovoli spremljanje upravljalnika prek ADB",
           "port": "Vrata TCP za ADB"
@@ -1345,6 +1418,7 @@
         "menu_options": {
           "adb_remote_detect": "Zaznaj gumb",
           "adb_remote_remove": "Odstrani gumbe",
+          "adb_remote_actions": "Dejanja gumbov",
           "adb_remote_manual": "Ročno izberi gumbe",
           "adb_remote_setup": "Vrata in spremljanje",
           "tv_settings": "Nazaj na nastavitve televizorja"
@@ -1352,6 +1426,7 @@
         "menu_option_descriptions": {
           "adb_remote_detect": "V 20 sekundah pritisnite gumb na daljinskem upravljalniku.",
           "adb_remote_remove": "Ustavite spremljanje enega ali več shranjenih gumbov.",
+          "adb_remote_actions": "Zaženite ploščico ali dejanje, ko je gumb pritisnjen ali pridržan (Pro).",
           "adb_remote_manual": "Kadar niste ob televizorju, izberite med sporočenimi vhodnimi zmožnostmi.",
           "adb_remote_setup": "Spremenite vrata ADB ali izklopite spremljanje."
         }
@@ -1392,6 +1467,29 @@
           "keys": "Gumbi"
         }
       },
+      "adb_remote_actions": {
+        "title": "Dejanja gumbov",
+        "description": "Izberite spremljani gumb. Znak ✓ označuje gumbe, ki že nekaj zaženejo.",
+        "data": {
+          "button": "Gumb"
+        }
+      },
+      "adb_remote_actions_kinds": {
+        "title": "Kaj zažene {button}",
+        "description": "Tako pritisk kot pridržanje lahko zaženeta ploščico hitrega nadzora, dejanje Home Assistant ali dejanje Herald (Pro). Android še vedno izvede običajno dejanje gumba in njegova entiteta dogodka se še vedno sproži.",
+        "data": {
+          "press": "Pritisk",
+          "hold": "Pridržanje"
+        }
+      },
+      "adb_remote_actions_targets": {
+        "title": "Izberite, kaj zažene {button}",
+        "description": "Ploščica hitrega nadzora naredi isto kot OK na njej. Ploščica, ki zahteva drugi OK, na primer za odklepanje, ali pri kateri OK nastavlja temperaturo, se z gumbom ne zažene.",
+        "data": {
+          "press": "Pritisk",
+          "hold": "Pridržanje"
+        }
+      },
       "usage_stats": {
         "title": "Anonimna statistika uporabe",
         "description": "Pomagajte izboljšati Herald za **{name}**. Privzeto je izklopljeno. Če omogočite, Home Assistant občasno pošlje različico, približno izdajo HA, razred števila televizorjev (1, 2, 3 ali 4+), raven brezplačno/Pro in mesečne oznake funkcij na herald.tbrkr.co/v1/usage. ID-ji entitet, naslovi URL kamer, licenčni ključi in besedila obvestil se nikoli ne pošljejo.",
@@ -1420,12 +1518,12 @@
       "design_lookup": "Te teme ni mogoče odpreti. Preverite kodo in povezavo ali prilepite celotno kodo iz Design Studia.",
       "design_recheck": "Obdobje za prilagajanje ali stanje različice Pro se je spremenilo. Pred vnovično potrditvijo preglejte uvoz.",
       "design_update_detail": "Za vzorce, črte, učinke ozadja ali premijske gumbe posodobite Herald v televizorju na 0.8.0 ali novejši. V Studiu lahko uporabite tudi brezplačne nastavitve.",
-      "design_update_motifs": "Za reliefne motive videzov ali krmarjenje po videzih posodobite Herald v televizorju ali v Studiu izberite Use Free settings.",
+      "design_update_motifs": "Za reliefne motive videzov ali krmarjenje po videzih posodobite Herald v televizorju ali v Studiu izberite »Uporabi nastavitve Free«.",
       "design_update_typography": "Za posamezne nastavitve besedila posodobite Herald v televizorju ali v Studiu uporabite brezplačno različico tega dizajna.",
-      "design_update_icons": "Za stalno vidne ikone v vogalih posodobite Herald v televizorju na 0.8.0 ali novejši ali v Studiu izberite When focused.",
-      "design_update_stops": "Za postanke preliva po meri posodobite Herald v televizorju ali v Studiu izberite Reset stops.",
+      "design_update_icons": "Za stalno vidne ikone v vogalih posodobite Herald v televizorju na 0.8.0 ali novejši ali v Studiu izberite »Ob fokusu«.",
+      "design_update_stops": "Za točke preliva po meri posodobite Herald v televizorju ali v Studiu izberite »Ponastavi točke«.",
       "design_update_look": "Za točno širino kartice ali obrobe gumbov posodobite Herald v televizorju ali jih v Studiu ponastavite na privzete vrednosti.",
-      "design_pro": "Aktivirajte Pro v tem televizorju ali v Design Studiu izberite Use Free settings.",
+      "design_pro": "Aktivirajte Pro v tem televizorju ali v Design Studiu izberite »Uporabi nastavitve Free«.",
       "confirm_design": "Preverite televizor in dizajn, nato označite potrditveno polje.",
       "design_entities": "Za vsak kontrolnik izberite drugo podprto entiteto.",
       "design_unavailable": "Dizajna ni bilo mogoče uporabiti. Preverite seznanjeni televizor, različico Heralda in prosta mesta za videze.",
@@ -1452,6 +1550,10 @@
       "shortcuts_paused": "Bližnjice upravljalnika so začasno ustavljene. V televizorju ali sistemu Home Assistant izklopite Pause remote shortcuts, nato poskusite znova.",
       "learning": "Televizor že čaka na gumb. Poskusite znova čez trenutek.",
       "tv_unreachable": "Herald ni dosegljiv. Preverite, ali je televizor vklopljen in Herald sprejema, nato poskusite znova.",
+      "no_tiles": "Najprej dodajte ploščice v Konfiguriraj → Hitri nadzor.",
+      "bad_target": "Za vsako potezo izberite ploščico hitrega nadzora ali podprto entiteto.",
+      "tile_action_invalid": "Izberite eno od ponujenih dejanj.",
+      "picture_url_invalid": "Vnesite celoten naslov http ali https brez uporabniškega imena in gesla.",
       "page_name": "Uporabite eno vrstico z največ 40 znaki.",
       "page_name_taken": "Druga stran v tem televizorju že ima to ime.",
       "page_url": "Vnesite celoten spletni naslov, ki se začne s http ali https.",
@@ -1523,7 +1625,7 @@
         "step": {
           "init": {
             "title": "Želite znova preveriti Herald v napravi {name}?",
-            "description": "Herald se v napravi {name} ob vklopljenem televizorju ne odziva že 15 minut. Za vnovično preverjanje izberite Pošlji. Še vedno ni odziva? Odprite Herald v televizorju ali v orodju Herald webOS Installer izberite Automatic TV updates → Refresh status. Če naj se Herald zažene ob vsakem vklopu televizorja, dodajte načrt »Start Herald when an LG TV turns on«. Preverite, ali Developer Mode ni potekel.",
+            "description": "Herald se v napravi {name} ob vklopljenem televizorju ne odziva že 15 minut. Za vnovično preverjanje izberite Pošlji. Še vedno ni odziva? Odprite Herald v televizorju ali v orodju Herald webOS Installer izberite Automatic TV updates → Refresh status. Če naj se Herald zažene ob vsakem vklopu televizorja, televizor nastavite v integraciji LG webOS TV v sistemu Home Assistant in preverite **Nastavitve televizorja → Zagon Heralda v LG**. Preverite, ali Developer Mode ni potekel.",
             "data": {
               "disable_offline_warnings": "Onemogoči opozorila o nedosegljivosti za ta televizor"
             },
@@ -1587,7 +1689,7 @@
           "unknown_entry": "Ta televizor ni več nastavljen v sistemu Home Assistant.",
           "unknown_provider": "Televizor ni sporočil, katera aplikacija izvaja bližnjico upravljalnika. Posodobite Herald v televizorju in poskusite znova.",
           "provider_changed": "Bližnjico upravljalnika zdaj izvaja druga aplikacija kot ob nastanku tega popravila, zato ni bilo nič spremenjeno. Če je bližnjica še vedno izklopljena, Home Assistant sproži novo popravilo za to aplikacijo.",
-          "recovery_off": "Home Assistant v tem televizorju bližnjice morda ne sme več vklopiti prek ADB, zato ni bilo nič spremenjeno. Če želite to dovoliti, odprite Konfiguriraj → Nastavitve televizorja → Posodobitve aplikacije na televizorju (ADB) ter vklopite posodobitve in vnovične zagone, v televizorju z Google Play pa Obnovitev bližnjice upravljalnika (ADB).",
+          "recovery_off": "Home Assistant v tem televizorju bližnjice ne sme več vklopiti prek ADB, zato ni bilo nič spremenjeno. Če želite to dovoliti, odprite Konfiguriraj → Nastavitve televizorja → Posodobitve aplikacije na televizorju (ADB) ter vklopite posodobitve in vnovične zagone, v televizorju z Google Play pa Obnovitev bližnjice upravljalnika (ADB).",
           "not_needed": "Nič ni bilo spremenjeno: televizor bližnjice upravljalnika zdaj ne potrebuje ali pa dodatek Herald Remote Keys v televizorju še ni bil vklopljen v razdelku Nastavitve → Dostopnost. Home Assistant ga nikoli ne vklopi prvič."
         }
       }

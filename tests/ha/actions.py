@@ -8,7 +8,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from fake_herald import action, pair, run, until
+from fake_herald import action, away, pair, run, until
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized
 from homeassistant.helpers import entity_registry as er
 
@@ -16,6 +16,139 @@ from homeassistant.helpers import entity_registry as er
 async def outlive(task, check):
     await task
     return check()
+
+
+async def one_tv_away(hass, a, b, x, y):
+    """A TV that is off holds up its own card and nobody else's, and still gets its own line in the answer."""
+    from custom_components.herald import services as herald_services
+
+    ids = [x.device_id, y.device_id]
+    number = iter(range(1000))
+    log = unittest.TestCase()
+
+    def speech():
+        return {"message": f"Dinner {next(number)}", "tts": hass.data["speech_fixture"].entity_id}
+
+    def sent(tv, method, path):
+        return [body for m, p, body in tv.calls if m == method and p.startswith(path)]
+
+    async def first(route, service, **data):
+        """The action, once the TV that is on has its card."""
+        a.calls.clear()
+        b.calls.clear()
+        job = hass.async_create_task(action(hass, service, device_id=ids, **data))
+        await until(lambda: sent(a, *route))
+        return job
+
+    cards, monitors, announce, chips = ("POST", "cards"), ("POST", "monitors"), ("POST", "announce"), ("PUT", "chips/")
+    for route, service, fields in (
+        (cards, "show_card", lambda: {"title": "Door"}),
+        (cards, "show_card", lambda: {"title": "Door", "announce": True, **speech()}),
+        (monitors, "show_monitor", lambda: {"id": "away", "streams": ["rtsp://fixture.invalid/live"]}),
+        (announce, "announce", speech),
+        (announce, "announce", lambda: {**speech(), "card": {"title": "Dinner"}}),
+        (announce, "announce", lambda: {"message": "Plain text"}),
+        (chips, "set_chip", lambda: {"id": "away", "text": "Away"}),
+    ):
+        for back in (False, True):
+            with away(y) as gate:
+                job = await first(route, service, **fields())
+                assert gate.pending == 1 and not job.done(), (service, "waited for the TV that is off")
+                assert not sent(b, *route)
+                gate.back = back
+                gate.open.set()
+                reply = await job
+            assert list(reply) == ids and reply[ids[0]]["ok"], reply
+            assert len(sent(a, *route)) == 1 and len(sent(b, *route)) == back, (service, back)
+            if back:
+                assert reply[ids[1]]["ok"], reply
+                spoken = [(body.get("announce") or body) for body in (*sent(a, *route), *sent(b, *route))]
+                assert spoken[0].get("request_id") == spoken[1].get("request_id"), spoken
+            else:
+                failed = reply[ids[1]]
+                assert failed["ok"] is False and failed["status"] == 0 and failed["error"], failed
+    print("PASS a TV that is on gets its card, monitor, speech or chip while an unavailable one is still being asked")
+
+    # It answers after all, but the card is over its limits. That is its own error.
+    five = [{"id": str(n), "text": str(n)} for n in range(5)]
+    free, pro = b.policy(), a.policy(license="pro")
+    with patch.dict(a.flags, pro), patch.dict(b.flags, free), patch.object(x, "data", {**x.data, **pro}), \
+            patch.object(y, "data", {**y.data, **free}):
+        with away(y) as gate:
+            job = await first(cards, "show_card", title="Five buttons", buttons=five)
+            gate.back = True
+            gate.open.set()
+            reply = await job
+        assert reply[ids[0]]["ok"] and reply[ids[1]]["status"] == 402 and not sent(b, *cards), reply
+    # The TV that is on refuses, and the other one still gets the card.
+    with patch.dict(a.flags, free), patch.dict(b.flags, pro), patch.object(x, "data", {**x.data, **free}), \
+            patch.object(y, "data", {**y.data, **pro}), away(y) as gate:
+        gate.back = True
+        gate.open.set()
+        a.calls.clear()
+        b.calls.clear()
+        reply = await action(hass, "show_card", device_id=ids, title="Five buttons", buttons=five)
+        assert reply[ids[0]]["status"] == 402 and reply[ids[1]]["ok"], reply
+        assert not sent(a, *cards) and len(sent(b, *cards)) == 1
+    await x.async_refresh()
+    await y.async_refresh()
+
+    # Without a response variable: a named TV that fails is logged, and an action that reached nobody fails.
+    services_log = "custom_components.herald.services"
+    with away(y) as gate:
+        gate.open.set()
+        with log.assertLogs(services_log, "WARNING") as warned:
+            await hass.services.async_call("herald", "show_card", {"title": "Door", "device_id": ids}, blocking=True)
+        assert y.entry.title in warned.output[0] and x.entry.title not in warned.output[0], warned.output
+        with log.assertNoLogs(services_log, "WARNING"):
+            await hass.services.async_call("herald", "show_card", {"title": "Door"}, blocking=True)
+        with away(x) as other, patch("custom_components.herald.services.prepare_preview") as prepared:
+            other.open.set()
+            for service, fields in (("show_card", {"title": "Door"}), ("announce", {"message": "Nobody"})):
+                with log.assertRaises(ServiceValidationError) as nobody:
+                    await hass.services.async_call("herald", service, {"device_id": ids, **fields}, blocking=True)
+                assert all(box.entry.title in str(nobody.exception) for box in (x, y)), nobody.exception
+            prepared.assert_not_called()
+    print("PASS its limits, partial failures and an action that reached nobody are reported as before")
+
+    # A TV that has only just gone. The others wait SPEECH_GRACE for it, so rooms that answer speak together.
+    with patch.object(herald_services, "SPEECH_GRACE", 0.1):
+        with away(y, listed=False) as gate:
+            job = await first(announce, "announce", **speech())
+            assert gate.pending == 1 and not job.done() and not sent(b, *announce)
+            gate.open.set()
+            reply = await job
+        assert reply[ids[0]]["ok"] and reply[ids[1]] == {
+            "ok": False, "stage": "check", "error": "connection timed out", "status": 0}, reply
+        upload, real = asyncio.Event(), y.request
+
+        async def slow(method, path, *args, **kwargs):
+            if method == "PUT":
+                await upload.wait()
+            return await real(method, path, *args, **kwargs)
+
+        with patch.object(y, "request", slow):
+            a.calls.clear()
+            b.calls.clear()
+            job = hass.async_create_task(action(hass, "announce", device_id=ids, **speech()))
+            await until(lambda: sent(a, "PUT", "clips/"))
+            await asyncio.sleep(0.5)
+            assert not sent(a, *announce), "a TV that answers is worth waiting for"
+            upload.set()
+            reply = await job
+        assert reply[ids[0]]["ok"] and reply[ids[1]]["ok"], reply
+        assert sent(a, *announce)[0]["request_id"] == sent(b, *announce)[0]["request_id"]
+    # An automation that is stopped leaves nothing behind, neither before nor after the first TV speaks.
+    for grace in (30, 0.1):
+        with patch.object(herald_services, "SPEECH_GRACE", grace), away(y, listed=False) as gate:
+            a.calls.clear()
+            job = hass.async_create_task(action(hass, "announce", device_id=ids, **speech()))
+            await until(lambda: gate.pending and sent(a, *(announce if grace < 1 else ("GET", "clips/"))))
+            job.cancel()
+            await asyncio.wait([job])
+            await asyncio.sleep(0.05)
+            assert job.cancelled() and gate.pending == 0
+    print("PASS rooms that answer speak together, without waiting long for a TV that has just gone")
 
 
 async def exercise(hass, a, b, root):
@@ -1653,7 +1786,8 @@ async def exercise(hass, a, b, root):
     waits, client_timeout = [], herald_client.aiohttp.ClientTimeout
 
     def record(**kw):
-        waits.append(kw.get("sock_connect"))
+        if kw["total"] != 35:  # the event loops poll on their own, with their own limit
+            waits.append(kw.get("sock_connect"))
         return client_timeout(**kw)
 
     async def call(name, **data):
@@ -1693,6 +1827,7 @@ async def exercise(hass, a, b, root):
         later = asyncio.create_task(outlive(outlives, herald_client.CallToAll.running))
     assert await later is False and not herald_client.CallToAll.running()
     print("PASS a TV that is off neither holds up a call to every TV nor fills the log")
+    await one_tv_away(hass, a, b, x, y)
     for ids in ([], ["unknown"], [x.device_id, "unknown"]):
         try:
             await action(hass, "stop", device_id=ids)
@@ -2008,6 +2143,20 @@ async def exercise(hass, a, b, root):
     assert a.settings["display"]["chip_dock_titles"].get("bottom_left") == "Temporary Panel"
     assert (await east("restore_settings", snapshot=pre_snap))["ok"]
     assert a.settings["display"]["chip_dock_titles"] == {}, a.settings["display"]["chip_dock_titles"]
+    # An older TV app refuses the rows of a grid, so a snapshot of a newer one leaves an empty choice out.
+    a.settings["display"]["chip_grid_rows"] = {}
+    await x.snapshot()
+    a.flags["chip_grid_rows_v1"] = False
+    await x.async_refresh()
+    assert (await east("restore_settings", snapshot=x.snapshots[-1]["id"]))["ok"]
+    assert "chip_grid_rows" not in a.seen("PUT", "settings")[-1]["display"], a.seen("PUT", "settings")[-1]
+    a.settings["display"]["chip_grid_rows"] = {"top": "even"}
+    await x.snapshot()
+    refused = await east("restore_settings", snapshot=x.snapshots[-1]["id"])
+    assert not refused["ok"] and "rows of a grid" in refused["error"], refused
+    a.settings["display"]["chip_grid_rows"] = {}
+    a.flags["chip_grid_rows_v1"] = True
+    await x.async_refresh()
     assert (await east("show_card", title="V3 card",
                        style={"blur": "soft", "surface": "gradient", "frame_accent": "brackets", "edge_glow": "top"}))["ok"]
     assert (await east("set_chip", id="c_v3_ok", text="Hi", style={"blur": "soft", "surface": "tinted"}))["ok"]
@@ -3547,6 +3696,9 @@ async def exercise(hass, a, b, root):
             await mp("volume_up")
             await mp("volume_mute", is_volume_muted=False)
             assert refresh.await_count == 3, "up, down and mute only show in the next status"
+        sent = len(a.seen("POST", "tv/media"))
+        await mp("volume_mute", is_volume_muted=True)
+        assert len(a.seen("POST", "tv/media")) == sent, "the TV toggles, so a muted TV must not get another mute"
         before = time.time()
         await mp("media_seek", seek_position=300)
         moved = hass.states.get(mp_id).attributes
@@ -4009,6 +4161,14 @@ async def exercise(hass, a, b, root):
     await until(lambda: len(a.seen("POST", "cards")) > cards_before)
     phone_num = a.seen("POST", "cards")[-1]
     assert phone_num["title"] == "True" and phone_num["message"] == "123456", phone_num
+    # A restart restores the last notification: it is not shown again.
+    cards_before = len(a.seen("POST", "cards"))
+    phone = dict(hass.states.get("sensor.bp_phone").attributes)
+    hass.states.async_set("sensor.bp_phone", "unavailable", {"restored": True})
+    await hass.async_block_till_done()
+    hass.states.async_set("sensor.bp_phone", "43", phone)
+    await hass.async_block_till_done()
+    assert len(a.seen("POST", "cards")) == cards_before
     # 6. Motion camera with "Longest time on screen" 0 posts a sticky card (no fixed duration, no chime).
     cards_before = len(a.seen("POST", "cards"))
     with patch("homeassistant.components.camera.async_get_stream_source", return_value=stream):
@@ -4026,6 +4186,7 @@ async def exercise(hass, a, b, root):
     metrics_card = a.seen("POST", "cards")[-1]
     assert metrics_card["id"] == metrics_bp_id and metrics_card["title"] == "Laundry", metrics_card
     assert metrics_card["look"] == "blueprint" and metrics_card["style"]["duration"] == 45, metrics_card
+    assert metrics_card["announce"] is False, metrics_card
     rows = metrics_card["metrics"]
     assert [r["label"] for r in rows] == ["Washer", "Battery", "Solar"], rows
     assert rows[0]["progress"] == 72 and "72" in rows[0]["value"] and "%" in rows[0]["value"], rows
@@ -4213,7 +4374,7 @@ async def exercise(hass, a, b, root):
         await until(lambda: "gate" in a.motion and "porch" in a.motion)
         assert a.motion["gate"]["index"] == a.motion["porch"]["index"] == 1
         hass.states.async_set(sensors[1], "off")
-        await until(lambda: "gate" not in a.motion and a.motion["porch"]["index"] == 0, timeout=20)
+        await until(lambda: "gate" not in a.motion and a.motion["porch"]["index"] == 0)
         await until(lambda: len(a.seen("POST", default_path)) == 2)
         assert a.seen("POST", default_path)[-1] == {"index": 0}
         assert a.seen("POST", "monitors/yard/select")[-1] == {"index": 0}

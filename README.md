@@ -33,7 +33,7 @@ Use the [Fire TV instructions](docs/SETUP.md#amazon-fire-tv) to install Herald a
 
 Already installed? Update through Google Play if you installed Herald there. For other editions, [update in place](docs/SETUP.md#updating-herald) to keep your settings, pairings and [original Free limits](docs/MIGRATION.md#keep-your-original-free-limits). [Manage daily updates](docs/SETUP.md#automatic-tv-updates).
 
-[Deutsch](https://herald.tbrkr.co/de?ref=github) · [Français](https://herald.tbrkr.co/fr?ref=github) · [Русский](https://herald.tbrkr.co/ru?ref=github) · [Italiano](https://herald.tbrkr.co/it?ref=github) · [Español](https://herald.tbrkr.co/es?ref=github) · [Nederlands](https://herald.tbrkr.co/nl?ref=github)
+[Deutsch](https://herald.tbrkr.co/de?ref=github) · [Français](https://herald.tbrkr.co/fr?ref=github) · [Русский](https://herald.tbrkr.co/ru?ref=github) · [Italiano](https://herald.tbrkr.co/it?ref=github) · [Español](https://herald.tbrkr.co/es?ref=github) · [Nederlands](https://herald.tbrkr.co/nl?ref=github) · [Slovenščina](https://herald.tbrkr.co/sl?ref=github)
 
 ### Send from your phone
 
@@ -49,11 +49,11 @@ Try “Dinner’s ready” with **On my way** as a reply. Select it with the TV 
 
 [![Open Herald in Home Assistant Marketplace or HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=iwinties&repository=herald&category=integration) [![Add Herald to Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=herald)
 
-### What’s new in 0.12.0
+### What’s new in 0.13.0
 
-Cards can now turn the TV on. Set an exact card width and border colors, show a live clock or countdown, pin web pages, and get a card when the washing machine is done. Home Assistant and the Android TV app now speak Dutch. [Release notes](CHANGELOG.md#0120)
+Quick Controls tiles can show album art, photos, camera snapshots and small graphs, and you edit each tile in a form. A learned remote key can press a tile or run a Home Assistant action without an automation. Cards can show up to three web pages at once. Herald now speaks Slovenian. [Release notes](CHANGELOG.md#0130)
 
-Since 0.11.9, cards without buttons leave the remote with what you’re watching on LG. Since 0.11.8 you can get back to any camera on screen from the HUD, its Quick Controls tile or a remote key, and web cards show dashboards and any web page the same way on every TV. [0.11.8 notes](CHANGELOG.md#0118)
+Since 0.12.0 a card can turn the TV on, show a live clock or countdown, and use an exact width and border colors. [0.12.0 notes](CHANGELOG.md#0120)
 
 <details>
 <summary>Which Android APK do I need for remote shortcuts?</summary>
@@ -76,7 +76,7 @@ Keep your current edition when updating. Downloader codes: **`7352769`** (Standa
 - **Movie starting?** [Dim a light](docs/QUICK_CONTROLS.md) from Quick Controls, or pause routine alerts in [Viewing modes](docs/HOME_ASSISTANT.md#viewing-modes).
 - **Laundry running?** [Keep a countdown chip on screen](docs/HOME_ASSISTANT.md#blueprints) while you watch.
 
-[Try TV recipes](https://herald.tbrkr.co/recipes.html) · [Design a Look](https://herald.tbrkr.co/editor.html?ref=github) · [Browse themes](https://herald.tbrkr.co/themes.html)
+[Try TV recipes](https://herald.tbrkr.co/recipes) · [Design a Look](https://herald.tbrkr.co/editor?ref=github) · [Browse themes](https://herald.tbrkr.co/themes)
 
 [Studio privacy](docs/PRIVACY.md#private-studio-examples) · When private review is enabled, Studio saves valid drafts/exports for up to 30 days for maintainer review. Choose **Keep local** before editing to keep drafts on-device.
 
@@ -109,10 +109,10 @@ Keep your current edition when updating. Downloader codes: **`7352769`** (Standa
 | [Cameras](docs/CAMERAS.md) | PiP, manual switching (16 sources), preload-next and 4 simultaneous wall feeds | [Saved tours](docs/CAMERAS.md#saved-camera-tours), rotation/paging, preload-all, up to 9 wall feeds and [Follow motion](docs/HOME_ASSISTANT.md#follow-motion) |
 | Card & monitor buttons | 2 total, including Expand and Dismiss | Up to 6 actions or 4 Companion replies, per-feed layouts |
 | Status chips | 3 in addition to Quick Controls | Up to 12 |
-| [Quick Controls](docs/QUICK_CONTROLS.md) | 2 active controls on one panel | Up to 10 controls, 8 saved panels, grid layout and live adjustments |
+| [Quick Controls](docs/QUICK_CONTROLS.md) | 2 active controls on one panel | Up to 10 controls, 8 saved panels, grid layout, [pictures and graphs](docs/QUICK_CONTROLS.md#pictures-and-graphs-pro), and vacuum, valve, timer, automation, humidifier, water heater and person tiles |
 | [Viewing modes](docs/HOME_ASSISTANT.md#viewing-modes) | Ordinary alerts, Quiet Hours and DND | Cinema, Gaming, Guest, Night, safe zones, grouped alerts and pause delivery |
-| Remote keys | 1 shortcut to HUD or monitor | Up to 16 keys (press, hold, double-press) with HA triggers |
-| TV in Home Assistant | Local `media_player`, app list, per-TV audio entities | App launch, deep links, playback and volume control |
+| Remote keys | 1 shortcut to HUD or monitor | Up to 16 keys (press, hold, double press) that run Quick Controls tiles, Home Assistant and Herald actions or automations |
+| TV in Home Assistant | Local `media_player`, app list, per-TV audio entities | App launch, deep links, playback and volume control, [pinned web pages](docs/HOME_ASSISTANT.md#pinned-web-pages) |
 | [All 74 Looks](https://herald.tbrkr.co/#looks) | 10 built-in Looks, 3 saved custom Looks, Google Fonts | 32 custom slots, 64 Pro Looks ([30 sculpted](docs/STYLES.md#sculpted-looks), effects, patterns, stripes, blur, dashboards, Metrics) |
 | [Typography](docs/STYLES.md#individual-typography) | Shared font, weight and size | Per-role title, message, button and chip typography |
 | Design Studio | Unlimited previews/YAML; 1 HA import + 1 phone import per TV (24 h edit window) | Unlimited imports and theme sharing |
@@ -127,7 +127,7 @@ Companion allows two replies on a new Free TV. Expanding a phone photo doesn’t
 |---|---|
 | Set up a TV | [Install or update](docs/SETUP.md) · [Pair a phone](docs/COMPANION.md) · [Move from another app](docs/MIGRATION.md) · [Watch a guide](https://herald.tbrkr.co/videos) |
 | Automate with Home Assistant | [Integration settings](docs/HOME_ASSISTANT.md#what-the-integration-provides) · [Automations](examples/home-assistant.md) · [Actions](docs/HA_ACTIONS.md) · [REST commands](examples/ha-rest-command.yaml) |
-| Customize my TV | [Quick Controls](docs/QUICK_CONTROLS.md#try-a-sculpted-panel) · [Voices](docs/VOICE.md) · [Design Studio](https://herald.tbrkr.co/editor.html?mode=direct&ref=github) |
+| Customize my TV | [Quick Controls](docs/QUICK_CONTROLS.md) · [Announcements and voices](docs/VOICE.md) · [Design Studio](https://herald.tbrkr.co/editor?mode=direct&ref=github) |
 | Use another service | [Standalone](docs/STANDALONE.md) · [Google & Apple Home](docs/GOOGLE_APPLE_HOME.md) · [ntfy](docs/NTFY.md) · [MQTT](docs/MQTT.md) · [Other hubs](docs/WITHOUT_HOME_ASSISTANT.md) |
 | Write a script | [Shell examples](examples/curl.md) · [HTTPS API](docs/API.md) · [Companion protocol](docs/COMPANION.md#local-api) · [TvOverlay compatibility](docs/COMPAT.md) |
 

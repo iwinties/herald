@@ -38,6 +38,7 @@ final class Fonts {
     private final Map<String, Typeface> loaded = new HashMap<>();
     private final Map<String, Long> failedAt = new HashMap<>();
     private final Set<String> pending = new HashSet<>();
+    private volatile int changes;
 
     Fonts(File filesDir, Executor workers, Runnable ready) {
         dir = new File(filesDir, "fonts");
@@ -50,6 +51,12 @@ final class Fonts {
         Fonts fonts = shared;
         return fonts != null ? fonts.typeface(value, weight) : weighted(Typeface.create(FontNames.builtinFamily(value),
                 Typeface.NORMAL), weight);
+    }
+
+    /** Goes up when a download changes which file a font uses. A view built at a lower number may show the wrong one. */
+    static int changes() {
+        Fonts fonts = shared;
+        return fonts != null ? fonts.changes : 0;
     }
 
     /** The typeface for a font value: built-in, system:<family> or google:<Family>[:<weight>]. */
@@ -108,7 +115,7 @@ final class Fonts {
         pending.add(name);
         try {
             workers.execute(() -> {
-                boolean ok = false;
+                boolean ok = false, changed;
                 try {
                     String url = FontNames.ttfUrl(new String(get(FontNames.cssUrl(family, weight), 64 * 1024), StandardCharsets.UTF_8));
                     if (url == null) throw new IOException("no TrueType file for " + family + " " + weight);
@@ -126,10 +133,13 @@ final class Fonts {
                 } finally {
                     synchronized (Fonts.this) {
                         pending.remove(name);
-                        if (!ok) failedAt.put(name, SystemClock.elapsedRealtime());
+                        boolean firstFailure = !ok && failedAt.put(name, SystemClock.elapsedRealtime()) == null;
+                        // A family without this weight uses its regular file from now on.
+                        changed = ok || firstFailure && weight != 400;
+                        if (changed) changes++;
                     }
                 }
-                if (ok) ready.run();
+                if (changed) ready.run();
             });
         } catch (RejectedExecutionException busy) { pending.remove(name); }
     }

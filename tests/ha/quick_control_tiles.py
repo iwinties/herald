@@ -283,6 +283,96 @@ def cover_tiles(tile):
     print("PASS cover tiles show state, position and device-class icons, and offer open, close or an immediate stop")
 
 
+async def closed_hud(hass, tv):
+    """Nobody sees a tile while the HUD is closed: a busy one is sent less often, and is current when the HUD opens."""
+    from custom_components.herald import quick_controls as qc
+
+    entry = await pair(hass, tv)
+    box, controls = entry.runtime_data, entry.runtime_data.quick_controls
+    power, water, hall = "sensor.power", "sensor.water", "climate.guest"
+    modes = {"hvac_modes": ["off", "heat", "cool"], "supported_features": 1, "temperature": 20, "current_temperature": 19}
+
+    def change(entity_id, value):
+        hass.states.async_set(entity_id, str(value), modes if entity_id == hall else {"unit_of_measurement": "W"})
+
+    def sent(entity_id):
+        return [body["sublabel"] for body in tv.seen("PUT", f"chips/{qc.chip_id_for(entity_id)}")]
+
+    async def shows(entity_id, value):
+        await until(lambda: tv.chips.get(qc.chip_id_for(entity_id), {}).get("sublabel") == value)
+
+    change(power, 1)
+    change(water, 1)
+    change(hall, "heat")
+    hass.config_entries.async_update_entry(entry, options={
+        "quick_controls": [power, water, hall], "quick_controls_appearance": "quick_control"})
+    await shows(hall, "Heat")
+    await controls.async_wait_idle()
+    assert box.data["hud_open"] is False
+
+    # An interval no test waits for: whatever arrives was sent for another reason.
+    with patch.object(qc, "_CLOSED_PUSH_SEC", 300, create=True):
+        tv.calls.clear()
+        change(power, 2)
+        await shows(power, "2 W")  # the first change goes out at once
+        for value in (3, 4, 5):
+            change(power, value)
+            await asyncio.sleep(0.05)
+        change(water, 2)
+        await shows(water, "2 W")  # and so does another tile's
+        assert sent(power) == ["2 W"], sent(power)
+        tv.flags["hud_open"] = True
+        tv.emit("hud", open=True)
+        await shows(power, "5 W")
+        assert sent(power) == ["2 W", "5 W"] and sent(water) == ["2 W"], tv.calls
+        for value in (6, 7):
+            change(power, value)
+            await shows(power, f"{value} W")
+        # A status read that left the TV before the HUD opened says closed. The event is newer.
+        box.async_set_updated_data({**box.data, "hud_open": False})
+        for value in (8, 9):
+            change(power, value)
+            await shows(power, f"{value} W")
+        # A TV that doesn't report its HUD gets every change.
+        tv.flags.pop("hud_open")
+        await box.async_refresh()
+        for value in (10, 11):
+            change(power, value)
+            await shows(power, f"{value} W")
+
+        # A thermostat that passes through a mode while its tile waits still turns back on in that mode.
+        tv.flags["hud_open"] = False
+        tv.emit("hud", open=False)
+        await until(lambda: (box.data or {}).get("hud_open") is False)
+        change(hall, "off")
+        await shows(hall, "Off")
+        for mode in ("cool", "off"):
+            change(hall, mode)
+            await asyncio.sleep(0.05)
+        with patch.object(controls, "_call_service", AsyncMock(return_value=True)) as call:
+            await controls.async_handle_chip_button({"id": qc.chip_id_for(hall), "button": "toggle"})
+        assert call.await_args.args == ("climate", "set_hvac_mode", {"entity_id": hall, "hvac_mode": "cool"}), call.await_args
+        # Removing the tile drops what it still had to send.
+        change(water, 3)
+        change(water, 4)
+        hass.config_entries.async_update_entry(entry, options={**entry.options, "quick_controls": [power, hall]})
+        await until(lambda: qc.chip_id_for(water) not in tv.chips)
+
+    # Without the HUD the newest state still arrives, and nothing is sent for a removed tile or after unloading.
+    with patch.object(qc, "_CLOSED_PUSH_SEC", 0.2, create=True):
+        for value in (12, 13, 14):
+            change(power, value)
+        await shows(power, "14 W")
+        assert qc.chip_id_for(water) not in tv.chips
+        change(power, 15)
+        change(power, 16)
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        tv.calls.clear()
+        await asyncio.sleep(0.4)
+        assert not sent(power), tv.calls
+    print("PASS a closed HUD gets a busy tile's newest state per interval, and an open or unknown HUD gets every change")
+
+
 async def exercise(hass, a, b, root):
     from homeassistant.components.climate import ClimateEntity, ClimateEntityFeature, HVACMode
     from homeassistant.components.cover import CoverEntity, CoverEntityFeature
@@ -735,7 +825,7 @@ async def exercise(hass, a, b, root):
     assert chosen["look"] == "ember" and chosen["style"] == {"sticky_cap": 120}, chosen
     assert (await opened({"camera_look": "glass"}, pro=False))["look"] == "glass"
     assert (await opened({"camera_look": "ember"}, pro=False))["look"] == "viewport", "a Pro Look must not stop the camera on Free"
-    for bad in (5, 59, 86401, 90.5, -1, "120", True, None):
+    for bad in (59, 86401, 90.5, -1, "120", True, None):
         assert "style" not in await opened({"camera_close_after": bad}), bad
     assert "style" not in await opened({"camera_close_after": 0})
     assert not qc.find_unknown_override_keys({"camera.porch": {"camera_look": "ember", "camera_close_after": 60}})
@@ -803,6 +893,8 @@ async def exercise(hass, a, b, root):
         assert await press("climate.hall", button) is False and await press("media_player.den", button) is False
     assert not calls, calls
     print("PASS older TVs and Free TVs never receive the second pair of arrows")
+
+    await closed_hud(hass, b)
 
 
 if __name__ == "__main__":
