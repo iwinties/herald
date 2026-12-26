@@ -870,7 +870,7 @@
       "adb_recovery": {
         "title": "Fernbedienungskürzel wiederherstellen (ADB)",
         "submit": "Einstellungen speichern",
-        "description": "Android kann Herald Remote Keys nach einem Update deaktivieren. Diese Option erlaubt der Reparatur, das Add-on über lokales ADB wieder einzuschalten. Home Assistant installiert und aktualisiert hier keine Apps. Google Play aktualisiert Herald.\n\nADB-Schlüsselfingerabdruck (MD5) · {fingerprint}",
+        "description": "Android kann die Fernbedienungstasten von Herald nach einem Update deaktivieren. Diese Option erlaubt der Reparatur, sie über lokales ADB wieder einzuschalten. Home Assistant installiert und aktualisiert hier keine Apps. Google Play aktualisiert Herald.\n\nADB-Schlüsselfingerabdruck (MD5) · {fingerprint}",
         "data": {
           "adb_recovery_enabled": "Home Assistant darf das Kürzel über ADB wieder aktivieren",
           "adb_port": "TCP-Port für ADB",

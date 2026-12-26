@@ -870,7 +870,7 @@
       "adb_recovery": {
         "title": "Obnovitev bližnjice upravljalnika (ADB)",
         "submit": "Shrani nastavitve",
-        "description": "Android lahko izklopi dodatek Herald Remote Keys, na primer po posodobitvi. Če je ta možnost vklopljena, ga lahko popravilo za izklopljeno bližnjico upravljalnika znova vklopi prek lokalnega ADB. Home Assistant v tem televizorju nikoli ne namešča ali posodablja aplikacij. Herald posodablja Google Play.\n\nPrstni odtis ključa ADB (MD5) · {fingerprint}",
+        "description": "Android lahko izklopi tipke daljinskega upravljalnika za Herald, na primer po posodobitvi. Če je ta možnost vklopljena, jih lahko popravilo za izklopljeno bližnjico upravljalnika znova vklopi prek lokalnega ADB. Home Assistant v tem televizorju nikoli ne namešča ali posodablja aplikacij. Herald posodablja Google Play.\n\nPrstni odtis ključa ADB (MD5) · {fingerprint}",
         "data": {
           "adb_recovery_enabled": "Dovoli sistemu Home Assistant, da prek ADB znova vklopi bližnjico upravljalnika",
           "adb_port": "Vrata TCP za ADB",

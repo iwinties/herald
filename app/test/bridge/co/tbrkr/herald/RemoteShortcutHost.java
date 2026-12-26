@@ -7,7 +7,7 @@ import android.content.Context;
  * settings RemoteBridgeHost reads. Never compiled into an APK. PLAN-20261215-remote-keys-addon.
  */
 public final class RemoteShortcutHost {
-    /** The built-in MonitorShortcut declared (Herald's remote-shortcut build) instead of the add-on. */
+    /** Herald's own MonitorShortcut runs the buttons instead of the add-on (KeyPolicy.builtinInCharge). */
     public static volatile boolean builtin;
     /** 0 Off, 1 Mute, 2 Hold Back, 3 Hold OK. */
     public static volatile int mode = 2;
@@ -17,7 +17,7 @@ public final class RemoteShortcutHost {
 
     private RemoteShortcutHost() {}
 
-    static boolean builtinDeclared(Context c) { return builtin; }
+    static boolean builtinInCharge(Context c) { return builtin; }
 
     static int mode(Context c) { return mode; }
 

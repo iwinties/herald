@@ -168,7 +168,7 @@ For automatic and manual installs, Home Assistant downloads the signed APK and `
 
 ## Herald Pro on the website
 
-1. Choose **Herald Pro → Activate by phone** on the TV. Herald sends the TV’s random local `device_id` to `https://herald.tbrkr.co` to request a code. It lasts 10 minutes, extended to 15 minutes during checkout.
+1. Choose **Herald Pro → Activate by phone** on the TV. Herald sends the TV’s random local `device_id` to `https://herald.tbrkr.co` to request a code. It lasts 10 minutes, extended to 15 minutes during checkout. Versions after 0.13.1 also send the type of TV app: Android TV, Fire TV, LG, or one of the two Samsung apps. The website uses it to count codes, checkouts and purchases by type. It stays with the code and its checkout record and does not go to Polar.
 2. While the screen is open, the TV normally checks every 3 seconds until activation, cancellation or expiry. Starting checkout includes the TV code and `device_id` in Polar’s checkout metadata so a verified payment reaches the right TV.
 3. The TV saves a signed household license token and confirms completion to the service. It then verifies that token locally, without ongoing network checks, accounts or telemetry.
 
@@ -190,7 +190,7 @@ If you turn this setting on, the TV or Home Assistant occasionally sends a small
 
 ### Website data and retention
 
-The site keeps daily totals for visits, referrer domains, countries, downloads, App Store and Google Play link clicks, update checks, pricing and button visibility, guide views and clicks on setup, download and blueprint import links, activation and checkout steps, purchases, refunds, and opt-in anonymous usage totals described above. Blueprint filters run in your browser. These counts use no cookies and store no IP addresses. All public pages, including activation, Design Studio and the privacy policy, use cookieless Cloudflare Web Analytics to measure page visits and performance. The beacon omits URL query strings and fragments. We do not pass it TV codes, checkout IDs, license keys, designs or survey answers. Herald Companion contains no analytics; optional TV and Home Assistant usage statistics start off by default.
+The site keeps daily totals for visits, referrer domains, countries, downloads, App Store and Google Play link clicks, update checks, pricing and button visibility, guide views and clicks on setup, download and blueprint import links, activation and checkout steps and purchases (also by type of TV app), refunds, and opt-in anonymous usage totals described above. Blueprint filters run in your browser. These counts use no cookies and store no IP addresses. All public pages, including activation, Design Studio and the privacy policy, use cookieless Cloudflare Web Analytics to measure page visits and performance. The beacon omits URL query strings and fragments. We do not pass it TV codes, checkout IDs, license keys, designs or survey answers. Herald Companion contains no analytics; optional TV and Home Assistant usage statistics start off by default.
 
 Herald keeps temporary records to complete activation and prevent abuse. The service automatically removes expired records.
 

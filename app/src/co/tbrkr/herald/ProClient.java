@@ -96,9 +96,13 @@ final class ProClient {
         return new LatestRelease(ver, rel, apk);
     }
 
-    static StartResult startDevice(String deviceId) throws IOException {
-        String body = Json.stringify(Json.fields("device_id", deviceId == null ? "" : deviceId));
-        Map<String, Object> res = request("POST", Entitlements.PRO_BASE_URL + "/v1/device/start", body, null);
+    static String startBody(String deviceId, String platform) {
+        return Json.stringify(Json.fields("device_id", deviceId == null ? "" : deviceId, "platform", platform));
+    }
+
+    /** {@code platform} is one of the names {@link UsageReporter#detectPlatform} returns. */
+    static StartResult startDevice(String deviceId, String platform) throws IOException {
+        Map<String, Object> res = request("POST", Entitlements.PRO_BASE_URL + "/v1/device/start", startBody(deviceId, platform), null);
         return parseStartResult(res);
     }
 

@@ -180,6 +180,11 @@
     <string name="pro_sharing">Home Assistant активирует Pro на остальных подключённых ТВ.</string>
     <string name="pro_offline">Без подписки. Home Assistant активирует Pro на остальных подключённых ТВ.</string>
     <string name="pro_keys">Даже с Pro для кнопок пульта нужен модуль Herald Remote Keys или APK Remote shortcut.</string>
+    <string name="remote_keys_play">Установить Herald Remote Keys из Google Play</string>
+    <string name="remote_keys_need">Для кнопок пульта нужно бесплатное приложение Herald Remote Keys. Установите его на этот телевизор и один раз откройте, чтобы включить.</string>
+    <string name="remote_keys_move">Использовать кнопки пульта без модуля</string>
+    <string name="remote_keys_move_help">Теперь Herald делает это сам. Ваши кнопки сохранятся. После включения Herald Remote Keys можно удалить.</string>
+    <string name="remote_keys_no_store">Найдите Herald Remote Keys в Google Play на этом телевизоре.</string>
     <string name="pro_qr_help">Отсканируйте QR-код для Supporter (19,99 $ · ТВ и телефон), TV Pro (5,99 $) или ввода ключа.</string>
     <string name="pro_activating">Активация Herald Pro…</string>
     <string name="pro_active">Herald Pro активирован.</string>

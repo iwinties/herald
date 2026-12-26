@@ -88,6 +88,7 @@ public final class BridgeHostTest {
         queuedThenBye();
         byeAloneEndsSession();
         builtinAndPro();
+        builtinHandover();
         pausedGeneration();
         staleRevision();
         staleClassicGeneration();
@@ -160,7 +161,7 @@ public final class BridgeHostTest {
                 + " (unlinked, capture failed); a stale BYE ends nothing");
     }
 
-    /** HostCheck: built-in shortcut declared, then Pro expired, while triggers wait for the main thread. */
+    /** HostCheck: built-in shortcut in charge, then Pro expired, while triggers wait for the main thread. */
     private static void builtinAndPro() {
         HeraldService h = herald();
         Peer p = new Peer(6);
@@ -183,8 +184,33 @@ public final class BridgeHostTest {
         p.key("red", gen, rev);
         Handler.runDue();
         eq(1, h.remoteKeyEventsForTest().size(), "control: Pro back, remote.key");
-        System.out.println("PASS bridge host: queued triggers run nothing once the built-in shortcut is declared"
+        System.out.println("PASS bridge host: queued triggers run nothing once the built-in shortcut is in charge"
                 + " (remote.key=0 focus=0, took_focus=false) or Pro has expired (remote.key=0)");
+    }
+
+    /** On Google Play the built-in shortcut can be turned on and off again while the add-on stays bound. */
+    private static void builtinHandover() {
+        HeraldService h = herald();
+        Peer p = new Peer(62);
+        p.hello();
+        long gen = p.gen(), rev = p.rev();
+        RemoteShortcutHost.builtin = true;
+        pushConfig();
+        Handler.runDue();
+        eq(false, p.config().getBoolean(KEY_ACTIVE, true), "built-in turned on: the add-on goes idle");
+        eq(REASON_BUILTIN_ACTIVE, p.config().getString(KEY_INACTIVE_REASON), "built-in turned on: reason");
+        RemoteShortcutHost.builtin = false;
+        pushConfig();
+        Handler.runDue();
+        eq(true, p.config().getBoolean(KEY_ACTIVE, false), "built-in turned off: the add-on takes over");
+        p.key("red", gen, rev);
+        Handler.runDue();
+        eq(0, h.remoteKeyEventsForTest().size(), "a press decided before the handover runs nothing");
+        p.key("red", p.gen(), p.rev());
+        Handler.runDue();
+        eq(1, h.remoteKeyEventsForTest().size(), "one press after the handover runs once");
+        System.out.println("PASS bridge host: the add-on goes idle when the built-in shortcut is turned on and runs"
+                + " each press once after it is turned off");
     }
 
     private static void pausedGeneration() {

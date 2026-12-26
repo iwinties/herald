@@ -180,6 +180,11 @@
     <string name="pro_sharing">Home Assistant aktiviert Pro auf deinen anderen gekoppelten Fernsehern.</string>
     <string name="pro_offline">Kein Abo. Home Assistant aktiviert Pro auf deinen anderen gekoppelten Fernsehern.</string>
     <string name="pro_keys">Auch mit Pro brauchst du für Fernbedienungstasten das Add-on Herald Remote Keys oder die APK Remote shortcut.</string>
+    <string name="remote_keys_play">Herald Remote Keys bei Google Play holen</string>
+    <string name="remote_keys_need">Für Tasten der Fernbedienung brauchst du die kostenlose App Herald Remote Keys. Installiere sie auf diesem Fernseher und öffne sie einmal, um sie einzuschalten.</string>
+    <string name="remote_keys_move">Fernbedienungstasten ohne Add-on nutzen</string>
+    <string name="remote_keys_move_help">Herald kann das jetzt selbst. Deine Tasten bleiben erhalten. Danach kannst du Herald Remote Keys deinstallieren.</string>
+    <string name="remote_keys_no_store">Suche auf diesem Fernseher in Google Play nach Herald Remote Keys.</string>
     <string name="pro_qr_help">QR-Code für Supporter (19,99 $ · TV + Mobilgeräte), TV Pro (5,99 $) oder vorhandenen Schlüssel scannen.</string>
     <string name="pro_activating">Herald Pro wird aktiviert…</string>
     <string name="pro_active">Herald Pro ist aktiv.</string>

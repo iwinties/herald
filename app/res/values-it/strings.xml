@@ -180,6 +180,11 @@
     <string name="pro_sharing">Home Assistant condivide Pro con le altre TV associate.</string>
     <string name="pro_offline">Nessun abbonamento. Home Assistant condivide Pro con le altre TV associate.</string>
     <string name="pro_keys">Anche con Pro, per i tasti del telecomando serve il componente Herald Remote Keys o l’APK Remote shortcut.</string>
+    <string name="remote_keys_play">Scarica Herald Remote Keys da Google Play</string>
+    <string name="remote_keys_need">Per i tasti del telecomando serve l’app gratuita Herald Remote Keys. Installala su questa TV, poi aprila una volta per attivarla.</string>
+    <string name="remote_keys_move">Usa i tasti senza il componente aggiuntivo</string>
+    <string name="remote_keys_move_help">Ora ci pensa Herald. I tuoi tasti restano. Dopo l’attivazione puoi disinstallare Herald Remote Keys.</string>
+    <string name="remote_keys_no_store">Cerca Herald Remote Keys in Google Play su questa TV.</string>
     <string name="pro_qr_help">Scansiona il codice QR per Supporter (19,99 $ · TV + mobile), TV Pro (5,99 $) o una chiave esistente.</string>
     <string name="pro_activating">Attivazione di Herald Pro…</string>
     <string name="pro_active">Herald Pro è attivo.</string>

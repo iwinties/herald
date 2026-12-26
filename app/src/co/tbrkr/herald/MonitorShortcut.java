@@ -72,11 +72,57 @@ public final class MonitorShortcut extends AccessibilityService {
         return context.getSharedPreferences("monitor_shortcut", MODE_PRIVATE).getInt("mode", 2);
     }
 
-    static boolean available() { return connected != null; }
+    /** Connected and, on Google Play, agreed to: the service may act on keys. */
+    static boolean available() { return active() != null; }
+
+    private static MonitorShortcut active() {
+        MonitorShortcut service = connected;
+        return service == null || dormant(service) ? null : service;
+    }
+
+    // ---- Consent on Google Play (PLAN-20261226-play-remote-keys-rollout T10) ----
+
+    /** A Play build whose person has not agreed to Herald's disclosure yet, even if Android already runs the service. */
+    private static boolean dormant(Context c) {
+        return KeyPolicy.builtinDormant(RemoteShortcutHost.playBuild(c),
+                c.getSharedPreferences("monitor_shortcut", MODE_PRIVATE).getBoolean("consent_accepted", false));
+    }
+
+    /** The service has run with consent on this TV at least once. */
+    static boolean used(Context c) {
+        return c.getSharedPreferences("monitor_shortcut", MODE_PRIVATE).getBoolean("used", false);
+    }
+
+    /** On in Android's Accessibility settings and allowed to act. An unreadable setting counts as off. */
+    static boolean turnedOn(Context c) { return listed(c) && !dormant(c); }
+
+    private static boolean listed(Context c) {
+        try {
+            return KeyPolicy.shortcutListed(android.provider.Settings.Secure.getString(c.getContentResolver(),
+                    android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES), c.getPackageName());
+        } catch (RuntimeException unreadable) {
+            return false;
+        }
+    }
+
+    /** Main thread. The person agreed to the disclosure: a service Android already runs starts working now. */
+    static void recordConsent(Context c) {
+        c.getSharedPreferences("monitor_shortcut", MODE_PRIVATE).edit().putBoolean("consent_accepted", true).apply();
+        MonitorShortcut service = connected;
+        if (service != null) service.start();
+    }
+
+    /** Main thread. Starts filtering and hands the buttons over from the add-on, unless consent is missing. */
+    private void start() {
+        if (!dormant(this) && !used(this))
+            getSharedPreferences("monitor_shortcut", MODE_PRIVATE).edit().putBoolean("used", true).apply();
+        refresh();
+        RemoteBridgeHost.pushConfig(this, false);
+    }
 
     /** Runs a global navigation action (Home/Back) without changing key-event filtering. */
     static boolean performNavigation(int globalAction) {
-        MonitorShortcut service = connected;
+        MonitorShortcut service = active();
         if (service == null) return false;
         if (Looper.myLooper() == Looper.getMainLooper()) {
             return service.performGlobalAction(globalAction);
@@ -85,7 +131,7 @@ public final class MonitorShortcut extends AccessibilityService {
         boolean[] result = new boolean[1];
         MAIN.post(() -> {
             try {
-                MonitorShortcut current = connected;
+                MonitorShortcut current = active();
                 if (current != null) result[0] = current.performGlobalAction(globalAction);
             } finally {
                 latch.countDown();
@@ -100,28 +146,26 @@ public final class MonitorShortcut extends AccessibilityService {
         return result[0];
     }
 
-    /** The remote_shortcut object in /v1/status (PLAN-20261209-reliability-pack T01). */
+    /**
+     * The remote_shortcut object in /v1/status (PLAN-20261209-reliability-pack T01). Every Play build has this
+     * service, so one that never ran reports mode off and no active keys: Home Assistant warns about a shortcut in use.
+     */
     static java.util.Map<String, Object> status(Context c) {
-        boolean enabled;
-        try {
-            enabled = KeyPolicy.shortcutListed(android.provider.Settings.Secure.getString(c.getContentResolver(),
-                    android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES), c.getPackageName());
-        } catch (RuntimeException unreadable) {
-            enabled = false;
-        }
-        MonitorShortcut service = connected;
+        MonitorShortcut service = active();
         HeraldService herald = HeraldService.instance();
-        return Json.fields("enabled", enabled, "bound", service != null, "mode", KeyPolicy.shortcutModeKey(mode(c)),
+        boolean unused = RemoteShortcutHost.playBuild(c) && !used(c);
+        return Json.fields("enabled", listed(c), "bound", service != null,
+                "mode", KeyPolicy.shortcutModeKey(unused ? 0 : mode(c)),
                 "target", targetsHud(c) ? "hud" : "monitor",
                 "filtering", service != null && Boolean.TRUE.equals(service.listening),
                 "filter_reason", service == null ? "disconnected" : service.filterReason,
                 "keys", herald == null ? 0 : herald.storedRemoteKeys().size(),
-                "active", herald == null ? 0 : herald.activeRemoteKeys().size(), "provider", "builtin");
+                "active", herald == null || unused ? 0 : herald.activeRemoteKeys().size(), "provider", "builtin");
     }
 
     static boolean supported(int mode) {
         if (mode == 0) return true;
-        MonitorShortcut service = connected;
+        MonitorShortcut service = active();
         if (service == null) return false;
         return KeyPolicy.shortcutSupported(mode, Build.VERSION.SDK_INT, m -> service.getSystemActions().stream()
                 .anyMatch(item -> item.getId() == (m == 2 ? GLOBAL_ACTION_BACK : GLOBAL_ACTION_DPAD_CENTER)));
@@ -139,9 +183,10 @@ public final class MonitorShortcut extends AccessibilityService {
         if (paused && !service.paused) service.clearInput(RemoteKeys.PAUSED);
         service.paused = paused;
         service.classicMode = mode(service);
+        boolean dormant = dormant(service);
         boolean classic = !paused && service.classicMode != 0 && supported(service.classicMode)
                 && (targetsHud(service) ? hudReady() : parked() != null);
-        service.filterReason = paused ? "paused" : RemoteKeys.filterReason(learning(), classic,
+        service.filterReason = dormant ? "idle" : paused ? "paused" : RemoteKeys.filterReason(learning(), classic,
                 !activeKeys().isEmpty(), service.heldKey != 0 || service.learnedKey != 0);
         boolean listen = !paused && !"idle".equals(service.filterReason);
         if (!listen) service.stopVolumeRepeat();
@@ -172,7 +217,7 @@ public final class MonitorShortcut extends AccessibilityService {
         }
     };
 
-    @Override protected void onServiceConnected() { connected = this; listening = null; refresh(); }
+    @Override protected void onServiceConnected() { connected = this; listening = null; start(); }
 
     @Override public void onSystemActionsChanged() { refresh(); }
 
@@ -181,6 +226,7 @@ public final class MonitorShortcut extends AccessibilityService {
         main.removeCallbacks(focus);
         main.removeCallbacks(expireCapture);
         heldKey = learnedKey = replayKey = 0;
+        PASSED_ON.down(false, 0);
         target = null;
         for (Live live : gestures.values()) live.press.cancel();
         clearGestures();
@@ -193,10 +239,28 @@ public final class MonitorShortcut extends AccessibilityService {
     @Override public boolean onUnbind(Intent intent) {
         if (connected == this) connected = null;
         clearInput("shortcut off");
+        RemoteBridgeHost.pushConfig(this, false); // An add-on that is still on takes over again.
         return super.onUnbind(intent);
     }
 
+    /** Main thread only, like the key events and the overlay. */
+    private static final KeyPolicy.PassedOnBack PASSED_ON = new KeyPolicy.PassedOnBack();
+
+    /** Whether the Back the overlay just got is the release of the hold that opened it. */
+    static boolean passedOnBack() { return PASSED_ON.take(SystemClock.uptimeMillis()); }
+
     @Override protected boolean onKeyEvent(KeyEvent event) {
+        boolean consumed = handleKey(event);
+        if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+            long now = SystemClock.uptimeMillis();
+            if (event.getAction() == KeyEvent.ACTION_UP)
+                PASSED_ON.up(event.getDownTime(), event.getEventTime(), now, ViewConfiguration.getLongPressTimeout());
+            else if (event.getRepeatCount() == 0) PASSED_ON.down(consumed, now);
+        }
+        return consumed;
+    }
+
+    private boolean handleKey(KeyEvent event) {
         if (paused || connected != this || !Boolean.TRUE.equals(listening)) return false;
         int key = event.getKeyCode();
         if (volumeKey != 0 && event.getAction() == KeyEvent.ACTION_UP && key == volumeKey) stopVolumeRepeat();
@@ -363,7 +427,7 @@ public final class MonitorShortcut extends AccessibilityService {
     static CompletableFuture<Map<String, Object>> beginCapture(boolean test) {
         CompletableFuture<Map<String, Object>> pending = new CompletableFuture<>();
         synchronized (MonitorShortcut.class) {
-            MonitorShortcut service = connected;
+            MonitorShortcut service = active();
             if (service == null) throw new Api.Failure(409, "shortcut off");
             if (RemoteShortcutHost.paused(service)) throw new Api.Failure(409, RemoteKeys.PAUSED);
             if (learning != null) throw new Api.Failure(409, "learning");

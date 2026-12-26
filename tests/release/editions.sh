@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Local release fixtures. Git uses a temporary bare repository; gh and apksigner are doubles.
-# Covers the three APKs (Standard, Remote shortcut, Herald Remote Keys add-on), both AABs, the
+# Covers the three APKs (Standard, Remote shortcut, Herald Remote Keys add-on), the three AABs, the
 # LG webOS dual-profile IPKs (overlay public, store private), both unsigned Samsung Tizen
 # TPKs (API 9.0 and API 4.0), and the three self-contained Samsung Tizen desktop installers
 # (linux-x64, osx-arm64, win-x64.exe). A fixture APK holds lines signer, versionCode, versionName, edition,
@@ -67,6 +67,8 @@ printf '%s\n%s\n%s\nshortcut\n%s\n' "${FIXTURE_SHORTCUT_SIGNER:-$signer}" "${FIX
 printf '%s\n%s\n%s\nremote-keys\n%s\n' "${FIXTURE_KEYS_SIGNER:-$signer}" "${FIXTURE_KEYS_CODE:-$apk_code}" "$version" \
     "${FIXTURE_KEYS_PACKAGE:-$keys}" > out/herald-remote-keys.apk
 printf '%s\n%s\nbundle\n%s\n' "$aab_code" "${FIXTURE_AAB_NAME:-$version}" "$herald" > out/herald.aab
+printf '%s\n%s\n%s\n%s\n' "${FIXTURE_PLAY_REMOTE_CODE:-$aab_code}" "$version" "${FIXTURE_PLAY_REMOTE_LABEL:-play-remote-bundle}" \
+    "${FIXTURE_PLAY_REMOTE_PACKAGE:-$herald}" > out/herald-play-remote.aab
 printf '%s\n%s\nremote-keys-bundle\n%s\n' "${FIXTURE_KEYS_AAB_CODE:-$aab_code}" "$version" \
     "${FIXTURE_KEYS_AAB_PACKAGE:-$keys}" > out/herald-remote-keys.aab
 STUB
@@ -181,6 +183,7 @@ set_version() {
     shortcut=herald-$version-remote-shortcut.apk
     remote_keys=herald-$version-remote-keys.apk
     remote_keys_aab=herald-$version-remote-keys.aab
+    play_remote_aab=herald-$version-play-remote.aab
     aab=herald-$version.aab
     manifest=out/herald-$version.release.json
     tv_dir=out/herald-$version-tv
@@ -243,7 +246,8 @@ Older release text
 NOTES
 
 no_candidate() {
-    [[ ! -e $manifest && ! -e out/$apk && ! -e out/$remote_keys && ! -e out/$remote_keys_aab && ! -e $tv_dir ]]
+    [[ ! -e $manifest && ! -e out/$apk && ! -e out/$remote_keys && ! -e out/$remote_keys_aab && ! -e out/$play_remote_aab
+        && ! -e $tv_dir ]]
 }
 set_version 0.5.9
 reject env FIXTURE_SHORTCUT_SIGNER=wrong "$run" build
@@ -264,6 +268,14 @@ reject env FIXTURE_KEYS_CODE=24 "$run" build
 grep -q "version mismatch: $remote_keys" "$tmp/refusal"
 reject env FIXTURE_KEYS_AAB_CODE=24 "$run" build
 grep -q "version mismatch: $remote_keys_aab" "$tmp/refusal"
+no_candidate
+# The second Google Play bundle: another version code, another app, or the first bundle again.
+reject env FIXTURE_PLAY_REMOTE_CODE=24 "$run" build
+grep -q "version mismatch: $play_remote_aab" "$tmp/refusal"
+reject env FIXTURE_PLAY_REMOTE_PACKAGE=co.tbrkr.herald.remote "$run" build
+grep -q "unexpected package: $play_remote_aab" "$tmp/refusal"
+reject env FIXTURE_PLAY_REMOTE_LABEL=bundle "$run" build
+grep -q 'identical Google Play bundles' "$tmp/refusal"
 no_candidate
 # Smart-TV receiver build guards: identical profiles/editions and version drift fail closed.
 reject env FIXTURE_IDENTICAL_WEBOS=1 "$run" build
@@ -299,13 +311,15 @@ git reset -q --hard HEAD~1
 jq -e '.version_code == 23 and (.version_code | type == "number")' "$manifest" >/dev/null
 jq -e --arg keys "$(sha256sum "out/$remote_keys" | cut -d ' ' -f 1)" \
     --arg keys_aab "$(sha256sum "out/$remote_keys_aab" | cut -d ' ' -f 1)" \
+    --arg play_remote "$(sha256sum "out/$play_remote_aab" | cut -d ' ' -f 1)" \
     --arg webos_sha "$(sha256sum "$tv_dir/$webos_ipk" | cut -d ' ' -f 1)" \
     --arg webos_store_sha "$(sha256sum "$tv_dir/$webos_store_ipk" | cut -d ' ' -f 1)" \
     --arg tizen_sha "$(sha256sum "$tv_dir/$tizen_tpk" | cut -d ' ' -f 1)" \
     --arg tizen40_sha "$(sha256sum "$tv_dir/$tizen40_tpk" | cut -d ' ' -f 1)" '
     .remote_keys_apk_sha256 == $keys and .remote_keys_aab_sha256 == $keys_aab
     and ([.apk_sha256, .remote_shortcut_apk_sha256, .remote_keys_apk_sha256] | unique | length) == 3
-    and .remote_keys_aab_sha256 != .aab_sha256
+    and .play_remote_aab_sha256 == $play_remote
+    and ([.aab_sha256, .play_remote_aab_sha256, .remote_keys_aab_sha256] | unique | length) == 3
     and .webos_version == "0.1.0" and .webos_ipk == "co.tbrkr.herald_0.1.0_all.ipk"
     and .webos_ipk_sha256 == $webos_sha and .webos_store_ipk_sha256 == $webos_store_sha
     and .webos_ipk_sha256 != .webos_store_ipk_sha256
@@ -322,7 +336,7 @@ jq -e --arg linux_sha "$(sha256sum "$tv_dir/$installer_linux" | cut -d ' ' -f 1)
     and .tizen_installer_win_x64 == "herald-tizen-installer-0.1.0-win-x64.exe" and .tizen_installer_win_x64_sha256 == $windows_sha
     and ([$linux_sha, $macos_sha, $windows_sha] | unique | length) == 3' "$manifest" >/dev/null
 [[ $(cat "out/$remote_keys.sha256") == "$(sha256sum "out/$remote_keys" | cut -d ' ' -f 1)  $remote_keys" ]]
-[[ ! -e out/$remote_keys_aab.sha256 ]]
+[[ ! -e out/$remote_keys_aab.sha256 && ! -e out/$play_remote_aab.sha256 ]]
 for tv_file in "$webos_ipk" "$tizen_tpk" "$tizen40_tpk" "$installer_linux" "$installer_macos" "$installer_windows"; do
     [[ $(cat "$tv_dir/$tv_file.sha256") == "$(sha256sum "$tv_dir/$tv_file" | cut -d ' ' -f 1)  $tv_file" ]]
 done
@@ -404,7 +418,7 @@ if [[ -x tools/export-public.sh ]]; then
             "$installer_windows" "$installer_windows.sha256"; do
         cmp "$tv_dir/$file" "$tmp/public/$tv_dir/$file"
     done
-    # Both AABs, the webOS store IPK, and the webos/receiver and tizen/receiver trees stay private;
+    # The AABs, the webOS store IPK, and the webos/receiver and tizen/receiver trees stay private;
     # digests remain in the record. The sideload installers and the add-on repository are public.
     if compgen -G "$tmp/public/out/*.aab" > /dev/null; then echo "an AAB was exported" >&2; exit 1; fi
     if [[ -e $tmp/public/$tv_dir/$webos_store_ipk ]]; then echo "webOS store IPK was exported" >&2; exit 1; fi
@@ -418,6 +432,7 @@ if [[ -x tools/export-public.sh ]]; then
     jq -e --arg commit "$public_commit" --slurpfile private "$manifest" \
         '.commit == $commit and del(.commit) == ($private[0]|del(.commit))
          and (.aab_sha256|length) == 64 and (.remote_keys_aab_sha256|length) == 64
+         and (.play_remote_aab_sha256|length) == 64
          and (.webos_store_ipk_sha256|length) == 64 and (.tizen_installer_win_x64_sha256|length) == 64' \
         "$tmp/public/$manifest" >/dev/null
     rm "out/$apk.sha256"
@@ -620,7 +635,8 @@ for file in "$webos_ipk" "$webos_ipk.sha256" "$tizen_tpk" "$tizen_tpk.sha256" "$
         "$installer_windows" "$installer_windows.sha256"; do
     cmp "$tv_dir/$file" "$remote/assets/$file"
 done
-[[ ! -e $remote/assets/$remote_keys_aab && ! -e $remote/assets/$aab && ! -e $remote/assets/$webos_store_ipk ]]
+[[ ! -e $remote/assets/$remote_keys_aab && ! -e $remote/assets/$aab && ! -e $remote/assets/$play_remote_aab ]]
+[[ ! -e $remote/assets/$webos_store_ipk ]]
 grep -q 'Retain this draft edit' "$remote/notes.md"
 "$run" publish
 "$run" verify > "$tmp/verified"
@@ -795,6 +811,30 @@ grep -q 'published release is missing co.tbrkr.herald.json' "$tmp/refusal"
 cp "$tmp/original" "$homebrew"
 "$run" verify
 
+# The second Google Play bundle: a record of 0.13.x may lack its digest, one of 0.14.0 may not. A digest that is
+# there must be a real one and differ from the other bundles.
+set_version 0.13.7
+"$run" build
+"$run" publish
+cp "$manifest" "$tmp/record"
+jq 'del(.play_remote_aab_sha256)' "$tmp/record" > "$manifest"
+"$run" check-candidate
+"$run" verify
+set_version 0.14.0
+"$run" build
+"$run" publish
+cp "$manifest" "$tmp/record"
+[[ ! -e $FIXTURE_GH/$tag/assets/$play_remote_aab ]]
+for filter in 'del(.play_remote_aab_sha256)' '.play_remote_aab_sha256 = "zz"' \
+        '.play_remote_aab_sha256 = .aab_sha256' '.play_remote_aab_sha256 = .remote_keys_aab_sha256'; do
+    jq "$filter" "$tmp/record" > "$manifest"
+    reject "$run" check-candidate
+    grep -q 'invalid release record' "$tmp/refusal"
+    reject "$run" verify
+    grep -q 'invalid release record' "$tmp/refusal"
+done
+cp "$tmp/record" "$manifest"
+
 # Validate Obtainium preset export format ({"apps": [...]}) and edition APK regex isolation
 python3 - "$root" <<'PY'
 import json, pathlib, re, sys
@@ -824,4 +864,4 @@ for rel, must_match, must_not in cases:
     assert pat.search(must_match), f"{rel}: regex did not match {must_match}"
     assert not pat.search(must_not), f"{rel}: regex falsely matched {must_not}"
 PY
-echo "PASS three-APK + webOS IPK + dual Tizen TPK + three Tizen desktop installer release with both AABs and private store IPK, public installer export, installer-only exports, draft recovery, published conflicts, numeric version tuples, legacy verification and the Homebrew Channel manifest"
+echo "PASS three-APK + webOS IPK + dual Tizen TPK + three Tizen desktop installer release with three private AABs and store IPK, public installer export, installer-only exports, draft recovery, published conflicts, numeric version tuples, legacy verification and the Homebrew Channel manifest"

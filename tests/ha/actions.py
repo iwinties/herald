@@ -2807,6 +2807,28 @@ async def exercise(hass, a, b, root):
             assert refreshed == [], "refused before reading the TV"
             print("PASS an open shortcut repair re-checks recovery permission and add-on consent before ADB")
 
+            # A Google Play TV that can run the buttons itself (provider builtin). One where nobody turned that on
+            # reports mode off and raises nothing, even if someone turned the service on without agreeing on the TV.
+            own_on = {**addon_on, "provider": "builtin"}
+            own_off = {**own_on, "enabled": False, "bound": False, "filtering": False}
+            a.flags["edition"] = "play"
+            await set_options(recovery_on)
+            for enabled_over_adb in (False, True):
+                a.flags["remote_shortcut"] = {**own_off, "mode": "off", "active": 0, "enabled": enabled_over_adb}
+                await plain_refresh()
+                await plain_refresh()
+                assert shortcut_issue() is None, "a Play TV that never opted in raises no repair"
+                await refused({"entry_id": x.entry.entry_id, "provider": "builtin"}, "not_needed")
+            # Used once and then turned off: fixable with repair-only recovery, for Herald's own service.
+            opened = await open_repair("play", own_on, own_off, recovery_on)
+            assert opened == {"entry_id": x.entry.entry_id, "provider": "builtin"}, opened
+            bind_at.update(n=2, to=own_on)
+            result = await run_fix(opened)
+            assert result["type"] == "create_entry", result
+            assert [kw for _, kw in enabled] == [{"provider": "builtin"}], enabled
+            bind_at["n"] = None
+            print("PASS a Play TV with built-in remote buttons raises shortcut_off only after they were used, then ADB repairs them")
+
             # The issue keeps the provider it offers and follows a switch. Saved keys from a prior provider
             # raise an informational prompt for the never-bound add-on, never a fixable ADB repair.
             await open_repair("standard", {**addon_on, "provider": "builtin"},

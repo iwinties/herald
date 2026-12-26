@@ -870,7 +870,7 @@
       "adb_recovery": {
         "title": "Sneltoets herstellen (ADB)",
         "submit": "Instellingen opslaan",
-        "description": "Android kan de add-on Herald Remote Keys uitschakelen, bijvoorbeeld na een update. Met deze optie kan de reparatie Sneltoets staat uit de functie opnieuw inschakelen via lokale ADB. Home Assistant installeert of actualiseert geen apps op deze tv. Google Play houdt Herald bij.\n\nVingerafdruk ADB-sleutel (MD5) · {fingerprint}",
+        "description": "Android kan de toetsen van Herald uitschakelen, bijvoorbeeld na een update. Met deze optie kan de reparatie Sneltoets staat uit ze opnieuw inschakelen via lokale ADB. Home Assistant installeert of actualiseert geen apps op deze tv. Google Play houdt Herald bij.\n\nVingerafdruk ADB-sleutel (MD5) · {fingerprint}",
         "data": {
           "adb_recovery_enabled": "Home Assistant toestaan de sneltoets via ADB weer in te schakelen",
           "adb_port": "TCP-poort voor ADB",

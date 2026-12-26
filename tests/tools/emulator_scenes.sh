@@ -17,7 +17,7 @@ mkdir -p "$out"
 touch "$out/herald-universal.apk" "$out/herald-remote-shortcut.apk"
 STUB
 chmod +x "$src/tools/build.sh"
-touch "$src/out/herald.apk" "$src/out/herald-remote-keys.apk"
+touch "$src/out/herald.apk" "$src/out/herald-remote-keys.apk" "$src/out/herald-play-remote-universal.apk"
 cat > "$tmp/bin/sudo" <<'STUB'
 #!/usr/bin/env bash
 shift 2                              # -n docker
@@ -80,13 +80,14 @@ def run(scenes=(), broken=None):
     exec(code, dict(space, ran=ran, broken=broken))
     return ran
 
-everything = [f"E{n:02}" for n in range(1, 33)]
+everything = [f"E{n:02}" for n in range(1, 34)]
 assert sorted(run()[:-1]) == everything and run()[-1] == 0, run()
 assert run(["E28"]) == ["E01", "E07", "E08", "E28", 0]
 assert run(["E05"]) == ["E01", "E05", 0]
 assert run(["E12", "E04"]) == ["E01", "E07", "E08", "E04", "E09", "E10", "E12", 0]
 assert run(["E30"]) == ["E01", "E07", "E08", "E09", "E10", "E12", "E30", 0]
 assert run(["E32"]) == ["E01", "E07", "E08", "E31", "E32", 0]
+assert run(["E33"]) == ["E01", "E07", "E08", "E33", 0]
 assert run(["E28"], broken="E07") == ["E01", "E07", 1]
 assert run(broken="E08") == ["E01", "E07", "E08", "E04", "E05", 1]
 PY

@@ -27,6 +27,33 @@ public final class KeyPolicy {
         }
     }
 
+    /**
+     * Finds the release of a held Back that Android passed on. Android waits 500 ms for an Accessibility service to answer
+     * about a key and then lets the key through. Opening the HUD can block the main thread longer than that. The release
+     * then goes to the HUD, before or after the service itself has seen it, and would close it. One Back per hold.
+     */
+    static final class PassedOnBack {
+        private long until;
+
+        /** A new press of Back. While the service keeps it, the only Back a window can get is its release. */
+        void down(boolean consumed, long now) { until = consumed ? now + RemoteKeys.PRESS_TIMEOUT_MS : 0; }
+
+        /**
+         * The service has seen the release. An answer after 400 ms may be too late (the wait starts after eventTime),
+         * and the input dispatcher keeps a key for up to 5 s until a window has the remote.
+         */
+        void up(long downTime, long eventTime, long now, long holdMs) {
+            until = until != 0 && eventTime - downTime >= holdMs && now - eventTime >= 400 ? now + 5000 : 0;
+        }
+
+        /** Whether the Back that a window got at {@code now} is that release. */
+        boolean take(long now) {
+            boolean passedOn = now < until;
+            until = 0;
+            return passedOn;
+        }
+    }
+
     /** Status name for a MonitorShortcut.MODES index; unknown indexes read as off (PLAN-20261209-reliability-pack T01). */
     public static String shortcutModeKey(int mode) {
         switch (mode) {
@@ -53,6 +80,29 @@ public final class KeyPolicy {
         for (String entry : enabledServices.split(":"))
             if (entry.equals(full) || entry.equals(brief)) return true;
         return false;
+    }
+
+    /**
+     * Whether Herald's own MonitorShortcut runs the remote buttons rather than the Herald Remote Keys add-on, so one
+     * press never runs twice. Declared outside Google Play it always does. A Play build declares it for everyone, so
+     * there it waits until the person turned it on, or until no add-on is left to keep the job
+     * (PLAN-20261226-play-remote-keys-rollout T10).
+     */
+    public static boolean builtinInCharge(boolean declared, boolean play, boolean builtinOn, boolean addonKeeps) {
+        return declared && (!play || builtinOn || !addonKeeps);
+    }
+
+    /**
+     * The add-on keeps the job while it is on. One that Android turned off, for example after an update, keeps it too
+     * until the built-in service has run once, so Home Assistant still offers to turn the add-on on again.
+     */
+    public static boolean addonKeeps(boolean installed, boolean on, boolean builtinUsed) {
+        return installed && (on || !builtinUsed);
+    }
+
+    /** On Google Play the built-in service does nothing before the person agreed to Herald's disclosure. */
+    public static boolean builtinDormant(boolean play, boolean consent) {
+        return play && !consent;
     }
 
     /**

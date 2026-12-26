@@ -2128,6 +2128,21 @@ async def exercise(hass, a, b, root):
             hass.config_entries.async_update_entry(entry, options=options_before_recovery)
             await hass.async_block_till_done()
 
+            # A Play TV that runs the buttons itself: same menu, and the note sends nobody to the add-on.
+            shortcut_before = b.flags.get("remote_shortcut")
+            b.flags["remote_shortcut"] = {"provider": "builtin", "enabled": False, "bound": False, "mode": "off",
+                                          "target": "monitor", "filtering": False, "keys": 0, "active": 0}
+            await box_rt.async_refresh()
+            own_menu = await submenu("tv_settings")
+            assert "adb_recovery" in own_menu["menu_options"] and "adb_updates" not in own_menu["menu_options"], own_menu
+            own_form = await manager.async_configure(own_menu["flow_id"], {"next_step_id": "tv_control"})
+            own_note = own_form["description_placeholders"]["edition_note"]
+            assert "Remote keys are built in" in own_note and "Herald Remote Keys" not in own_note, own_note
+            if shortcut_before is None:
+                b.flags.pop("remote_shortcut")
+            else:
+                b.flags["remote_shortcut"] = shortcut_before
+
             # Without the add-on a Play TV offers neither ADB updates nor ADB recovery.
             b.flags["remote_keys_v1"] = False
             await box_rt.async_refresh()
@@ -2136,7 +2151,8 @@ async def exercise(hass, a, b, root):
             assert "adb_recovery" not in bare_play_menu["menu_options"], bare_play_menu
             bare_play_form = await manager.async_configure(bare_play_menu["flow_id"], {"next_step_id": "tv_control"})
             bare_play_note = bare_play_form["description_placeholders"]["edition_note"]
-            assert "Google Play edition" in bare_play_note and "add-on" not in bare_play_note, bare_play_note
+            assert "install Herald Remote Keys from Google Play" in bare_play_note, bare_play_note
+            assert "APK" not in bare_play_note and "sideload" not in bare_play_note, bare_play_note
 
             # Standard: the note names the add-on only when the TV reports remote keys; never adb_recovery.
             b.flags["edition"] = "standard"

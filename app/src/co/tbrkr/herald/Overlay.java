@@ -225,6 +225,7 @@ final class Overlay implements CardBoard.Display {
     }
 
     private boolean handleChipBack() {
+        if (MonitorShortcut.passedOnBack()) return true;
         armedLocal = null;
         // A camera or card that has the remote gets Back itself.
         if (cards.hudCamera() != null) return false;

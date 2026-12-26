@@ -1121,6 +1121,30 @@ public final class PureTest {
         pass("remote shortcut status: mode names and the enabled-services match");
     }
 
+    /** PLAN-20261226-play-remote-keys-rollout T10: which app runs the remote buttons when both could. */
+    static void shortcutHandover() {
+        for (int bits = 0; bits < 8; bits++) {
+            boolean play = (bits & 4) != 0, on = (bits & 2) != 0, addon = (bits & 1) != 0;
+            eq(false, KeyPolicy.builtinInCharge(false, play, on, addon), "not declared " + bits);
+        }
+        for (int bits = 0; bits < 4; bits++)
+            eq(true, KeyPolicy.builtinInCharge(true, false, (bits & 2) != 0, (bits & 1) != 0), "Remote shortcut edition " + bits);
+        eq(false, KeyPolicy.builtinInCharge(true, true, false, true), "Play update: the add-on keeps the buttons");
+        eq(true, KeyPolicy.builtinInCharge(true, true, true, true), "Play, turned on: Herald takes over");
+        eq(true, KeyPolicy.builtinInCharge(true, true, true, false), "Play, turned on, no add-on");
+        eq(true, KeyPolicy.builtinInCharge(true, true, false, false), "Play without the add-on: Herald offers it");
+        eq(false, KeyPolicy.addonKeeps(false, false, false), "no add-on");
+        eq(false, KeyPolicy.addonKeeps(false, true, false), "uninstalled, setting left behind");
+        eq(true, KeyPolicy.addonKeeps(true, true, true), "on again after the built-in service");
+        eq(true, KeyPolicy.addonKeeps(true, true, false), "on");
+        eq(true, KeyPolicy.addonKeeps(true, false, false), "turned off by Android, built-in never used");
+        eq(false, KeyPolicy.addonKeeps(true, false, true), "off after a move to the built-in service");
+        eq(true, KeyPolicy.builtinDormant(true, false), "Play without consent");
+        eq(false, KeyPolicy.builtinDormant(true, true), "Play with consent");
+        eq(false, KeyPolicy.builtinDormant(false, false), "Remote shortcut edition needs no consent flag");
+        pass("remote shortcut handover: one app in charge, consent gate on Google Play");
+    }
+
     /** PLAN-20261215-remote-keys-addon T02: CardBoard.toggleHud opens or closes under one lock and keeps setHud(true)'s guards. */
     static void shortcutToggleHud() {
         Fake f = new Fake();
@@ -1240,6 +1264,32 @@ public final class PureTest {
     }
 
     /** PLAN-20261209-remote-key-triggers T09: synthesized volume steps for a held key. */
+    /** The release of a held Back that Android passes on after 500 ms must not close the HUD the hold has opened. */
+    static void passedOnBack() {
+        KeyPolicy.PassedOnBack back = new KeyPolicy.PassedOnBack();
+        check(!back.take(5000), "no press before it");
+        back.down(true, 1000);
+        check(back.take(2500), "the HUD gets the release before the service has seen it");
+        back.up(1000, 1900, 2510, 400);
+        check(!back.take(2600), "one Back per hold");
+        back.down(true, 1000);
+        back.up(1000, 1900, 2300, 400);
+        check(back.take(2700), "the service saw it 400 ms late, then the HUD gets it");
+        back.down(true, 1000);
+        back.up(1000, 1900, 2300, 400);
+        check(!back.take(7300), "5 s later it is a new Back");
+        back.down(true, 1000);
+        back.up(1000, 1900, 2299, 400);
+        check(!back.take(2400), "answered in time: Android passed nothing on");
+        back.down(true, 1000);
+        back.up(1000, 1399, 2400, 400);
+        check(!back.take(2500), "a short press opens nothing");
+        back.down(true, 1000);
+        back.up(1000, 1900, 2300, 400);
+        back.down(false, 2400);
+        check(!back.take(2500), "the next press belongs to the HUD");
+    }
+
     static void volumeRepeat() {
         eq(0L, KeyPolicy.volumeRepeat(1000, 1399, 400, 50, false), "before the repeat timeout");
         eq(1L, KeyPolicy.volumeRepeat(1000, 1400, 400, 50, false), "at the repeat timeout");
@@ -1839,11 +1889,13 @@ public final class PureTest {
         cameraTls();
         setupTests();
         shortcutStatus();
+        shortcutHandover();
         shortcutIntents();
         remoteBridgeContract();
         shortcutToggleHud();
         co.tbrkr.herald.remote.BridgeContractImportTest.run();
         volumeRepeat();
+        passedOnBack();
         remoteKeys();
         shortcutSwap();
         passiveOverlays();
@@ -2665,6 +2717,10 @@ public final class PureTest {
 
         companionClaim(kp, pubDer);
         licenseReplacement(kp, pubDer);
+
+        // The activation request names the TV and its platform, and Fire TV is told apart from Android TV.
+        eq("{\"device_id\":\"tv-1\",\"platform\":\"fire_tv\"}",
+                ProClient.startBody("tv-1", UsageReporter.detectPlatform(true, "Amazon")), "ProClient start body");
 
         // Verify ProClient start response validation (origin, poll_token, QR capacity).
         String dummyPoll = "a".repeat(24);

@@ -870,7 +870,7 @@
       "adb_recovery": {
         "title": "Remote shortcut recovery (ADB)",
         "submit": "Save settings",
-        "description": "Android can turn off the Herald Remote Keys add-on, for example after an update. With this on, the Remote shortcut is off repair can turn it back on over local ADB. Home Assistant never installs or updates apps on this TV. Google Play keeps Herald up to date.\n\nADB key fingerprint (MD5) · {fingerprint}",
+        "description": "Android can turn off Herald's remote buttons, for example after an update. With this on, the Remote shortcut is off repair can turn them back on over local ADB. Home Assistant never installs or updates apps on this TV. Google Play keeps Herald up to date.\n\nADB key fingerprint (MD5) · {fingerprint}",
         "data": {
           "adb_recovery_enabled": "Allow Home Assistant to turn the remote shortcut back on over ADB",
           "adb_port": "ADB TCP port",

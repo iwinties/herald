@@ -14,6 +14,7 @@ apk=herald-$version.apk
 shortcut=herald-$version-remote-shortcut.apk
 remote_keys=herald-$version-remote-keys.apk
 aab=herald-$version.aab
+play_remote_aab=herald-$version-play-remote.aab
 remote_keys_aab=herald-$version-remote-keys.aab
 manifest=out/herald-$version.release.json
 tv_dir=out/herald-$version-tv
@@ -90,7 +91,7 @@ if [[ $1 == build ]]; then
     installer_macos=herald-tizen-installer-${installer_version}-osx-arm64
     installer_windows=herald-tizen-installer-${installer_version}-win-x64.exe
     files=("$apk" "$shortcut" "$remote_keys" "$apk.sha256" "$shortcut.sha256" "$remote_keys.sha256"
-        "$aab" "$remote_keys_aab")
+        "$aab" "$play_remote_aab" "$remote_keys_aab")
     for file in "${files[@]}" "${manifest#out/}" "${tv_dir#out/}"; do
         [[ ! -e out/$file ]] || die "candidate already exists: $file"
     done
@@ -101,6 +102,7 @@ if [[ $1 == build ]]; then
     bash tizen/installer/build.sh --release-binaries
     mkdir "$stage/tv"
     cp out/herald.aab "$stage/$aab"
+    cp out/herald-play-remote.aab "$stage/$play_remote_aab"
     cp out/herald.apk "$stage/$apk"
     cp out/herald-remote-shortcut.apk "$stage/$shortcut"
     cp out/herald-remote-keys.apk "$stage/$remote_keys"
@@ -120,7 +122,7 @@ if [[ $1 == build ]]; then
         write_sidecar "$(digest "$stage/tv/$file")" "$file" > "$stage/tv/$file.sha256"
     done
     code=$(version_code "$stage/$apk" "$herald_package")
-    for file in "$shortcut" "$aab"; do
+    for file in "$shortcut" "$aab" "$play_remote_aab"; do
         [[ $(version_code "$stage/$file" "$herald_package") == "$code" ]] || die "version mismatch: $file"
     done
     for file in "$remote_keys" "$remote_keys_aab"; do
@@ -131,6 +133,9 @@ if [[ $1 == build ]]; then
     keys_hash=$(digest "$stage/$remote_keys")
     [[ $apk_hash != "$shortcut_hash" && $apk_hash != "$keys_hash" && $shortcut_hash != "$keys_hash" ]] \
         || die "identical APK editions"
+    aab_hash=$(digest "$stage/$aab")
+    play_remote_hash=$(digest "$stage/$play_remote_aab")
+    [[ $aab_hash != "$play_remote_hash" ]] || die "identical Google Play bundles"
     webos_ipk_hash=$(digest "$stage/tv/$webos_ipk")
     webos_store_ipk_hash=$(digest "$stage/tv/$webos_store_ipk")
     [[ $webos_ipk_hash != "$webos_store_ipk_hash" ]] || die "identical webOS IPK profiles"
@@ -146,7 +151,8 @@ if [[ $1 == build ]]; then
         --argjson version_code "$code" \
         --arg apk_sha256 "$apk_hash" --arg remote_shortcut_apk_sha256 "$shortcut_hash" \
         --arg remote_keys_apk_sha256 "$keys_hash" \
-        --arg cert_sha256 "$release_cert" --arg aab_sha256 "$(digest "$stage/$aab")" \
+        --arg cert_sha256 "$release_cert" --arg aab_sha256 "$aab_hash" \
+        --arg play_remote_aab_sha256 "$play_remote_hash" \
         --arg remote_keys_aab_sha256 "$(digest "$stage/$remote_keys_aab")" \
         --arg webos_version "$webos_version" --arg webos_ipk "$webos_ipk" \
         --arg webos_ipk_sha256 "$webos_ipk_hash" --arg webos_store_ipk_sha256 "$webos_store_ipk_hash" \
@@ -174,6 +180,9 @@ fi
 # Herald Remote Keys digests. A record carrying either digest needs both, whatever its version.
 keys_optional=false
 if [[ $1 == verify ]] && at_most 0 9 0; then keys_optional=true; fi
+# Releases from before the second Google Play bundle (0.13.x and older) have no digest for it.
+play_remote_optional=false
+if at_most 0 13 999; then play_remote_optional=true; fi
 # Only verifying a release from before smart-TV packaging (0.9.4 and older) accepts a record
 # without webOS and Tizen receiver digests. Any partial set is rejected regardless of version.
 tv_optional=false
@@ -183,6 +192,7 @@ installers_optional=false
 if [[ $1 == verify ]] && at_most 0 9 4; then installers_optional=true; fi
 jq -e --arg version "$version" --arg signer "$release_cert" --arg herald_pkg "$herald_package" \
     --argjson legacy "$legacy" --argjson keys_optional "$keys_optional" --argjson tv_optional "$tv_optional" \
+    --argjson play_remote_optional "$play_remote_optional" \
     --argjson installers_optional "$installers_optional" '
     def hex($n): type == "string" and test("^[0-9a-f]{"+($n|tostring)+"}$");
     def semver: type == "string" and test("^[0-9]+\\.[0-9]+\\.[0-9]+$");
@@ -202,6 +212,9 @@ jq -e --arg version "$version" --arg signer "$release_cert" --arg herald_pkg "$h
       else (.remote_keys_apk_sha256|hex(64)) and (.remote_keys_aab_sha256|hex(64))
         and .remote_keys_apk_sha256 != .apk_sha256 and .remote_keys_apk_sha256 != .remote_shortcut_apk_sha256
         and .remote_keys_aab_sha256 != .aab_sha256 end)
+    and (if $play_remote_optional and (has("play_remote_aab_sha256") | not) then true
+      else (.play_remote_aab_sha256|hex(64)) and .play_remote_aab_sha256 != .aab_sha256
+        and .play_remote_aab_sha256 != .remote_keys_aab_sha256 end)
     and (if $tv_optional and (has_any_tv | not) then true
       else (.webos_version|semver)
         and .webos_ipk == ($herald_pkg + "_" + .webos_version + "_all.ipk")

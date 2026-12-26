@@ -180,6 +180,11 @@
     <string name="pro_sharing">Home Assistant deli Pro z drugimi seznanjenimi televizorji.</string>
     <string name="pro_offline">Brez naročnine. Home Assistant deli Pro z drugimi seznanjenimi televizorji.</string>
     <string name="pro_keys">Tipke daljinskega upravljalnika tudi z različico Pro potrebujejo dodatek Herald Remote Keys ali paket APK Remote shortcut.</string>
+    <string name="remote_keys_play">Prenesi Herald Remote Keys iz trgovine Google Play</string>
+    <string name="remote_keys_need">Za tipke daljinskega upravljalnika potrebujete brezplačno aplikacijo Herald Remote Keys. Namestite jo na ta televizor in jo enkrat odprite, da jo vklopite.</string>
+    <string name="remote_keys_move">Uporabljaj tipke brez dodatka</string>
+    <string name="remote_keys_move_help">Herald to zdaj zmore sam. Vaše tipke ostanejo. Po vklopu lahko odstranite Herald Remote Keys.</string>
+    <string name="remote_keys_no_store">Na tem televizorju v trgovini Google Play poiščite Herald Remote Keys.</string>
     <string name="pro_qr_help">Skenirajte kodo QR za Supporter (19,99 $ · televizor in mobilna naprava), TV Pro (5,99 $) ali obstoječi ključ.</string>
     <string name="pro_activating">Aktiviranje različice Herald Pro …</string>
     <string name="pro_active">Herald Pro je aktiven.</string>

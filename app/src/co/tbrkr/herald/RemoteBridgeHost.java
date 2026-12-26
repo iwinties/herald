@@ -79,6 +79,16 @@ final class RemoteBridgeHost {
         }
     }
 
+    /** The add-on's service is on in Android's Accessibility settings. An unreadable setting counts as off. */
+    static boolean addonTurnedOn(Context c) {
+        try {
+            return KeyPolicy.shortcutListed(android.provider.Settings.Secure.getString(c.getContentResolver(),
+                    android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES), ADDON_PACKAGE, "RemoteKeysService");
+        } catch (RuntimeException unreadable) {
+            return false;
+        }
+    }
+
     /** True only for co.tbrkr.herald.remote's own UID, signed with Herald's key. */
     static boolean verifyPeerUid(Context c, int uid) {
         if (uid < 0) return false;
@@ -108,13 +118,7 @@ final class RemoteBridgeHost {
 
     /** The remote_shortcut object in /v1/status when the add-on provides the shortcut. */
     static Map<String, Object> status(Context c) {
-        boolean enabled;
-        try {
-            enabled = KeyPolicy.shortcutListed(android.provider.Settings.Secure.getString(c.getContentResolver(),
-                    android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES), ADDON_PACKAGE, "RemoteKeysService");
-        } catch (RuntimeException unreadable) {
-            enabled = false;
-        }
+        boolean enabled = addonTurnedOn(c);
         boolean bound, filters;
         String reason;
         synchronized (LOCK) {
@@ -274,7 +278,7 @@ final class RemoteBridgeHost {
             if (!sameSession(sid)) return; // MSG_BYE, death or unbind while this waited: nobody to answer.
             boolean took = false;
             HeraldService service = HeraldService.instance();
-            if (service != null && !RemoteShortcutHost.builtinDeclared(app) && !RemoteShortcutHost.paused(app)
+            if (service != null && !RemoteShortcutHost.builtinInCharge(app) && !RemoteShortcutHost.paused(app)
                     && configCurrent(app, service, sid, gen)
                     && RemoteShortcutHost.mode(app) != 0 && targetHud == RemoteShortcutHost.targetsHud(app)
                     && SystemClock.elapsedRealtime() < deadline) {
@@ -307,7 +311,7 @@ final class RemoteBridgeHost {
         MAIN.post(() -> {
             if (!sameSession(sid)) return;
             HeraldService service = HeraldService.instance();
-            if (service == null || RemoteShortcutHost.builtinDeclared(app) || RemoteShortcutHost.paused(app)) return;
+            if (service == null || RemoteShortcutHost.builtinInCharge(app) || RemoteShortcutHost.paused(app)) return;
             if (gen == 0 || gen != configGen || lastConfigDigest == null) return;
             HeraldService.RemoteKeySet set = service.remoteKeySet();
             if (rev != set.revision) return;
@@ -459,7 +463,7 @@ final class RemoteBridgeHost {
 
     /** Main thread. */
     private static ConfigSnapshot configSnapshot(Context c, HeraldService service, long sid) {
-        boolean builtin = RemoteShortcutHost.builtinDeclared(c);
+        boolean builtin = RemoteShortcutHost.builtinInCharge(c);
         boolean active = !builtin && service != null;
         String reason = builtin ? REASON_BUILTIN_ACTIVE : service == null ? REASON_STOPPED : REASON_NONE;
         // Older peers ignore KEY_PAUSED. Leave no keys, mode or target for them to act on.

@@ -6,16 +6,18 @@ import java.util.concurrent.CompletableFuture;
 
 /**
  * One entry point for the remote shortcut, learned keys and Home/Back, whichever app provides
- * them: "builtin" (MonitorShortcut, the Remote shortcut edition) or "addon" (the Herald Remote Keys
- * app, co.tbrkr.herald.remote, over RemoteBridgeHost). The built-in shortcut always wins, so a key
- * never fires twice. Owns the shortcut preferences, which work with either provider.
- * PLAN-20261215-remote-keys-addon T03.
+ * them: "builtin" (Herald's own MonitorShortcut) or "addon" (the Herald Remote Keys app,
+ * co.tbrkr.herald.remote, over RemoteBridgeHost). Only one is in charge at a time, so a key never
+ * fires twice: in the Remote shortcut edition always the built-in one, on Google Play the add-on
+ * until someone turned the built-in one on (KeyPolicy.builtinInCharge). Owns the shortcut
+ * preferences, which work with either provider.
+ * PLAN-20261215-remote-keys-addon T03, PLAN-20261226-play-remote-keys-rollout T10.
  */
 final class RemoteShortcutHost {
     static final String[] MODES = MonitorShortcut.MODES;
     private static final String PREFS = "monitor_shortcut";
-    /** The manifest cannot change while this process runs, so the built-in check is read once. */
-    private static volatile Boolean builtin;
+    /** The manifest cannot change while this process runs, so these two are read once. */
+    private static volatile Boolean builtin, play;
 
     private RemoteShortcutHost() {}
 
@@ -25,9 +27,23 @@ final class RemoteShortcutHost {
         return known;
     }
 
+    static boolean playBuild(Context c) {
+        Boolean known = play;
+        if (known == null) play = known = "play".equals(HeraldService.detectEdition(c));
+        return known;
+    }
+
+    /** Herald's own service runs the buttons; the add-on, if there is one, stays idle. */
+    static boolean builtinInCharge(Context c) {
+        boolean declared = builtinDeclared(c), onPlay = declared && playBuild(c);
+        boolean on = onPlay && MonitorShortcut.turnedOn(c);
+        return KeyPolicy.builtinInCharge(declared, onPlay, on, onPlay && !on && KeyPolicy.addonKeeps(
+                RemoteBridgeHost.isAddonInstalled(c), RemoteBridgeHost.addonTurnedOn(c), MonitorShortcut.used(c)));
+    }
+
     /** "builtin", "addon", or null when this TV has neither. */
     static String provider(Context c) {
-        if (builtinDeclared(c)) return "builtin";
+        if (builtinInCharge(c)) return "builtin";
         return RemoteBridgeHost.isAddonInstalled(c) ? "addon" : null;
     }
 

@@ -870,7 +870,7 @@
       "adb_recovery": {
         "title": "Восстановление быстрого доступа с пульта (ADB)",
         "submit": "Сохранить настройки",
-        "description": "После обновления Android может отключить Herald Remote Keys. Разрешите исправлению снова включать дополнение через локальный ADB. Home Assistant не устанавливает и не обновляет приложения на этом ТВ. Herald обновляется через Google Play.\n\nОтпечаток ключа ADB (MD5) · {fingerprint}",
+        "description": "После обновления Android может отключить кнопки пульта Herald. Разрешите исправлению снова включать их через локальный ADB. Home Assistant не устанавливает и не обновляет приложения на этом ТВ. Herald обновляется через Google Play.\n\nОтпечаток ключа ADB (MD5) · {fingerprint}",
         "data": {
           "adb_recovery_enabled": "Разрешить Home Assistant восстанавливать быстрый доступ через ADB",
           "adb_port": "TCP-порт ADB",

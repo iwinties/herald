@@ -179,9 +179,13 @@ if [[ $cmd == checks ]]; then
     if ((${#scenes[@]})); then
         printf '**Partial run: only %s and the scenes they need. This is not a full check.**\n\n' "${scenes[*]}" >> "$evidence"
     fi
-    # E31 and E32 install the Herald Remote Keys add-on from the same out/ (PLAN-20261215-remote-keys-addon T07).
-    printf 'Herald Remote Keys add-on APK SHA-256 (out/herald-remote-keys.apk, installed by E31 and E32): %s\n\n' \
+    # E31 to E33 install the Herald Remote Keys add-on from the same out/ (PLAN-20261215-remote-keys-addon T07).
+    printf 'Herald Remote Keys add-on APK SHA-256 (out/herald-remote-keys.apk, installed by E31, E32 and E33): %s\n\n' \
         "$(sha256sum "$root/out/herald-remote-keys.apk" | cut -d' ' -f1)" >> "$evidence"
+    if ((${#scenes[@]} == 0)) || [[ " ${scenes[*]-} " == *' E33 '* ]]; then
+        printf 'Play edition with remote buttons APK SHA-256 (out/herald-play-remote-universal.apk, installed by E33): %s\n\n' \
+            "$(sha256sum "$root/out/herald-play-remote-universal.apk" | cut -d' ' -f1)" >> "$evidence"
+    fi
     printf '## Readings\n\n' >> "$evidence"
 fi
 pro=
@@ -257,6 +261,8 @@ for renderer in ${HERALD_EMU_RENDERER:-swiftshader_indirect guest}; do
     inside adb start-server
 done
 $booted || { echo 'Neither renderer booted within its deadline' >&2; exit 1; }
+# On a loaded host adb can drop the device to "offline" right after the boot reading.
+inside timeout 60 adb -s "$serial" wait-for-device
 inside adb -s "$serial" forward tcp:7979 tcp:7979
 printf 'Emulator %s, TV image %s, renderer %s\n' "$emu_revision" "$tv_revision" "$renderer" >&2
 if [[ $cmd == start ]]; then
@@ -276,7 +282,7 @@ if [[ -n $pro ]]; then
     d cp "$pro/src/out/herald-remote-shortcut.apk" "$cid:/tmp/herald-pro-remote-shortcut.apk"
     d cp "$pro/token" "$cid:/tmp/herald-pro-token"
 fi
-# E31 and E32 read each bound Accessibility service's live flags with this probe (tools/emulator/A11yFlags.java),
+# E31 to E33 read each bound Accessibility service's live flags with this probe (tools/emulator/A11yFlags.java),
 # compiled here against android.jar and run on the guest with app_process; it never enters a Herald build.
 d cp "$root/tools/emulator/A11yFlags.java" "$cid:/tmp/A11yFlags.java"
 inside sh -c 'set -e
@@ -861,10 +867,11 @@ def chip_navigation():
         key("DPAD_CENTER")
         key("DPAD_RIGHT")
         key("DPAD_CENTER")
-        key("DPAD_DOWN")
+        key("DPAD_DOWN")  # Nothing lies below the chip: it keeps the focus.
+        key("DPAD_LEFT")
         key("DPAD_CENTER")
-        require(presses() == [ids[0],ids[1],ids[0]], "wrong chip after direction change")
-        key("DPAD_UP")
+        require(presses() == [ids[0],ids[1],ids[0]], f"wrong chip after direction change: {presses()}")
+        key("DPAD_UP")  # Nothing lies above either: Close HUD takes the focus back.
         restored = close_face()
         for label, face in (("focused", focused), ("idle", idle), ("restored", restored)):
             face.save(f"/tmp/herald-e16-{label}.png")
@@ -909,8 +916,8 @@ def chip_navigation():
         request("settings","PUT",{"display":{"hud_close_visibility":display["hud_close_visibility"]}})
 
 def chip_monitor_sides():
-    # A top-right HUD monitor and top-left reminders: Left and Right leave the monitor buttons
-    # for the chips and loop back, without pressing Expand or Dismiss.
+    # A top-right HUD monitor and top-left reminders: arrows go to the nearest chip or button and stop at the
+    # edge (HudNav), without pressing Expand or Dismiss.
     monitor = "sides-monitor"
     ids = ["sides-washer", "sides-dogs"]
     display = request("settings")["display"]
@@ -930,25 +937,27 @@ def chip_monitor_sides():
         left, right = [row["id"] for row in request("chips")["chips"] if row["id"] in ids]
         request("hud","PUT",{"open":True})
         time.sleep(2)
-        key("DPAD_DOWN")    # picture -> Expand
-        key("DPAD_LEFT")    # Expand -> nearest chip on the left
+        key("DPAD_CENTER")  # A camera that opens with the HUD leaves the focus on the first chip with a button.
+        require(presses() == [left], f"the HUD did not start on the first chip: {presses()}")
+        key("DPAD_RIGHT")   # -> the chip next to the camera
+        key("DPAD_RIGHT")   # -> Expand
+        key("DPAD_RIGHT")   # -> Dismiss
+        key("DPAD_RIGHT")   # nothing to the right: Dismiss keeps the focus
+        key("DPAD_LEFT")    # -> Expand
+        key("DPAD_LEFT")    # -> the nearest chip, also the last one used
         key("DPAD_CENTER")
-        require(presses() == [right], f"Left from Expand did not select the nearest chip: {presses()}")
-        key("DPAD_RIGHT")   # last chip -> back to Expand
-        key("DPAD_RIGHT")   # Expand -> Dismiss
-        key("DPAD_RIGHT")   # Dismiss, nothing to the right -> wraps to the leftmost chip
+        require(presses() == [left, right], f"Left from Expand did not select the nearest chip: {presses()}")
+        key("DPAD_LEFT")    # -> the first chip
+        key("DPAD_LEFT")    # the passive chip takes no focus: the first chip keeps it
         key("DPAD_CENTER")
-        require(presses() == [right, left], f"Right from Dismiss did not wrap to the first chip: {presses()}")
-        key("DPAD_LEFT")    # first chip -> back to Dismiss
-        key("DPAD_LEFT")    # Dismiss -> Expand
-        key("DPAD_LEFT")    # Expand -> nearest chip on the left
-        key("DPAD_CENTER")
-        require(presses() == [right, left, right], f"chips did not loop back through the monitor: {presses()}")
+        require(presses() == [left, right, left], f"Left did not end on the first chip: {presses()}")
+        key("DPAD_RIGHT")
+        key("DPAD_RIGHT")   # -> Expand again
         labels = [node.get("text","") for node in ui().iter("node")]
         require(any("Expand" in label for label in labels) and not any("Minimize" in label for label in labels),
                 "a sideways press expanded the monitor")
         require(request("cards/"+monitor)["focused"] and request("hud")["open"], "monitor lost the remote or the HUD closed")
-        return "Left from Expand, Right wrapping past Dismiss and both returns pressed only chips; monitor stayed minimized"
+        return "HUD starts on the first chip, arrows reach Expand and Dismiss and return to the nearest chip, both edges keep the focus; monitor stayed minimized"
     finally:
         request("hud","PUT",{"open":False})
         request("cards/"+monitor,"DELETE")
@@ -2949,8 +2958,9 @@ def agree_in_setup():
 
 def overlay_focused():
     # CardBoard reports a monitor focused before Android moves input focus to the overlay window; a Back sent in
-    # between reaches the app underneath.
-    return re.search(r"mCurrentFocus=Window\{\w+ u0 " + re.escape(pkg) + r"\}", shell("dumpsys", "window")) is not None
+    # between reaches the app underneath. Asks the input dispatcher, which decides where a key goes: WindowManager's
+    # mCurrentFocus can name the overlay earlier.
+    return re.search(r"FocusedWindows:\s+displayId=0, name='\w+ " + re.escape(pkg) + r"'", shell("dumpsys", "input")) is not None
 
 def focus_card(ident, seconds):
     until(lambda: card_focused(ident), seconds, f"{ident} did not take focus")
@@ -3104,8 +3114,15 @@ def addon_free():
         for path, method, body in (("remote_keys", "GET", None), ("remote_keys/learn", "POST", {})):
             code, reply = call(path, method, body)
             require(code == 404 and reply.get("error") == "not available", f"{method} /v1/{path} HTTP {code}")
+        # The Remote page offers the add-on on Google Play. OK is not pressed: the emulator's Play Store has no account.
+        goto_section("Remote")
+        offered = [n.get("text") or (n.get("content-desc") or "").split(", ")[0] for n in ui().iter("node")
+                   if n.get("package") == pkg]
+        require("Get Herald Remote Keys on Google Play" in offered, "the Remote page does not offer the add-on on Google Play")
+        key("HOME")
         notes.append("Play without the add-on: edition play, no remote_keys_v1/remote_shortcut, "
-                     "navigation_supported false, /v1/remote_keys and /learn 404")
+                     "navigation_supported false, /v1/remote_keys and /learn 404, Remote page offers "
+                     "Herald Remote Keys on Google Play")
 
         # 3. ShortcutActivity with a populated HUD, a parked monitor and no Accessibility service at all: every
         #    service on the guest is turned off (finally restores them), and the setting, AccessibilityManager, the
@@ -3495,6 +3512,200 @@ def addon_pro():
         accessibility_restore(saved)
         uninstall(ADDON)
 
+# PLAN-20261226-play-remote-keys-rollout T12: the Google Play edition with Herald's own remote buttons
+# (herald-play-remote, the play AAB plus tools/shortcut-service.xml), with and without the add-on. Herald Free.
+PLAY_REMOTE = "/apk/herald-play-remote-universal.apk"
+MOVE_ROW = "Use remote buttons without the add-on"
+
+def remote_row(label):
+    """Herald Settings → Remote with the row that starts with label focused."""
+    goto_section("Remote")
+    key("DPAD_RIGHT")
+    for step in range(20):
+        if focused().startswith(label):
+            return
+        require(step < 19, f"Remote row {label!r} not reached")
+        key("DPAD_DOWN")
+
+def herald_disclosure(agree):
+    """Answers Herald's own Accessibility disclosure, which must open with "No, thanks" focused, with the D-pad."""
+    until(lambda: focused() == "No, thanks", 5, "Herald's disclosure did not open with 'No, thanks' focused")
+    if agree:
+        key("DPAD_RIGHT")
+        require(focused() == "Agree & open settings", "Right did not focus 'Agree & open settings'")
+        # focused() is a uiautomator dump, which unbinds every Accessibility service for about 2 s.
+        listed = shell("settings", "get", "secure", "enabled_accessibility_services").split(":")
+        if BUILTIN_SERVICE in listed:
+            until(lambda: BUILTIN_ID in a11y_flags(), 10, "Android did not bind MonitorShortcut again")
+    key("DPAD_CENTER")
+
+def hold_back(label):
+    """Hold Back with a parked monitor: a short press goes back exactly once, a hold focuses the monitor only."""
+    settings_category_editor()
+    addon_settled(f"filtering for Hold Back ({label})", filtering=True)
+    remote_session(remote_press("KEY_BACK"))
+    time.sleep(1.0)
+    found = focused()
+    require(found == "General", f"{label}: one short Back left {found!r} focused")
+    addon_settled(f"filtering again ({label})", filtering=True)
+    remote_session(remote_press("KEY_BACK", 1500))
+    focus_card("e33-cam", 3)
+    time.sleep(1.0)
+    key("BACK")
+    until(lambda: not card_focused("e33-cam"), 3, f"{label}: Back did not park the monitor again")
+    found = focused()
+    require(found == "General", f"{label}: Hold Back also went back in Settings ({found!r} focused)")
+    key("HOME")
+    addon_settled(f"filtering on the home screen ({label})", filtering=True)
+
+def play_builtin():
+    notes = []
+    saved = accessibility_saved()
+    others = accessibility_others(saved)
+    server = None
+    def shortcut():
+        return request("status").get("remote_shortcut") or {}
+    try:
+        # 1. Google Play updates a TV whose add-on runs the buttons: nothing may change for its owner.
+        set_services(others)
+        uninstall(ADDON)
+        uninstall(pkg)
+        install_apk("/apk/herald-universal.apk", "-g")
+        install_apk("/apk/herald-remote-keys.apk")
+        fresh_pairing()
+        set_services(others + [ADDON_SERVICE])
+        until(addon_bound_by_android, 10, "Android did not bind RemoteKeysService")
+        agree_in_setup()
+        install_apk(PLAY_REMOTE, "-r")
+        wait_info()
+        status = shortcut_wait(lambda r: r.get("provider") == "addon" and r.get("enabled") is True
+                               and r.get("bound") is True, 15, "the add-on, bound again after the update")
+        require(status.get("edition") == "play" and status["remote_shortcut"].get("mode") == "hold_back",
+                f"after the update: edition {status.get('edition')}, {status['remote_shortcut']}")
+        server, url = solid_mjpeg()
+        park_monitor("e33-cam", url)
+        hold_back("add-on after the update")
+        flags = filter_flag(ADDON_ID, True)
+        require(BUILTIN_ID not in flags, f"MonitorShortcut is bound although nobody turned it on ({flags})")
+        open_setup("Remote Keys is on")
+        # Android turns the add-on off, for example after an update: Home Assistant must still see it as the one in use.
+        set_services(others)
+        found = shortcut_wait(lambda r: r.get("enabled") is False and r.get("bound") is False, 5, "off")["remote_shortcut"]
+        require(found.get("provider") == "addon" and found.get("mode") == "hold_back", f"add-on turned off: {found}")
+        set_services(others + [ADDON_SERVICE])
+        shortcut_wait(lambda r: r.get("provider") == "addon" and r.get("bound") is True, 10, "the add-on on again")
+        notes.append("Play update with a working add-on: provider addon, bound, Hold Back works (short press back once, "
+                     "hold focuses the parked monitor), MonitorShortcut not bound, Setup 'Remote Keys is on'; add-on "
+                     "turned off: still provider addon, mode hold_back")
+
+        # 2. Handover on request, and back.
+        remote_row(MOVE_ROW)
+        Path("/tmp/herald-e33-move.png").write_bytes(screenshot()[0])
+        key("DPAD_CENTER")
+        herald_disclosure(agree=False)
+        until(lambda: focused().startswith(MOVE_ROW), 5, "No, thanks did not return to the Remote page")
+        key("DPAD_CENTER")
+        herald_disclosure(agree=True)
+        until(lambda: not resumed(), 5, "Agree did not leave Herald for Android's Accessibility settings")
+        key("BACK")  # Android's page opened in Herald's task: after Home, opening Herald would show that page again.
+        until(resumed, 5, "Back did not return from Android's Accessibility settings to Herald")
+        key("HOME")
+        found = shortcut_wait(lambda r: r.get("bound") is True, 10, "bound with consent only")["remote_shortcut"]
+        require(found.get("provider") == "addon", f"consent alone moved the buttons: {found}")
+        set_services(others + [ADDON_SERVICE, BUILTIN_SERVICE])
+        shortcut_wait(lambda r: r.get("provider") == "builtin" and r.get("enabled") is True and r.get("bound") is True
+                      and r.get("filtering") is True, 10, "the built-in service, filtering")
+        both = filter_flag(ADDON_ID, False)
+        require(both.get(BUILTIN_ID) is True, f"MonitorShortcut does not filter keys ({both})")
+        hold_back("built-in with both services on")
+        open_setup("Herald's own shortcut is in charge")
+        key("HOME")
+        set_services(others + [ADDON_SERVICE])
+        started = time.monotonic()
+        shortcut_wait(lambda r: r.get("provider") == "addon" and r.get("bound") is True and r.get("filtering") is True,
+                      5, "the add-on after the built-in service was turned off")
+        took = time.monotonic() - started
+        filter_flag(ADDON_ID, True)
+        hold_back("add-on again")
+        notes.append(f"'{MOVE_ROW}' opens Herald's disclosure on 'No, thanks'; No, thanks changes nothing; Agree opens "
+                     "Android's settings and leaves the add-on in charge until MonitorShortcut is on; then provider "
+                     "builtin, only MonitorShortcut filters, each press once, Setup 'Herald's own shortcut is in "
+                     f"charge'; MonitorShortcut off: the add-on filters again {took:.1f} s later")
+
+        # 3. A new TV without the add-on: nothing is reported as in use, and nothing runs without consent.
+        set_services(others)
+        uninstall(ADDON)
+        uninstall(pkg)
+        install_apk(PLAY_REMOTE, "-g")
+        fresh_pairing()
+        status = request("status")
+        found = status.get("remote_shortcut") or {}
+        want = {"provider": "builtin", "mode": "off", "active": 0, "enabled": False, "bound": False, "filtering": False}
+        require(status.get("edition") == "play" and all(found.get(k) == v for k, v in want.items()),
+                f"new TV: edition {status.get('edition')}, {found}")
+        park_monitor("e33-cam", url)
+        set_services(others + [BUILTIN_SERVICE])
+        shortcut_wait(lambda r: r.get("enabled") is True, 5, "enabled over ADB")
+        until(lambda: BUILTIN_ID in a11y_flags(), 10, "Android did not bind MonitorShortcut")
+        for _ in range(6):
+            found = shortcut()
+            require(found.get("bound") is False and found.get("filtering") is False and found.get("mode") == "off",
+                    f"MonitorShortcut acts without consent: {found}")
+            require(a11y_flags().get(BUILTIN_ID) is False and not input_filter_enabled(), "a key filter without consent")
+            time.sleep(0.5)
+        settings_category_editor()
+        remote_session(remote_press("KEY_BACK"))
+        time.sleep(1.0)
+        require(focused() == "General", "Back did not pass through a service without consent")
+        notes.append("new TV without the add-on: provider builtin, mode off, active 0, off; MonitorShortcut on over ADB "
+                     "without consent: Android binds it, bound false, no key filter for 3 s, Back passes through")
+
+        # 4. The disclosure on that TV: declining keeps it dormant, agreeing starts the service Android already runs.
+        remote_row("Remote shortcut")
+        key("DPAD_CENTER")
+        until(lambda: focused() == "No, thanks", 5, "Herald's disclosure did not open")
+        Path("/tmp/herald-e33-disclosure.png").write_bytes(screenshot()[0])
+        herald_disclosure(agree=False)
+        until(lambda: focused().startswith("Remote shortcut"), 5, "No, thanks did not return to the Remote page")
+        require(resumed(), "No, thanks left Herald's settings")
+        until(lambda: BUILTIN_ID in a11y_flags(), 10, "Android did not bind MonitorShortcut again")
+        found = shortcut()
+        require(found.get("bound") is False and found.get("mode") == "off", f"after No, thanks: {found}")
+        listed = shell("settings", "get", "secure", "enabled_accessibility_services")
+        key("DPAD_CENTER")
+        herald_disclosure(agree=True)
+        shortcut_wait(lambda r: r.get("provider") == "builtin" and r.get("bound") is True and r.get("mode") == "hold_back"
+                      and r.get("filtering") is True, 5, "the built-in service after Agree")
+        require(resumed(), "Agree opened Android's settings although the service is already on")
+        require(shell("settings", "get", "secure", "enabled_accessibility_services") == listed,
+                "enabled_accessibility_services changed during consent")
+        hold_back("built-in after Agree")
+        set_services(others)
+        found = shortcut_wait(lambda r: r.get("bound") is False, 5, "off after use")["remote_shortcut"]
+        require(found.get("provider") == "builtin" and found.get("mode") == "hold_back", f"turned off after use: {found}")
+        notes.append("disclosure with the D-pad: No, thanks returns to the Remote page and stores nothing; Agree starts "
+                     "the running service in place, Hold Back works; turned off after use: mode hold_back, so Home "
+                     "Assistant can offer to turn it on")
+
+        # 5. Nothing else came with the service.
+        package = shell("dumpsys", "package", pkg)
+        extra = [name for name in ("PACKAGE_USAGE_STATS", "READ_TV_LISTINGS", "QUERY_ALL_PACKAGES", "REQUEST_INSTALL_PACKAGES",
+                                   "TvStateNotificationListener", "BIND_NOTIFICATION_LISTENER_SERVICE") if name in package]
+        require(not extra, f"the Play package declares {extra}")
+        crashes = shell("logcat", "-d", "-b", "crash")
+        require(f"Process: {ADDON}," not in crashes and f"Process: {pkg}," not in crashes, "a Herald crash was logged")
+        notes.append("no usage access, TV listings, package query, install or notification listener in the package; no crash")
+        return "; ".join(notes)
+    finally:
+        if server is not None:
+            server.shutdown()
+        try:
+            call("cards/e33-cam", "DELETE")
+        except Exception:
+            pass
+        accessibility_restore(saved)
+        uninstall(ADDON)
+
 failures = []
 def check(k, fn):
     try:
@@ -3549,6 +3760,7 @@ SCENES = [
     ("E30", "E12", play_billing),  # E12 installs the Play edition
     ("E31", "E08", addon_free),
     ("E32", "E31", addon_pro),
+    ("E33", "E08", play_builtin),  # Installs its own Herald and add-on
 ]
 needs = {k: ready for k, ready, _ in SCENES}
 chosen = set()
@@ -3576,7 +3788,7 @@ for label in focused idle restored; do
         inside cat "/tmp/herald-e16-$label.png" > "$root/out/e16-close-$label.png"
     fi
 done
-for shot in e20-camera-icons e21-camera-title e23-camera-fallback e28-focus-large e31-addon-setup; do
+for shot in e20-camera-icons e21-camera-title e23-camera-fallback e28-focus-large e31-addon-setup e33-move e33-disclosure; do
     if inside test -s "/tmp/herald-$shot.png"; then
         inside cat "/tmp/herald-$shot.png" > "$root/out/$shot.png"
     fi

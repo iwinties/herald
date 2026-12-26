@@ -3039,12 +3039,23 @@ public final class SettingsActivity extends Activity {
         });
     }
 
+    /** Opens an app's page in the Google Play app. Needs no permission and no package query. */
+    private void openPlayListing(String packageName) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + packageName))
+                    .setPackage("com.android.vending"));
+        } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+            feedback(getString(R.string.remote_keys_no_store));
+        }
+    }
+
     private void monitorShortcut() {
         // The Remote shortcut edition's MonitorShortcut, or the Herald Remote Keys add-on (PLAN-20261215-remote-keys-addon T03).
         String provider = RemoteShortcutHost.provider(this);
         if (provider == null) {
             if ("play".equals(HeraldService.detectEdition(this))) {
-                line("To test or assign remote buttons, install the Herald Remote Keys add-on.");
+                line(getString(R.string.remote_keys_need));
+                action(getString(R.string.remote_keys_play), () -> openPlayListing(RemoteBridgeContract.ADDON_PACKAGE));
             } else {
                 line("To test or assign remote buttons, install the Herald Remote Keys add-on or the Remote shortcut APK. See About → Update Herald.");
             }
@@ -3115,6 +3126,11 @@ public final class SettingsActivity extends Activity {
             RemoteShortcutHost.setPaused(this, !RemoteShortcutHost.paused(this));
             rerender();
         }));
+        if ("addon".equals(provider) && RemoteShortcutHost.builtinDeclared(this)) {
+            LinearLayout move = valueRow(getString(R.string.remote_keys_move), "", getString(R.string.remote_keys_move_help));
+            bindLeftToRail(move);
+            move.setOnClickListener(v -> askForAccessibility());
+        }
         shortcutStatus = note("");
         updateShortcutStatus();
     }
@@ -3212,6 +3228,11 @@ public final class SettingsActivity extends Activity {
         scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
         showStyledDialog(getString(R.string.access_title), false, scroll,
                 getString(R.string.decline), getString(R.string.accept), false, false, () -> {
+                    MonitorShortcut.recordConsent(this);
+                    if (MonitorShortcut.available()) { // Turned on before anyone agreed: it works from now on.
+                        rerender();
+                        return;
+                    }
                     try { startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
                     catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
                         feedback(isFireTv() ? getString(R.string.fire_block)
@@ -4230,9 +4251,11 @@ public final class SettingsActivity extends Activity {
         proMaxDeadlineElapsedMs = 0L;
         render(0);
         final String devId = activeDeviceId();
+        final String platform = UsageReporter.detectPlatform(
+                getPackageManager().hasSystemFeature("amazon.hardware.fire_tv"), Build.MANUFACTURER);
         Thread t = new Thread(() -> {
             try {
-                ProClient.StartResult res = ProClient.startDevice(devId);
+                ProClient.StartResult res = ProClient.startDevice(devId, platform);
                 main.post(() -> {
                     if (gen != proSessionGen || !started) return;
                     proBusy = false;
@@ -4545,7 +4568,8 @@ public final class SettingsActivity extends Activity {
         styleText(current);
         current.setTextColor(0xffb5d8eb);
         current.setMaxWidth(Math.round(.38f * getResources().getDisplayMetrics().widthPixels));
-        row.setContentDescription(title + (showProBadge ? ", Pro" : "") + ", " + display + (help == null ? "" : ". " + help));
+        row.setContentDescription(title + (showProBadge ? ", Pro" : "") + (display.isEmpty() ? "" : ", " + display)
+                + (help == null ? "" : ". " + help));
         row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         name.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         current.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);

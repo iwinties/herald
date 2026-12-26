@@ -16,7 +16,7 @@ from homeassistant.loader import async_get_integration
 from . import adb_remote, adb_updater, allowances, camera_test, const, herald_actions, layout_import, lg_wake, monitor_setup, pages, pro, remote_actions, studio, tile_media, tv_power, usage, webos_playback
 from .client import ApiError, HeraldClient, valid_pin
 from .const import DOMAIN, PORT, SPEAKERS
-from .coordinator import offline_warnings_enabled
+from .coordinator import offline_warnings_enabled, shortcut_provider
 from .editor_fields import TYPOGRAPHY
 from .panel_flow import PanelOptionsMixin, panel_error_key
 from .panels import PanelError
@@ -1453,9 +1453,19 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
                 "This TV runs the Google Play edition. With Pro, you can control playback, "
                 "open apps and use deep links from Home Assistant."
             )
-            if remote_keys:
+            if remote_keys and shortcut_provider(data) == "builtin":
+                edition_note += (
+                    " Remote keys are built in. Turn them on on the TV under Remote. "
+                    "With Pro, Home and Back work too."
+                )
+            elif remote_keys:
                 edition_note += (
                     " The Herald Remote Keys add-on adds remote keys and, with Pro, Home and Back."
+                )
+            else:
+                edition_note += (
+                    " For remote keys and, with Pro, Home and Back, install Herald Remote Keys "
+                    "from Google Play on the TV."
                 )
         elif tv_edition in ("tizen", "webos"):
             if tv_edition == "tizen":

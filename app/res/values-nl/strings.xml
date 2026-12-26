@@ -180,6 +180,11 @@
     <string name="pro_sharing">Home Assistant deelt Pro met je andere gekoppelde tv’s.</string>
     <string name="pro_offline">Geen abonnement. Home Assistant deelt Pro met je andere gekoppelde tv’s.</string>
     <string name="pro_keys">Ook met Pro heb je voor afstandsbedieningstoetsen de add-on Herald Remote Keys of de Remote shortcut-APK nodig.</string>
+    <string name="remote_keys_play">Herald Remote Keys downloaden via Google Play</string>
+    <string name="remote_keys_need">Voor toetsen op de afstandsbediening heb je de gratis app Herald Remote Keys nodig. Installeer die op deze tv en open de app één keer om de toetsen in te schakelen.</string>
+    <string name="remote_keys_move">Toetsen gebruiken zonder add-on</string>
+    <string name="remote_keys_move_help">Herald kan dit nu zelf. Je toetsen blijven bewaard. Daarna kun je Herald Remote Keys verwijderen.</string>
+    <string name="remote_keys_no_store">Zoek op deze tv in Google Play naar Herald Remote Keys.</string>
     <string name="pro_qr_help">Scan een QR-code voor Supporter (19,99 USD · tv + mobiel), TV Pro (5,99 USD) of een bestaande sleutel.</string>
     <string name="pro_activating">Herald Pro activeren…</string>
     <string name="pro_active">Herald Pro is actief.</string>

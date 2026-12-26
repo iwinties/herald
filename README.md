@@ -49,13 +49,13 @@ Try “Dinner’s ready” with **On my way** as a reply. Select it with the TV 
 
 [![Open Herald in Home Assistant Marketplace or HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=iwinties&repository=herald&category=integration) [![Add Herald to Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=herald)
 
-### What’s new in 0.13.1
+### What’s new in 0.14.0
 
-On LG, live view from an `rtsp://` camera no longer stops a few seconds after the picture appears. [0.13.1 notes](CHANGELOG.md#0131)
+On Android TV and Fire TV with Remote shortcut, what you open with **Hold Back** no longer closes again right away on a slow TV. [0.14.0 notes](CHANGELOG.md#0140)
+
+Since 0.13.1, live view from an `rtsp://` camera on LG no longer stops a few seconds after the picture appears. [0.13.1 notes](CHANGELOG.md#0131)
 
 Since 0.13.0, Quick Controls tiles can show album art, photos, camera snapshots and small graphs, and you edit each tile in a form. A learned remote key can press a tile or run a Home Assistant action without an automation. Cards can show up to three web pages at once. Herald now speaks Slovenian. [0.13.0 notes](CHANGELOG.md#0130)
-
-Since 0.12.0 a card can turn the TV on, show a live clock or countdown, and use an exact width and border colors. [0.12.0 notes](CHANGELOG.md#0120)
 
 <details>
 <summary>Which Android APK do I need for remote shortcuts?</summary>

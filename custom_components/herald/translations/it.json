@@ -870,7 +870,7 @@
       "adb_recovery": {
         "title": "Ripristino scorciatoia telecomando (ADB)",
         "submit": "Salva impostazioni",
-        "description": "Android può disattivare Herald Remote Keys dopo un aggiornamento. Questa opzione consente alla riparazione di riattivarlo via ADB locale. Home Assistant non installa né aggiorna app su questa TV. Google Play aggiorna Herald.\n\nImpronta chiave ADB (MD5) · {fingerprint}",
+        "description": "Android può disattivare i tasti del telecomando di Herald dopo un aggiornamento. Questa opzione consente alla riparazione di riattivarli via ADB locale. Home Assistant non installa né aggiorna app su questa TV. Google Play aggiorna Herald.\n\nImpronta chiave ADB (MD5) · {fingerprint}",
         "data": {
           "adb_recovery_enabled": "Consenti a Home Assistant di riattivare la scorciatoia via ADB",
           "adb_port": "Porta TCP di ADB",

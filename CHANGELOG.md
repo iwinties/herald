@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.14.0
+
+<!-- release:v0.14.0 -->
+### What you open with Hold Back stays open
+
+**Android TV and Fire TV**
+
+- **Hold Back on a slow TV.** With the Remote shortcut edition, the HUD or camera you opened with **Hold Back** could close again right away. It now stays open.
+- **Herald Remote Keys from Google Play.** If you installed Herald from Google Play, Home Assistant now names the add-on in the TV settings. **Remote** on the TV will open its page in the store once Google Play has a newer version of Herald than 0.13.0.
+
+**All TV apps** · Samsung `0.6.2` and LG `0.4.2`
+
+- **Activate by phone** now also tells herald.tbrkr.co which type of TV app asks for the code: Android TV, Fire TV, LG or Samsung. The website counts checkouts by type. See the [privacy policy](https://github.com/iwinties/herald/blob/v0.14.0/docs/PRIVACY.md#herald-pro-on-the-website).
+
+**Updating** · Update the TV app and the Home Assistant integration to `0.14.0` in any order, and restart Home Assistant when it suits you. On Samsung and LG, choose **Install / Update Latest Release** in the installer, or leave daily updates on. Daily automatic TV updates are on by default for eligible TVs and can interrupt Herald briefly ([how to opt out](https://github.com/iwinties/herald/blob/v0.14.0/docs/SETUP.md#automatic-tv-updates)). Installers stay on `0.1.5` for Samsung and `0.1.10` for LG. Google Play follows its own schedule.
+
+**Testing scope.** Automated tests passed, and so did all Android TV checks on an emulator. We have not tested this release on a physical TV.
+<!-- /release -->
+
 ## 0.13.1
 
 <!-- release:v0.13.1 -->

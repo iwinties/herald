@@ -180,6 +180,11 @@
     <string name="pro_sharing">Home Assistant shares Pro with your other paired TVs.</string>
     <string name="pro_offline">No subscription. Home Assistant shares Pro with your other paired TVs.</string>
     <string name="pro_keys">Remote keys need the Herald Remote Keys add-on or the Remote shortcut APK, even with Pro.</string>
+    <string name="remote_keys_play">Get Herald Remote Keys on Google Play</string>
+    <string name="remote_keys_need">Remote buttons need the free Herald Remote Keys app. Install it on this TV, then open it once to turn it on.</string>
+    <string name="remote_keys_move">Use remote buttons without the add-on</string>
+    <string name="remote_keys_move_help">Herald can now do this itself. Your buttons stay. Once it is on, you can uninstall Herald Remote Keys.</string>
+    <string name="remote_keys_no_store">Search for Herald Remote Keys in Google Play on this TV.</string>
     <string name="pro_qr_help">Scan a QR code for Supporter ($19.99 · TV + mobile), TV Pro ($5.99) or an existing key.</string>
     <string name="pro_activating">Activating Herald Pro…</string>
     <string name="pro_active">Herald Pro is active.</string>

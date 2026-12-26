@@ -1,6 +1,7 @@
 #!/bin/sh
 # Build the Herald app (co.tbrkr.herald) in a container: run the JVM tests of the pure
 # parts, then build both signed APK editions, upload-signed AAB and release-signed universal APK,
+# the same pair with Herald's own remote buttons (herald-play-remote, tools/shortcut-service.xml),
 # and the Herald Remote Keys add-on (co.tbrkr.herald.remote, addon/remote-keys) as a release-signed
 # APK and an upload-signed AAB, compiled apart from the app's libraries.
 # usage: tools/build.sh      (from any directory)
@@ -36,6 +37,7 @@ fi
 mkdir -p "$keys" "$out"
 chmod 700 "$keys"
 rm -f "$out/herald.apk" "$out/herald-remote-shortcut.apk" "$out/herald.aab" "$out/herald-universal.apk" \
+  "$out/herald-play-remote.aab" "$out/herald-play-remote-universal.apk" \
   "$out/herald-remote-keys.apk" "$out/herald-remote-keys.aab"
 
 # Signing commands read passwords from files. The build runs offline.
@@ -243,8 +245,22 @@ awk '
   { print }
   END { if (perm_insertions != 1 || factory_insertions != 1 || app_insertions != 1) exit 1 }
 ' "$play_manifest_raw" > "$play_manifest"
-# shellcheck disable=SC2046
-java /src/tools/PlayManifestCheck.java "$play_manifest" $(cat "$w/play-aars")
+# The same Play manifest plus Herald's own remote buttons, nothing else
+# (PLAN-20261226-play-remote-keys-rollout T11).
+play_remote_manifest=$w/play-remote-manifest.xml
+awk '
+  /^[[:space:]]*<\/application>[[:space:]]*$/ {
+    insertions++
+    while ((getline line < "/src/tools/shortcut-service.xml") > 0) print line
+    close("/src/tools/shortcut-service.xml")
+  }
+  { print }
+  END { if (insertions != 1) exit 1 }
+' "$play_manifest" > "$play_remote_manifest"
+for manifest in "$play_manifest" "$play_remote_manifest"; do
+  # shellcheck disable=SC2046
+  java /src/tools/PlayManifestCheck.java "$manifest" $(cat "$w/play-aars")
+done
 link_resources() {
   manifest=$1
   shift
@@ -269,6 +285,10 @@ link_play_resources() {
 link_resources "$standard_manifest" -o "$w/base.apk" --java "$w/gen" --emit-ids "$w/ids.txt"
 link_resources "$shortcut_manifest" -o "$w/shortcut.apk"
 link_play_resources "$play_manifest" -o "$w/base-proto.apk" --proto-format --java "$w/play-gen" --emit-ids "$w/play-ids.txt"
+link_play_resources "$play_remote_manifest" -o "$w/play-remote-proto.apk" --proto-format --emit-ids "$w/play-remote-ids.txt"
+sort "$w/play-ids.txt" > "$w/play-ids.sorted"
+sort "$w/play-remote-ids.txt" | diff "$w/play-ids.sorted" - >&2 \
+  || { echo "The two Play bundles have different resource ids" >&2; exit 1; }
 if grep -Fxv -f "$w/play-ids.txt" "$w/ids.txt" >&2; then
   echo "Play resource IDs diverged from standard resource IDs" >&2
   exit 1
@@ -321,23 +341,9 @@ sign_apk() {
 }
 sign_apk "$w/base.apk" "$w/herald.apk"
 sign_apk "$w/shortcut.apk" "$w/herald-remote-shortcut.apk"
-unzip -q "$w/base-proto.apk" -d "$module"
-mv "$module/AndroidManifest.xml" "$module/manifest/"
-mkdir -p "$module/dex"
-cp "$w"/play-dex/classes*.dex "$module/dex/"
-(cd "$module" && zip -qr "$w/base.zip" .)
 bundletool() {
   java -jar /opt/deps/bundletool-all-1.18.3.jar "$@"
 }
-bundletool build-bundle --modules="$w/base.zip" --output="$w/unsigned.aab"
-jarsigner -keystore /keys/upload.jks -storepass:file /keys/upload.pass -keypass:file /keys/upload.pass \
-  -signedjar "$w/herald.aab" "$w/unsigned.aab" upload
-
-# A self-signed certificate is expected. Verify the JAR signature and bind it to the upload alias.
-jarsigner -verify "$w/herald.aab" > "$w/verification"
-grep -Fxq 'jar verified.' "$w/verification"
-keytool -printcert -jarfile "$w/herald.aab" > "$w/signer"
-signer=$(sed -n 's/^[[:space:]]*SHA256: //p' "$w/signer" | tr -d ':' | tr 'A-F' 'a-f')
 key_digest() {
   keytool -exportcert -keystore "/keys/$1.jks" -storepass:file "/keys/$1.pass" -alias "$2" \
     > "$w/cert.der" || return 1
@@ -345,24 +351,51 @@ key_digest() {
 }
 upload_digest=$(key_digest upload upload)
 release_digest=$(key_digest release herald)
-[ "$signer" = "$upload_digest" ] && [ "$signer" != "$release_digest" ] || exit 1
+# play_bundle PROTO_APK MODULE_DIR NAME: the upload-signed bundle $w/NAME.aab and, built from it, the
+# release-signed $w/NAME-universal.apk. Both Play bundles carry the same code ($w/play-dex).
+play_bundle() {
+  mkdir -p "$2/manifest" "$2/dex" "$w/$3-dex"
+  unzip -q "$1" -d "$2"
+  mv "$2/AndroidManifest.xml" "$2/manifest/"
+  cp "$w"/play-dex/classes*.dex "$2/dex/"
+  (cd "$2" && zip -qr "$w/$3-base.zip" .)
+  # The module a bundle is built from must be called base.zip.
+  mkdir -p "$w/$3-module"
+  mv "$w/$3-base.zip" "$w/$3-module/base.zip"
+  bundletool build-bundle --modules="$w/$3-module/base.zip" --output="$w/$3-unsigned.aab"
+  jarsigner -keystore /keys/upload.jks -storepass:file /keys/upload.pass -keypass:file /keys/upload.pass \
+    -signedjar "$w/$3.aab" "$w/$3-unsigned.aab" upload
 
-bundletool build-apks --bundle="$w/herald.aab" --output="$w/herald.apks" --mode=universal \
-  --ks=/keys/release.jks --ks-key-alias=herald --ks-pass=file:/keys/release.pass \
-  --key-pass=file:/keys/release.pass
-unzip -q "$w/herald.apks" universal.apk -d "$w"
-universal=$w/universal.apk
-"$BT/apksigner" verify --print-certs "$universal" > "$w/universal-signer"
-grep -Fxq "Signer #1 certificate SHA-256 digest: $release_digest" "$w/universal-signer"
-unzip -q "$universal" 'classes*.dex' -d "$w/universal-dex"
-diff -qr "$w/play-dex" "$w/universal-dex"
-unzip -Z1 "$universal" > "$w/universal-entries"
-grep -Fxq "$descriptor" "$w/universal-entries"
-grep -Fxq 'org/eclipse/paho/client/mqttv3/internal/nls/messages.properties' "$w/universal-entries"
-aapt2 dump badging "$universal" > "$w/universal-badging"
-grep -Fxq "minSdkVersion:'26'" "$w/universal-badging"
-grep -Fxq "targetSdkVersion:'36'" "$w/universal-badging"
-grep -Eq "^[[:space:]]*uses-feature: name='android[.]software[.]leanback'$" "$w/universal-badging"
+  # A self-signed certificate is expected. Verify the JAR signature and bind it to the upload alias.
+  jarsigner -verify "$w/$3.aab" > "$w/verification"
+  grep -Fxq 'jar verified.' "$w/verification"
+  keytool -printcert -jarfile "$w/$3.aab" > "$w/signer"
+  signer=$(sed -n 's/^[[:space:]]*SHA256: //p' "$w/signer" | tr -d ':' | tr 'A-F' 'a-f')
+  [ "$signer" = "$upload_digest" ] && [ "$signer" != "$release_digest" ] || exit 1
+
+  bundletool build-apks --bundle="$w/$3.aab" --output="$w/$3.apks" --mode=universal \
+    --ks=/keys/release.jks --ks-key-alias=herald --ks-pass=file:/keys/release.pass \
+    --key-pass=file:/keys/release.pass
+  unzip -p "$w/$3.apks" universal.apk > "$w/$3-universal.apk"
+  "$BT/apksigner" verify --print-certs "$w/$3-universal.apk" > "$w/universal-signer"
+  grep -Fxq "Signer #1 certificate SHA-256 digest: $release_digest" "$w/universal-signer"
+  unzip -q "$w/$3-universal.apk" 'classes*.dex' -d "$w/$3-dex"
+  diff -qr "$w/play-dex" "$w/$3-dex"
+}
+cp -r "$module" "$w/play-remote-module"
+play_bundle "$w/base-proto.apk" "$module" herald
+play_bundle "$w/play-remote-proto.apk" "$w/play-remote-module" herald-play-remote
+universal=$w/herald-universal.apk
+play_remote_universal=$w/herald-play-remote-universal.apk
+for apk in "$universal" "$play_remote_universal"; do
+  unzip -Z1 "$apk" > "$w/universal-entries"
+  grep -Fxq "$descriptor" "$w/universal-entries"
+  grep -Fxq 'org/eclipse/paho/client/mqttv3/internal/nls/messages.properties' "$w/universal-entries"
+  aapt2 dump badging "$apk" > "$w/universal-badging"
+  grep -Fxq "minSdkVersion:'26'" "$w/universal-badging"
+  grep -Fxq "targetSdkVersion:'36'" "$w/universal-badging"
+  grep -Eq "^[[:space:]]*uses-feature: name='android[.]software[.]leanback'$" "$w/universal-badging"
+done
 check_shortcut_declaration() {
   manifest_dump=$1
   expected=$2
@@ -392,24 +425,30 @@ query_all_perm_count() {
   awk 'index($0, "\"android.permission.QUERY_ALL_PACKAGES\"") { n++ } END { print n+0 }' "$1"
 }
 bundletool dump manifest --bundle="$w/herald.aab" > "$w/bundle-manifest"
+bundletool dump manifest --bundle="$w/herald-play-remote.aab" > "$w/play-remote-bundle-manifest"
 check_shortcut_declaration "$w/bundle-manifest" 0
-check_tv_state_declaration "$w/bundle-manifest" 0
-[ "$(query_all_perm_count "$w/bundle-manifest")" = "0" ] || { echo "Unexpected QUERY_ALL_PACKAGES in bundle manifest" >&2; exit 1; }
+check_shortcut_declaration "$w/play-remote-bundle-manifest" 1
+for dump in "$w/bundle-manifest" "$w/play-remote-bundle-manifest"; do
+  check_tv_state_declaration "$dump" 0
+  [ "$(query_all_perm_count "$dump")" = "0" ] || { echo "Unexpected QUERY_ALL_PACKAGES in $dump" >&2; exit 1; }
+done
 play_meta_count() {
   awk 'index($0, "\"co.tbrkr.herald.PLAY_BUILD\"") { n++ } END { print n+0 }' "$1"
 }
 install_perm_count() {
   awk 'index($0, "\"android.permission.REQUEST_INSTALL_PACKAGES\"") { n++ } END { print n+0 }' "$1"
 }
-[ "$(play_meta_count "$w/bundle-manifest")" = "1" ] || { echo "Expected PLAY_BUILD meta-data in bundle manifest" >&2; exit 1; }
-[ "$(install_perm_count "$w/bundle-manifest")" = "0" ] || { echo "Unexpected REQUEST_INSTALL_PACKAGES in bundle manifest" >&2; exit 1; }
-for apk in "$w/herald.apk" "$w/herald-remote-shortcut.apk" "$universal"; do
+for dump in "$w/bundle-manifest" "$w/play-remote-bundle-manifest"; do
+  [ "$(play_meta_count "$dump")" = "1" ] || { echo "Expected PLAY_BUILD meta-data in $dump" >&2; exit 1; }
+  [ "$(install_perm_count "$dump")" = "0" ] || { echo "Unexpected REQUEST_INSTALL_PACKAGES in $dump" >&2; exit 1; }
+done
+for apk in "$w/herald.apk" "$w/herald-remote-shortcut.apk" "$universal" "$play_remote_universal"; do
   expected=0
-  [ "$apk" != "$w/herald-remote-shortcut.apk" ] || expected=1
+  case "$apk" in "$w/herald-remote-shortcut.apk"|"$play_remote_universal") expected=1 ;; esac
   expected_tv_state=0
   [ "$apk" != "$w/herald-remote-shortcut.apk" ] || expected_tv_state=1
   expected_play=0
-  [ "$apk" != "$universal" ] || expected_play=1
+  case "$apk" in "$universal"|"$play_remote_universal") expected_play=1 ;; esac
   aapt2 dump xmltree --file AndroidManifest.xml "$apk" > "$w/manifest"
   check_shortcut_declaration "$w/manifest" "$expected"
   check_tv_state_declaration "$w/manifest" "$expected_tv_state"
@@ -425,15 +464,16 @@ for apk in "$w/herald.apk" "$w/herald-remote-shortcut.apk" "$universal"; do
 done
 echo "CHECK standard and remote-shortcut APK manifests, version identity and signing certificate"
 echo "CHECK standard AAB and universal APK omit the shortcut declaration"
-echo "CHECK standard APK, play AAB and universal APK omit tv-state permissions and QUERY_ALL_PACKAGES"
+echo "CHECK standard APK, both play AABs and universal APKs omit tv-state permissions and QUERY_ALL_PACKAGES"
 token_count() {
   awk -v token="$2" 'index($0, "\"" token "\"") { n++ } END { print n+0 }' "$1"
 }
-[ "$(token_count "$w/bundle-manifest" "com.android.vending.BILLING")" = "1" ] || { echo "Expected 1 BILLING permission in bundle manifest" >&2; exit 1; }
-[ "$(token_count "$w/bundle-manifest" "com.android.billingclient.api.ProxyBillingActivity")" -ge 1 ] || { echo "Expected ProxyBillingActivity in bundle manifest" >&2; exit 1; }
 aapt2 dump xmltree --file AndroidManifest.xml "$universal" > "$w/universal-manifest"
-[ "$(token_count "$w/universal-manifest" "com.android.vending.BILLING")" = "1" ] || { echo "Expected 1 BILLING permission in universal APK manifest" >&2; exit 1; }
-[ "$(token_count "$w/universal-manifest" "com.android.billingclient.api.ProxyBillingActivity")" -ge 1 ] || { echo "Expected ProxyBillingActivity in universal APK manifest" >&2; exit 1; }
+aapt2 dump xmltree --file AndroidManifest.xml "$play_remote_universal" > "$w/play-remote-universal-manifest"
+for dump in "$w/bundle-manifest" "$w/play-remote-bundle-manifest" "$w/universal-manifest" "$w/play-remote-universal-manifest"; do
+  [ "$(token_count "$dump" "com.android.vending.BILLING")" = "1" ] || { echo "Expected 1 BILLING permission in $dump" >&2; exit 1; }
+  [ "$(token_count "$dump" "com.android.billingclient.api.ProxyBillingActivity")" -ge 1 ] || { echo "Expected ProxyBillingActivity in $dump" >&2; exit 1; }
+done
 for apk in "$w/herald.apk" "$w/herald-remote-shortcut.apk"; do
   aapt2 dump xmltree --file AndroidManifest.xml "$apk" > "$w/gh-manifest"
   [ "$(token_count "$w/gh-manifest" "com.android.vending.BILLING")" = "0" ] || { echo "Unexpected BILLING permission in $apk" >&2; exit 1; }
@@ -842,19 +882,40 @@ bridge_declared() {
   expect_elements 1 "$w/bridge-elements" /manifest/queries/package name=co.tbrkr.herald.remote
 }
 aab_view "$w/herald.aab" "$w/herald-aab-view.apk"
-for artifact in "$w/herald.apk" "$w/herald-remote-shortcut.apk" "$universal" "$w/herald-aab-view.apk"; do
+aab_view "$w/herald-play-remote.aab" "$w/play-remote-aab-view.apk"
+for artifact in "$w/herald.apk" "$w/herald-remote-shortcut.apk" "$universal" "$w/herald-aab-view.apk" \
+    "$play_remote_universal" "$w/play-remote-aab-view.apk"; do
   bridge_declared "$artifact"
   # Android 9 turns the screen on only when the manifest or a window flag asks for it.
   expect_elements 1 "$w/bridge-elements" /manifest/application/activity name=.WakeActivity exported=false \
     turnScreenOn=true showWhenLocked=true
 done
-echo "CHECK standard, remote-shortcut and universal APKs and play AAB declare the signature bridge and ShortcutActivity"
+echo "CHECK standard, remote-shortcut and universal APKs and both play AABs declare the signature bridge and ShortcutActivity"
 check_service_config "$w/herald-remote-shortcut.apk" xml/monitor_shortcut
 echo "CHECK remote-shortcut APK's MonitorShortcut loads xml/monitor_shortcut: key filtering, no window content"
+for artifact in "$play_remote_universal" "$w/play-remote-aab-view.apk"; do
+  check_service_config "$artifact" xml/monitor_shortcut
+done
+# The remote-buttons bundle is the play AAB plus one service element: with that element cut out, Google's own
+# dump of its manifest is the other bundle's line for line. The dump leaves a blank line where the element was.
+awk -v cut="$w/play-remote-service" '
+  /^[[:space:]]*<service[[:space:]]/ && index($0, "android:name=\".MonitorShortcut\"") { inside = 1; n++ }
+  inside { print > cut }
+  !inside && NF { print }
+  inside && /<\/service>/ { inside = 0 }
+  END { if (n != 1 || inside) exit 1 }
+' "$w/play-remote-bundle-manifest" > "$w/play-remote-without-service" \
+  || { echo "Expected one MonitorShortcut service in the play-remote AAB" >&2; exit 1; }
+awk 'NF' "$w/bundle-manifest" | diff - "$w/play-remote-without-service" >&2 \
+  || { echo "The play-remote AAB manifest differs from the play AAB beyond the shortcut service" >&2; exit 1; }
+[ "$(grep -c '<[a-z]' "$w/play-remote-service")" = 4 ] \
+  || { echo "Unexpected elements in the play-remote shortcut service" >&2; cat "$w/play-remote-service" >&2; exit 1; }
+echo "CHECK play-remote AAB declares only the shortcut service on top of the play AAB"
 for resource in res/font/mdi.ttf res/raw/mdi_license.txt; do
-  for artifact in "$universal" "$w/herald.apk" "$w/herald-remote-shortcut.apk" "$w/herald.aab"; do
+  for artifact in "$universal" "$play_remote_universal" "$w/herald.apk" "$w/herald-remote-shortcut.apk" \
+      "$w/herald.aab" "$w/herald-play-remote.aab"; do
     entry="$resource"
-    [ "$artifact" != "$w/herald.aab" ] || entry="base/$resource"
+    case "$artifact" in *.aab) entry="base/$resource" ;; esac
     unzip -p "$artifact" "$entry" > "$w/resource"
     cmp "/src/app/${resource}" "$w/resource"
   done
@@ -1007,15 +1068,15 @@ fi
 echo "CHECK remote keys APK, AAB and universal APK manifests, resolved service XML, version, signing keys and dex"
 
 cp "$w/herald.apk" "$w/herald-remote-shortcut.apk" /out/
-cp "$universal" /out/herald-universal.apk
-cp "$w/herald.aab" /out/herald.aab
+cp "$universal" "$play_remote_universal" "$w/herald.aab" "$w/herald-play-remote.aab" /out/
 cp "$w/herald-remote-keys.apk" "$w/herald-remote-keys.aab" /out/
 BUILD
 
 [ -s "$out/herald.apk" ] || { echo "no APK was built" >&2; exit 1; }
+[ -s "$out/herald.aab" ] && [ -s "$out/herald-play-remote.aab" ] || { echo "no Google Play AABs were built" >&2; exit 1; }
 [ -s "$out/herald-remote-keys.apk" ] && [ -s "$out/herald-remote-keys.aab" ] \
   || { echo "no Herald Remote Keys APK and AAB were built" >&2; exit 1; }
 echo "apk size $(wc -c < "$out/herald.apk")"
 echo "built $out/herald.apk version $version"
-echo "built /out/herald.aab"
+echo "built $out/herald.aab and $out/herald-play-remote.aab"
 echo "built $out/herald-remote-keys.apk and $out/herald-remote-keys.aab version $version"

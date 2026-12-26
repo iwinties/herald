@@ -870,7 +870,7 @@
       "adb_recovery": {
         "title": "Rétablir le raccourci de la télécommande (ADB)",
         "submit": "Enregistrer les réglages",
-        "description": "Android peut désactiver Herald Remote Keys après une mise à jour. Cette option permet à la réparation du raccourci de le réactiver par ADB local. Home Assistant n’installe ni ne met à jour d’applis sur cette télé. Google Play met Herald à jour.\n\nEmpreinte de la clé ADB (MD5) · {fingerprint}",
+        "description": "Android peut désactiver les touches de la télécommande de Herald après une mise à jour. Cette option permet à la réparation du raccourci de les réactiver par ADB local. Home Assistant n’installe ni ne met à jour d’applis sur cette télé. Google Play met Herald à jour.\n\nEmpreinte de la clé ADB (MD5) · {fingerprint}",
         "data": {
           "adb_recovery_enabled": "Autoriser Home Assistant à réactiver le raccourci via ADB",
           "adb_port": "Port TCP ADB",

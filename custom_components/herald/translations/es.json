@@ -870,7 +870,7 @@
       "adb_recovery": {
         "title": "Recuperar el acceso directo del mando (ADB)",
         "submit": "Guardar ajustes",
-        "description": "Android puede desactivar el complemento Herald Remote Keys, por ejemplo, tras una actualización. Si activas esta opción, la reparación del acceso directo del mando podrá reactivarlo mediante ADB en la red local. Home Assistant nunca instala ni actualiza aplicaciones en este televisor. Google Play mantiene Herald al día.\n\nHuella digital de la clave ADB (MD5) · {fingerprint}",
+        "description": "Android puede desactivar los botones del mando de Herald, por ejemplo, tras una actualización. Si activas esta opción, la reparación del acceso directo del mando podrá reactivarlos mediante ADB en la red local. Home Assistant nunca instala ni actualiza aplicaciones en este televisor. Google Play mantiene Herald al día.\n\nHuella digital de la clave ADB (MD5) · {fingerprint}",
         "data": {
           "adb_recovery_enabled": "Permitir que Home Assistant reactive el acceso directo del mando mediante ADB",
           "adb_port": "Puerto TCP de ADB",
