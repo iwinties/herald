@@ -51,7 +51,7 @@ node webos/installer/homebrew-repo/generate_repo.mjs keygen \
 Upload `co.tbrkr.herald_<version>_all.ipk` to a public HTTPS host (such as a public `iwinties/herald` GitHub Release), then run `build` (omit `--sign-key` if you do not want detached Ed25519 signatures):
 
 ```bash
-VERSION=0.4.0  # The receiver version you publish
+VERSION=0.4.1  # The receiver version you publish
 RELEASE_TAG="v<Herald release version>"
 node webos/installer/homebrew-repo/generate_repo.mjs build \
   --ipk "out/webos/co.tbrkr.herald_${VERSION}_all.ipk" \
@@ -111,7 +111,7 @@ node webos/installer/homebrew-repo/generate_repo.mjs verify \
 ### Step 1: Generate `co.tbrkr.herald.json` for the GitHub Release
 
 ```bash
-VERSION=0.4.0  # The receiver version you publish
+VERSION=0.4.1  # The receiver version you publish
 RELEASE_TAG="v<Herald release version>"
 node webos/installer/homebrew-repo/generate_repo.mjs build \
   --ipk "out/webos/co.tbrkr.herald_${VERSION}_all.ipk" \

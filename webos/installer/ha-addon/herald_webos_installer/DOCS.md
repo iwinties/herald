@@ -6,9 +6,10 @@ Start **Herald webOS Installer** in Home Assistant and choose **Open Web UI**. K
 
 You need **webOS TV 22 or later**. The installer checks the TV’s runtime before uploading Herald.
 
-1. On the TV, install **Developer Mode** from the LG Content Store and sign in with a free LG developer account.
-2. Enable **Dev Mode Status**. After the TV restarts, reopen the app and turn on **Key Server**.
-3. Note the six-character passphrase.
+1. On a computer or phone, sign in once on [LG’s developer site](https://webostv.developer.lge.com/login) with your LG account. It’s the same account that installs apps on the TV. If you don’t have one, choose **Sign up** and use an email address and password.
+2. On the TV, install **Developer Mode** from the LG Content Store and sign in with the same email address and password.
+3. Enable **Dev Mode Status**. After the TV restarts, reopen the app and turn on **Key Server**.
+4. Note the six-character passphrase.
 
 Already have a rooted TV? Skip Developer Mode. Open **Homebrew Channel**, turn on **SSH Server** (port `22`) and [set up SSH access](#rooted-tv-access).
 

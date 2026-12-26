@@ -2,7 +2,7 @@
 
 Move existing automations to Herald one at a time. Jump to [TvOverlay](#moving-from-tvoverlay), [PiPup](#moving-from-pipup) or [Notifications for Android TV and Fire TV](#moving-from-nfandroidtv) (`nfandroidtv`). The PiPup examples also cover forks such as `mhoogenbosch/PiPup` and `alex-savin/PiPup` and the `ha-pipup` integration.
 
-Herald runs on Android TV and Google TV (Android 8+) and Amazon Fire TV (Fire OS 7 and 8), with previews for Samsung Tizen (`0.6.0`) and LG webOS (`0.4.0`). It pairs with Home Assistant 2026.10+ over local HTTPS.
+Herald runs on Android TV and Google TV (Android 8+) and Amazon Fire TV (Fire OS 7 and 8), with previews for Samsung Tizen (`0.6.1`) and LG webOS (`0.4.1`). It pairs with Home Assistant 2026.10+ over local HTTPS.
 
 ## Keep your original Free limits
 
@@ -350,7 +350,7 @@ The list below describes a new installation with the updated receiver and integr
 - Up to 3 status chips, actionable HUD chips, and live countdown timer chips (`timer_entity`, `countdown_until`).
 - Quick Controls for up to 2 entities (`row` or `column` with `square`, `tile`, `icon`, `chip` or `compact`, and a `scrim` or floating dock).
 - Pause during a card (`style.focus_while_shown`) and the Doorbell or motion camera blueprint with playback pause, doorbell audio and quick replies.
-- One shortcut with Accessibility, in the Remote shortcut edition or the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on). Use **Hold Back**, **Hold OK** or **Mute**, or teach one key to open the HUD or focus a monitor.
+- One shortcut with Accessibility, in the Remote shortcut edition or the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on), also on [Google Play](https://play.google.com/store/apps/details?id=co.tbrkr.herald.remote). Use **Hold Back**, **Hold OK** or **Mute**, or teach one key to open the HUD or focus a monitor.
 - Request headers for protected image and camera URLs (`headers`, for example a bearer token), animated GIFs, and a larger remote focus ring (`style.focus_ring`).
 - A `media_player.<tv>` entity on every edition. Remote shortcut can also report the current app, media details and artwork through optional permissions. It adds `sensor.<tv>_current_app` and `sensor.<tv>_now_playing`.
 - Optional TvOverlay compatibility listener (port 5001), MQTT, and ntfy subscribers.

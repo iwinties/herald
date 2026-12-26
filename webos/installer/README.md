@@ -19,11 +19,12 @@ It shows a gallery only. Installing it replaces the receiver, removes pairing su
 
 ### Standard Non-Rooted TVs: LG Developer Mode
 
-1. Open the **LG Content Store** (or **Apps**) on your TV, search for **Developer Mode**, and install it.
-2. Open **Developer Mode** and sign in with a free LG Developer account.
-3. Toggle **Dev Mode Status** to **ON** (your TV will reboot automatically).
-4. Reopen **Developer Mode**, toggle **Key Server** to **ON** (`http://<tv>:9991/webos_rsa`), and note the **6-character Passphrase** shown on screen.
-5. Run Step 2 in the Web Wizard (or `herald-webos-installer pair-key`) once. After the SSH key is synced and decrypted locally, you may turn **Key Server** back off; the installer keeps your decrypted SSH key (`0600`) and DevMode session token (`0600`) to automate future installs, updates, and timer renewals.
+1. On a computer or phone, sign in once on [LG’s developer site](https://webostv.developer.lge.com/login) with your LG account. It’s the same account that installs apps on the TV. If you don’t have one, choose **Sign up** and use an email address and password.
+2. Open the **LG Content Store** (or **Apps**) on your TV, search for **Developer Mode**, and install it.
+3. Open **Developer Mode** and sign in with the same email address and password.
+4. Toggle **Dev Mode Status** to **ON** (your TV will reboot automatically).
+5. Reopen **Developer Mode**, toggle **Key Server** to **ON** (`http://<tv>:9991/webos_rsa`), and note the **6-character Passphrase** shown on screen.
+6. Run Step 2 in the Web Wizard (or `herald-webos-installer pair-key`) once. After the SSH key is synced and decrypted locally, you may turn **Key Server** back off; the installer keeps your decrypted SSH key (`0600`) and DevMode session token (`0600`) to automate future installs, updates, and timer renewals.
 
 > **Why automated DevMode renewal matters:** LG's Developer Mode enforces a **999-hour countdown timer** and automatically removes sideloaded apps if the timer reaches `00:00:00`. When this installer runs as a Home Assistant Add-on (`boot: auto`) or standalone background container/service, it automatically calls LG's session reset endpoint every **24 hours** (configurable `1`–`168` h) to keep the session active. Check the timer if the installer or network has been offline. Renewing the session and updating Herald are separate settings. If the session expires and LG removes Herald, local data including original Free limits, settings and pairings can be erased with no guaranteed local recovery.
 
@@ -110,7 +111,7 @@ node webos/installer/app/cli.mjs pair-key --host 192.0.2.50 --passphrase AB12CD
 # 3. Install latest SHA-256 verified release (or a local .ipk with optional --sha256)
 node webos/installer/app/cli.mjs install --tv 192.0.2.50
 node webos/installer/app/cli.mjs install --tv 192.0.2.50 \
-  --ipk ./co.tbrkr.herald_0.4.0_all.ipk \
+  --ipk ./co.tbrkr.herald_0.4.1_all.ipk \
   --sha256 <64-hex-sha256>
 # Optional: provision a one-time headless bootstrap secret (for unpaired TVs, expires in 10 min)
 node webos/installer/app/cli.mjs install --tv 192.0.2.50 --bootstrap --bootstrap-client "Home Assistant"
@@ -171,7 +172,7 @@ On rooted LG TVs with Homebrew Channel SSH enabled on port `22`, install Herald 
 node webos/installer/app/cli.mjs install \
   --tv 192.0.2.50 \
   --mode homebrew_root \
-  --ipk ./co.tbrkr.herald_0.4.0_all.ipk \
+  --ipk ./co.tbrkr.herald_0.4.1_all.ipk \
   --elevate \
   --install-initd
 

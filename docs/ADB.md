@@ -31,7 +31,7 @@ To pair without reading a code from the screen, add `--bootstrap` on a TV that h
 ```bash
 set -eo pipefail
 serial=192.0.2.10:5555
-version=0.13.0  # Set this to the release you downloaded.
+version=0.13.1  # Set this to the release you downloaded.
 apk="herald-$version.apk"  # Or herald-$version-remote-shortcut.apk
 (cd out && sha256sum -c "$apk.sha256")
 tools/adb.sh start
@@ -58,7 +58,7 @@ The container sees the host’s `out/herald-<version>.apk` as `/apk/herald-<vers
 ```bash
 set -eo pipefail
 serial=192.0.2.10:5555
-version=0.13.0  # Set this to the release you downloaded.
+version=0.13.1  # Set this to the release you downloaded.
 apk="herald-$version.apk"  # Or herald-$version-remote-shortcut.apk
 sha256sum -c "$apk.sha256"
 adb connect "$serial"

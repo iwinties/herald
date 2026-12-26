@@ -290,7 +290,7 @@ The Remote shortcut edition, and the separate [Herald Remote Keys add-on](#heral
 
 #### Herald Remote Keys add-on
 
-Herald Remote Keys (`co.tbrkr.herald.remote`, `herald-<version>-remote-keys.apk`) is a separate app with its own permissions.
+Herald Remote Keys (`co.tbrkr.herald.remote`) is a separate app with its own permissions. It comes from [Google Play](https://play.google.com/store/apps/details?id=co.tbrkr.herald.remote) or as `herald-<version>-remote-keys.apk`.
 
 - It declares no `INTERNET` permission, so it can’t send anything off the TV. It has no Usage Access, Notification Access or overlay permission, and no purchases.
 - It talks only to Herald (`co.tbrkr.herald`) on the same TV, through an Android bound service guarded by Herald’s signature permission `co.tbrkr.herald.permission.REMOTE_BRIDGE`. Android grants that permission only to apps signed with Herald’s key. Each app also checks every message: it must come from the other app’s Android user ID with a matching signature.

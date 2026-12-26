@@ -5,7 +5,8 @@ Turn on the receiver in **Setup** on the TV and allow it to display over other a
 | What you want | Start here |
 | --- | --- |
 | Send a message, hear an announcement, ask for a reply, open a saved camera or switch viewing modes and TV camera tours from a phone | [Herald Companion](COMPANION.md), with Herald `0.9.0+` (`0.11.0`, Samsung `0.4.0` or LG `0.2.0` for Manager shortcuts) |
-| Send a simple alert from a phone or a service | [ntfy](NTFY.md), including the Tasker and Shortcuts example below |
+| Send a simple alert from a phone or a service | [ntfy](NTFY.md), including the Tasker, Shortcuts and `frigate-notify` notes below |
+| Send Plex alerts with poster art from Tautulli | [Tautulli script](../examples/tautulli/README.md), using pinned HTTPS or the TvOverlay listener |
 | Connect a doorbell, camera or sensor through a broker | [MQTT](MQTT.md) and the Frigate example below |
 | Send cards from Homey, openHAB, ioBroker, Node-RED, Jeedom or Hubitat, or keep a TvOverlay add-on | [Other smart homes](WITHOUT_HOME_ASSISTANT.md) |
 | Use a local script or a hub that supports certificate pinning | [Herald HTTPS API](API.md) |
@@ -61,3 +62,5 @@ For direct iPhone actions with Herald TV Companion, choose **Send a Message**, *
 5. Connect the output, enable the tab and deploy when ready. Verify a single alert, then send a second update for the same review. It should leave the current card alone. Disable the tab to stop future cards.
 
 The filter accepts new or updated, active `alert` reviews containing `person` for a mapped camera. It skips retained messages, reviews over two minutes old and timestamps more than ten seconds ahead. It keeps up to 256 recent IDs for three minutes in Node-RED context. A restart or a busy system can shorten that window. Camera selection comes from the fixed map. No incoming review can specify a stream URL or a TV command.
+
+For text-only Frigate alerts without Node-RED or an MQTT broker, point [frigate-notify](https://github.com/0x2142/frigate-notify) at an [ntfy](NTFY.md) server (`alerts.ntfy` in `config.yml`) and subscribe to the same topic under **Integrations → ntfy** on the TV. Herald's ntfy receiver renders text, priority, icon tags and optional priority-5 speech rather than image attachments.

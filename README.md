@@ -49,9 +49,11 @@ Try “Dinner’s ready” with **On my way** as a reply. Select it with the TV 
 
 [![Open Herald in Home Assistant Marketplace or HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=iwinties&repository=herald&category=integration) [![Add Herald to Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=herald)
 
-### What’s new in 0.13.0
+### What’s new in 0.13.1
 
-Quick Controls tiles can show album art, photos, camera snapshots and small graphs, and you edit each tile in a form. A learned remote key can press a tile or run a Home Assistant action without an automation. Cards can show up to three web pages at once. Herald now speaks Slovenian. [Release notes](CHANGELOG.md#0130)
+On LG, live view from an `rtsp://` camera no longer stops a few seconds after the picture appears. [0.13.1 notes](CHANGELOG.md#0131)
+
+Since 0.13.0, Quick Controls tiles can show album art, photos, camera snapshots and small graphs, and you edit each tile in a form. A learned remote key can press a tile or run a Home Assistant action without an automation. Cards can show up to three web pages at once. Herald now speaks Slovenian. [0.13.0 notes](CHANGELOG.md#0130)
 
 Since 0.12.0 a card can turn the TV on, show a live clock or countdown, and use an exact width and border colors. [0.12.0 notes](CHANGELOG.md#0120)
 
@@ -64,7 +66,7 @@ Keep your current edition when updating. Downloader codes: **`7352769`** (Standa
 |---|---|
 | **Standard** · `herald-<version>.apk` | Cards, cameras, speech and controls without Accessibility, Usage Access or Notification Access. |
 | **Remote shortcut** · `herald-<version>-remote-shortcut.apk` | Standard plus optional remote keys (Accessibility), current app (Usage Access) and now-playing metadata (Notification Access). |
-| **Herald Remote Keys add-on** · `herald-<version>-remote-keys.apk` | Adds remote keys and Home/Back to **Standard** or **Google Play** via a separate offline Accessibility app. Not needed with Remote shortcut. [Setup](docs/SETUP.md#herald-remote-keys-add-on) |
+| **Herald Remote Keys add-on** · [Google Play](https://play.google.com/store/apps/details?id=co.tbrkr.herald.remote) or `herald-<version>-remote-keys.apk` | Adds remote keys and Home/Back to **Standard** or **Google Play** via a separate offline Accessibility app. Fire TV uses the APK. Not needed with Remote shortcut. [Setup](docs/SETUP.md#herald-remote-keys-add-on) |
 
 [Installation and permissions](docs/SETUP.md#sideload-the-tv-app) · [Two-minute setup video](https://youtu.be/w-hY7ra9Dtk)
 

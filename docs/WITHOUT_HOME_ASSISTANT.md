@@ -9,6 +9,7 @@ Herald can show cards from Homey, openHAB, ioBroker, Node-RED, Jeedom, Hubitat o
 | Cards with buttons that do something | MQTT, the rest of this page |
 | To keep a TvOverlay add-on you already use | [Keep your TvOverlay add-on](#keep-your-tvoverlay-add-on). It can’t receive button presses. |
 | Simple alerts from phones, scripts or services | [ntfy](NTFY.md). It can’t receive button presses. |
+| Plex alerts with poster art from Tautulli | [Tautulli script](../examples/tautulli/README.md). Runs over the paired HTTPS API or the TvOverlay listener. |
 | Messages, replies, saved cameras, viewing modes and TV camera tours from a phone | [Herald Companion](COMPANION.md), with Herald `0.11.0` (basic pairing from `0.9.0+`), Samsung `0.4.0` or LG `0.2.0` |
 | A styled request from Design Studio or a Frigate example | [The standalone guide](STANDALONE.md) |
 

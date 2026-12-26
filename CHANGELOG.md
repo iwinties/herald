@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.13.1
+
+<!-- release:v0.13.1 -->
+### LG: live cameras keep playing
+
+**LG `0.4.1`**
+
+- **RTSP cameras.** The live view no longer ends with **Live view unavailable** a few seconds after the picture appears. LG’s player shows video without reporting its frames, and Herald took that for a frozen picture. A camera without a backup now has 12 seconds to start, as the guide says.
+- For a camera that sends a key frame only every 10 seconds, live view still fails. Set the key frame interval to 1 or 2 seconds in the camera’s settings. [Camera playback on LG](https://github.com/iwinties/herald/blob/v0.13.1/docs/HOME_ASSISTANT.md#camera-playback-on-lg-webos)
+- The optional anonymous usage statistics now include the webOS version, as the [privacy policy](https://github.com/iwinties/herald/blob/v0.13.1/docs/PRIVACY.md) already says. They stay off unless you turn them on.
+
+**LG and Samsung**
+
+- **Gladys Assistant.** The Herald pages on the TV now also say how pairing with Gladys starts. Samsung moves to `0.6.1` for this.
+
+**Guides**
+
+- **LG account.** The Developer Mode app needs your normal LG account, after you sign in once on LG’s developer site. The guides now say so and link to the page. [Install on LG](https://github.com/iwinties/herald/blob/v0.13.1/docs/SETUP.md#install-on-lg)
+- **Herald Remote Keys on Google Play.** The guides link to the add-on in the store for Android TV and Google TV. [Set it up](https://github.com/iwinties/herald/blob/v0.13.1/docs/SETUP.md#herald-remote-keys-add-on)
+- **Tautulli.** A script sends Plex alerts with poster art to the TV. [Tautulli script](https://github.com/iwinties/herald/blob/v0.13.1/examples/tautulli/README.md)
+
+**Android TV, Fire TV and Home Assistant** · No changes. They move to `0.13.1` with the release.
+
+**Updating** · On LG, choose **Install / Update Latest Release** in the installer, or leave daily updates on. Daily automatic TV updates are on by default for eligible TVs and can interrupt Herald briefly ([how to opt out](https://github.com/iwinties/herald/blob/v0.13.1/docs/SETUP.md#automatic-tv-updates)). Update the Home Assistant integration to `0.13.1` and restart Home Assistant when it suits you. Installers stay on `0.1.5` for Samsung and `0.1.10` for LG. Google Play follows its own schedule.
+
+**Testing scope.** Automated tests passed. We also played an RTSP camera with the LG app on LG’s own webOS 24 and webOS 26 firmware in an emulator. We have not tested this release on a physical TV.
+<!-- /release -->
+
 ## 0.13.0
 
 <!-- release:v0.13.0 -->

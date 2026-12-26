@@ -160,7 +160,7 @@ Automatic installs always keep the reported Standard or Remote shortcut edition 
 
 For both methods Home Assistant checks the paired TV identity over pinned HTTPS, verifies the official APK’s SHA-256, package, version and pinned signing certificate, then updates the installed app over local ADB. It checks the installed checksum and confirms the TV identity, version and edition again after the restart. If you use **Remote buttons (ADB)**, Home Assistant pauses button monitoring during the transfer and resumes it afterward.
 
-**Restart Herald over ADB if it stops answering** is on with ADB updates: after 2 minutes without a reply from a TV that was on, Home Assistant can restart Herald, at most every 15 minutes (see device diagnostics). If ADB fails while the TV is online, run the **Home Assistant cannot use ADB** repair and accept **Allow USB debugging?**. **Google Play TVs with the Herald Remote Keys add-on** get **Remote shortcut recovery (ADB)** instead, which only lets the **Remote shortcut is off** repair turn the add-on back on. Home Assistant never installs apps there and tests ADB only when you turn it on or run the repair; you update the [add-on](SETUP.md#herald-remote-keys-add-on).
+**Restart Herald over ADB if it stops answering** is on with ADB updates: after 2 minutes without a reply from a TV that was on, Home Assistant can restart Herald, at most every 15 minutes (see device diagnostics). If ADB fails while the TV is online, run the **Home Assistant cannot use ADB** repair and accept **Allow USB debugging?**. **Google Play TVs with the Herald Remote Keys add-on** get **Remote shortcut recovery (ADB)** instead, which only lets the **Remote shortcut is off** repair turn the add-on back on. Home Assistant never installs apps there and tests ADB only when you turn it on or run the repair; Google Play or you update the [add-on](SETUP.md#herald-remote-keys-add-on).
 
 <details>
 <summary>Remote shortcut sensor, pause switch and the <b>Remote shortcut is off</b> repair</summary>
@@ -307,6 +307,8 @@ If a camera appears black or interrupts a show, try **Protect current playback**
 - **Automatic** tries video first when available. A timed alert can switch to **Backup view** if video never starts or freezes. **Last seen** marks a still.
 - **Protect current playback** uses JPEG push, MJPEG or snapshots without opening a video decoder. If no image source works, the action fails. Some apps may still pause or hide the alert.
 - **Prefer video quality** tries video even if Automatic has learned to start with images. A backup can still take over.
+
+For an `rtsp://` camera, set the key frame interval (I-frame or GOP) to 1 or 2 seconds in the camera’s settings. The picture then appears sooner. At 10 seconds, live view on LG fails.
 
 Saved Home Assistant tours use each TV’s playback setting. For one `herald.show_card` or `herald.show_monitor` action, set `webos_playback` to `auto`, `protect` or `quality` alongside `entity_id`. With `protect`, use a camera entity or image source. Direct video URLs and video-only transports are rejected.
 

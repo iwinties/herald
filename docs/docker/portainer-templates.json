@@ -1,0 +1,63 @@
+{
+  "version": "2",
+  "templates": [
+    {
+      "type": 1,
+      "title": "Herald webOS Installer",
+      "description": "Install and update Herald on LG webOS TV 22+ sets over SSH, renew Developer Mode automatically every 24 hours and check for TV updates daily. Binds to 127.0.0.1:8798 by default; open via SSH tunnel on remote hosts.",
+      "note": "Standalone mode binds to loopback (127.0.0.1:8798) for local security. On a remote Docker host, open the wizard over an SSH tunnel: ssh -L 8798:127.0.0.1:8798 user@docker-host, then open http://127.0.0.1:8798.",
+      "categories": [
+        "Home Automation",
+        "Smart Home",
+        "Tools"
+      ],
+      "platform": "linux",
+      "logo": "https://herald.tbrkr.co/favicon.svg",
+      "image": "ghcr.io/iwinties/herald-webos-installer:latest",
+      "network": "host",
+      "restart_policy": "unless-stopped",
+      "env": [
+        {
+          "name": "HERALD_WEBOS_DATA_DIR",
+          "label": "Data directory",
+          "default": "/data"
+        }
+      ],
+      "volumes": [
+        {
+          "container": "/data",
+          "bind": "/opt/herald-webos-installer"
+        }
+      ]
+    },
+    {
+      "type": 1,
+      "title": "Herald Tizen Installer",
+      "description": "Install and update Herald on Samsung Tizen 4.0+ TVs over SDB, manage Samsung developer signing certificates and check for TV updates daily. Binds to 127.0.0.1:8799 by default; open via SSH tunnel on remote hosts.",
+      "note": "Standalone mode binds to loopback (127.0.0.1:8799) for local security. On a remote Docker host, open the wizard over an SSH tunnel: ssh -L 8799:127.0.0.1:8799 -L 4794:127.0.0.1:4794 user@docker-host, then open http://127.0.0.1:8799.",
+      "categories": [
+        "Home Automation",
+        "Smart Home",
+        "Tools"
+      ],
+      "platform": "linux",
+      "logo": "https://herald.tbrkr.co/favicon.svg",
+      "image": "ghcr.io/iwinties/herald-tizen-installer:latest",
+      "network": "host",
+      "restart_policy": "unless-stopped",
+      "env": [
+        {
+          "name": "HERALD_TIZEN_DATA_DIR",
+          "label": "Data directory",
+          "default": "/data"
+        }
+      ],
+      "volumes": [
+        {
+          "container": "/data",
+          "bind": "/opt/herald-tizen-installer"
+        }
+      ]
+    }
+  ]
+}

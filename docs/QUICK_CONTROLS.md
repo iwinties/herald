@@ -23,7 +23,7 @@ No TV app or integration yet? Start with [Setup](SETUP.md). To try colors and la
 
 | TV | Open the HUD with the remote |
 |---|---|
-| Android TV, Fire TV | With the Remote shortcut edition or the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on), enable **Hold Back**, set **Remote → Shortcut opens → HUD**, then hold Back. Or [map a remote button](SETUP.md#open-the-hud-from-a-remote-mapper) to Herald’s **Open HUD** shortcut. |
+| Android TV, Fire TV | With the Remote shortcut edition or the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on), also on [Google Play](https://play.google.com/store/apps/details?id=co.tbrkr.herald.remote), enable **Hold Back**, set **Remote → Shortcut opens → HUD**, then hold Back. Or [map a remote button](SETUP.md#open-the-hud-from-a-remote-mapper) to Herald’s **Open HUD** shortcut. |
 | LG webOS | Assign Herald to a Quick Access number (`1`-`8`) and long-press it. Rooted `webosbrew` TVs also support learned remote keys and `inputhook` → `triggerShortcut`. |
 | Samsung Tizen | A learned remote key, when the TV reports `remote_keys_v1`. |
 | Every TV | Call `herald.set_hud` with `state: open` or toggle `switch.<tv>_hud`. |

@@ -15,7 +15,7 @@ Already installed? [Pair your phone](#connect-a-phone) · [Add Home Assistant](H
 
 ## Android TV and Fire TV
 
-On Android TV or Google TV, install [Herald from Google Play](https://play.google.com/store/apps/details?id=co.tbrkr.herald). Open Herald and [show a test card](#set-up-with-the-remote). Google Play handles updates.
+On Android TV or Google TV, install [Herald from Google Play](https://play.google.com/store/apps/details?id=co.tbrkr.herald). Open Herald and [show a test card](#set-up-with-the-remote). Google Play handles updates. For remote buttons, also install [Herald Remote Keys](#herald-remote-keys-add-on).
 
 Using Fire TV? [Follow the Fire TV steps](#amazon-fire-tv).
 
@@ -37,7 +37,7 @@ Use **9414112** for Remote shortcut or **9247254** for the Remote Keys add-on. K
 |---|---|
 | **Standard** · `herald-<version>.apk` | Alerts, announcements, cameras, clock, status chips, the HUD, Home Assistant controls and the app list. Pro adds app launch and `AudioManager` controls. Standard omits Accessibility, Usage Access and Notification Access. |
 | **Remote shortcut** · `herald-<version>-remote-shortcut.apk` | Everything in Standard, plus remote keys (Accessibility), the current app (Usage Access) and media details and artwork (Notification Access). You choose which permissions to allow. |
-| **Herald Remote Keys add-on** · `herald-<version>-remote-keys.apk` | A separate app for Standard or Herald from Google Play. It adds the remote shortcut, remote keys and Home and Back commands (Accessibility). It has no internet access. [Set it up](#herald-remote-keys-add-on) |
+| **Herald Remote Keys add-on** · [Google Play](https://play.google.com/store/apps/details?id=co.tbrkr.herald.remote) or `herald-<version>-remote-keys.apk` | A separate app for Standard or Herald from Google Play. It adds the remote shortcut, remote keys and Home and Back commands (Accessibility). It has no internet access. [Set it up](#herald-remote-keys-add-on) |
 
 To switch between Standard and Remote shortcut, open the other APK and choose **Update**. If Android asks you to uninstall Herald, cancel to keep your data. If you switch back to Remote shortcut, open **Remote → Remote shortcut** and turn on Accessibility again if prompted.
 
@@ -168,7 +168,7 @@ Sideloaded Fire TV APKs activate Herald Pro through web checkout at `herald.tbrk
 
 ## Samsung Tizen
 
-**Preview** · Tizen 4.0 or later (2018+) · Herald `0.6.0` · Installer `0.1.5`
+**Preview** · Tizen 4.0 or later (2018+) · Herald `0.6.1` · Installer `0.1.5`
 
 You’ll need a free Samsung account and a TV on the same network as the installer.
 
@@ -177,7 +177,9 @@ You’ll need a free Samsung account and a TV on the same network as the install
 - For **Home Assistant OS or Supervised**, [add the repository](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald), install **Herald Tizen Installer**, start it and choose **Open Web UI**.
 - On a **computer**, download the [desktop installer](https://github.com/iwinties/herald/releases/latest) for Linux, macOS or Windows and its `.sha256` file. On macOS, run `codesign --force --sign - <file>` first. Run the installer with `serve` and open `http://127.0.0.1:8799`.
 
-[Docker and command line](../tizen/installer/README.md) · [Apps2Samsung](../tizen/installer/apps2samsung/README.md)
+[Docker and command line](../tizen/installer/README.md) · [Apps2Samsung](../tizen/installer/apps2samsung/README.md) · [Portainer template](docker/portainer-templates.json)
+
+Pre-built multi-arch (`linux/amd64`, `linux/arm64`) standalone images are published at `ghcr.io/iwinties/herald-tizen-installer:latest` (bound to `127.0.0.1:8799` for local security; on a remote Docker, Unraid or Portainer host, forward ports `8799` and `4794` over SSH while running the wizard).
 
 ### Install on Samsung
 
@@ -235,14 +237,14 @@ Some sets can decode only one video stream at a time. If an image freezes when y
 
 <a id="lg-webos-preview"></a>
 
-**Preview** · webOS TV 22 or later · Herald `0.4.0` · Installer `0.1.10`
+**Preview** · webOS TV 22 or later · Herald `0.4.1` · Installer `0.1.10`
 
 Use the **Overlay** package for alerts, cameras and pairing. It’s the default. **Store Preview** is a separate gallery that replaces the receiver and can’t receive alerts.
 
 ### Open the LG installer
 
 - For **Home Assistant OS or Supervised**, [add the repository](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald), install **Herald webOS Installer**, start it and choose **Open Web UI**.
-- On a **computer**, run `node webos/installer/app/cli.mjs serve` from the Herald repository with Node.js 20 or later, or [use Docker](../webos/installer/README.md). Open `http://127.0.0.1:8798`.
+- On a **computer**, run `node webos/installer/app/cli.mjs serve` from the Herald repository with Node.js 20 or later, or [use Docker](../webos/installer/README.md) (`ghcr.io/iwinties/herald-webos-installer:latest`, [Portainer template](docker/portainer-templates.json)). Open `http://127.0.0.1:8798` (on a remote Docker, Unraid or Portainer host, forward port `8798` over SSH while running the wizard).
 
 The installer checks that the TV has Node.js 12.21 or later. Keep the TV and installer on the same network.
 
@@ -250,10 +252,13 @@ The installer checks that the TV has Node.js 12.21 or later. Keep the TV and ins
 
 Already using Homebrew Channel? [Follow the rooted setup](#rooted-lg-tvs).
 
-1. On your TV, install **Developer Mode** from the LG Content Store. Sign in with a free LG developer account and turn on **Dev Mode Status**. The TV will restart.
-2. Reopen **Developer Mode**, turn on **Key Server** and note the six-character passphrase.
-3. In the installer, scan for the TV and enter the passphrase. Once the installer saves the key, you can turn off **Key Server**.
-4. Choose **Install / Update Latest Release**. Wait for Herald to open and the installer to confirm the receiver is reachable.
+1. On a computer or phone, sign in once on [LG’s developer site](https://webostv.developer.lge.com/login) with your LG account. It’s the same account that installs apps on the TV. If you don’t have one, choose **Sign up**. Use an email address and password, because the TV asks for them.
+2. On your TV, install **Developer Mode** from the LG Content Store. Sign in with the same email address and password and turn on **Dev Mode Status**. The TV will restart.
+3. Reopen **Developer Mode**, turn on **Key Server** and note the six-character passphrase.
+4. In the installer, scan for the TV and enter the passphrase. Once the installer saves the key, you can turn off **Key Server**.
+5. Choose **Install / Update Latest Release**. Wait for Herald to open and the installer to confirm the receiver is reachable.
+
+If Developer Mode refuses your account, sign in on LG’s developer site again and accept the developer terms if LG shows them.
 
 [Pair your phone](COMPANION.md#pair-a-phone) or [send a message from Home Assistant](HOME_ASSISTANT.md#install). Start in the app you want to pair and the code appears on the TV. You can also start on the TV with **Settings → Pair Home Assistant**, which shows the code and the steps.
 
@@ -329,9 +334,9 @@ Check that the fingerprint matches the one on the TV before you enter the six-di
 Update in place to keep your pairings, settings and [original Free limits](MIGRATION.md#keep-your-original-free-limits).
 
 - Use the installer for [Samsung](#update-samsung) or [LG](#update-lg). [Check daily updates](#samsung-tizen-and-lg-webos-installers).
-- Update the **Home Assistant** integration to `0.13.0` in **Settings → Updates** (2026.11+) or HACS (2026.10), then restart Home Assistant. Updating the integration alone leaves your TV app unchanged.
+- Update the **Home Assistant** integration to `0.13.1` in **Settings → Updates** (2026.11+) or HACS (2026.10), then restart Home Assistant. Updating the integration alone leaves your TV app unchanged.
 
-[What changed in 0.13.0](../CHANGELOG.md#0130)
+[What changed in 0.13.1](../CHANGELOG.md#0131)
 
 ### Android and Fire TV updates
 
@@ -339,7 +344,7 @@ Keep your installed edition. Herald itself never needs **Install unknown apps**.
 
 | Method | How |
 |---|---|
-| **Google Play** | Open [Herald on Google Play](https://play.google.com/store/apps/details?id=co.tbrkr.herald) and choose **Update** if available. Play updates can arrive later than GitHub releases. Keep Herald installed while you wait. |
+| **Google Play** | Open [Herald on Google Play](https://play.google.com/store/apps/details?id=co.tbrkr.herald) and choose **Update** if available. Do the same for the [Remote Keys add-on](https://play.google.com/store/apps/details?id=co.tbrkr.herald.remote) if you installed it there. Play updates can arrive later than GitHub releases. Keep Herald installed while you wait. |
 | **Home Assistant over local ADB** | On each paired TV, open **Configure → TV settings → TV app updates (ADB)**. [Daily updates](#automatic-tv-updates) include prereleases and keep the installed edition. For one-click installs use `update.<tv>_herald_app`. For 0.6.3 or earlier, choose **Standard** or **Remote shortcut** manually once. [Setup and verification](HOME_ASSISTANT.md#updates-and-recovery) |
 | **Obtainium** | Track GitHub releases on your TV with the preset for [Standard](obtainium/herald-standard.json) or [Remote shortcut](obtainium/herald-remote-shortcut.json). The [Remote Keys add-on](obtainium/herald-remote-keys.json) has its own. |
 | **Downloader or TV browser** | Enter **`7352769`** (**Standard**), **`9414112`** (**Remote shortcut**), or **`9247254`** (**Remote Keys add-on**) in Downloader, or open **About → Update Herald** for a QR code and the link for your edition (`herald.tbrkr.co/dl/standard` or `herald.tbrkr.co/dl/remote-shortcut`). Select **Check for update** to check GitHub on demand. |
@@ -348,7 +353,7 @@ Keep your installed edition. Herald itself never needs **Install unknown apps**.
 
 **Keep Herald installed while you update.** A TV that ran Herald before the new limits keeps [Original Free](MIGRATION.md#keep-your-original-free-limits) across updates as long as it retains its app data. Clearing storage, removing the app or resetting the TV can erase its original limits, settings and pairings. Restoring a purchase restores paid access. It can’t restore lost local data.
 
-- **Android TV, Google TV and Fire TV** need an update with a compatible app ID and signing identity. Update a Play installation in Google Play. For APKs, use your installed edition’s update path (`adb install -r`, Downloader or Home Assistant ADB updates). The Remote Keys add-on updates separately.
+- **Android TV, Google TV and Fire TV** need an update with a compatible app ID and signing identity. Update a Play installation in Google Play. For APKs, use your installed edition’s update path (`adb install -r`, Downloader or Home Assistant ADB updates). The Remote Keys add-on updates separately, from Google Play or GitHub.
 - **Samsung** needs the same author signing profile. The installer warns before any removal or reinstall. If the installer reports an author mismatch, choose **Cancel** and locate the original profile. Selecting reinstall can remove the existing app.
 - **LG** needs a working Developer Mode session or your existing Homebrew setup. Renew Developer Mode before expiry. LG can remove sideloaded apps when it expires, even when daily installer updates are enabled. The installer warns before any uninstall with **Cancel** as the safe choice.
 
@@ -410,14 +415,16 @@ Otherwise, Herald can restart at the next Android background check. These run at
 
 Herald Remote Keys (`herald-<version>-remote-keys.apk`, Android package `co.tbrkr.herald.remote`) brings the [remote shortcut](#focus-a-camera-monitor-with-the-remote), [remote keys](#remote-keys) and Home Assistant’s Home and Back commands to **Standard** and to Herald from **Google Play**. Herald itself stays without the Accessibility permission. The add-on has no internet permission. It talks only to Herald on the same TV, over a local Android connection that both apps check is signed by the same developer. [Privacy details](PRIVACY.md#herald-remote-keys-add-on)
 
-1. Enter **`9247254`** (`herald.tbrkr.co/dl/remote-keys`) in Downloader, or download `herald-<version>-remote-keys.apk` from the [release page](https://github.com/iwinties/herald/releases/latest) and install it like Herald. Either app can go first. If you install the add-on before Herald, Android connects them once Herald is installed.
+Using Herald from Google Play or the Standard APK? Remote buttons need the free **Herald Remote Keys** app. The Remote shortcut edition has them built in and doesn’t need it.
+
+1. On Android TV or Google TV, install [Herald Remote Keys from Google Play](https://play.google.com/store/apps/details?id=co.tbrkr.herald.remote). On Fire TV, or without Google Play, enter **`9247254`** (`herald.tbrkr.co/dl/remote-keys`) in Downloader, or download `herald-<version>-remote-keys.apk` from the [release page](https://github.com/iwinties/herald/releases/latest). Either app can go first. If you install the add-on before Herald, Android connects them once Herald is installed.
 2. Open **Herald Remote Keys** from the TV’s apps. Choose **Enable Remote Keys**, read the AccessibilityService API disclosure and choose **Agree & open settings**. Turn on **Herald Remote Keys** in Android Accessibility.
 3. Back in Herald Remote Keys, wait for **Remote Keys is on**. Then choose the shortcut and keys in Herald under **Remote**, as on Remote shortcut.
 
 <details>
 <summary><b>Recover:</b> Android says the setting is restricted, or the TV has no Accessibility switch</summary>
 
-Open **Settings → Apps → Herald Remote Keys**, choose **Allow restricted settings**, then choose **Enable Remote Keys** again. Android applies this to Accessibility apps installed from a browser or file manager. An APK installed over ADB (`adb install herald-<version>-remote-keys.apk`) isn’t restricted. On Fire TV, or a TV without that switch, turn it on from a computer with ADB and keep the Accessibility services that are already on:
+Open **Settings → Apps → Herald Remote Keys**, choose **Allow restricted settings**, then choose **Enable Remote Keys** again. Android applies this to Accessibility apps installed from a browser or file manager. Herald Remote Keys from Google Play or over ADB (`adb install herald-<version>-remote-keys.apk`) isn’t restricted. On Fire TV, or a TV without that switch, turn it on from a computer with ADB and keep the Accessibility services that are already on:
 
 1. Run `adb shell settings get secure enabled_accessibility_services`.
 2. If it prints `null` or nothing, run `adb shell settings put secure enabled_accessibility_services co.tbrkr.herald.remote/.RemoteKeysService`. Otherwise, put back what it printed, without `null` or an earlier `co.tbrkr.herald.remote/.RemoteKeysService` entry, and add `:co.tbrkr.herald.remote/.RemoteKeysService` at the end, for example `adb shell settings put secure enabled_accessibility_services 'com.example/.Service:co.tbrkr.herald.remote/.RemoteKeysService'`.
@@ -435,11 +442,11 @@ Herald Remote Keys shows what it needs next:
 | **Agree before Remote Keys starts** | Accessibility is on, but you haven’t agreed to the disclosure, so the add-on stays idle and lets every button through. Read it and choose **Agree**. |
 | **Herald is not running** | Open Herald and choose **Start receiving**. |
 | **Connecting to Herald** | Open Herald once if this doesn’t change in a few seconds. |
-| **Update Herald and Herald Remote Keys** | Install the add-on from the latest release. If Herald was installed after an older add-on, reinstall the add-on. |
-| **Herald comes from a different source** | Install Herald from Google Play or Herald’s GitHub releases, and the add-on from Herald’s GitHub releases. Builds from anywhere else can’t connect. |
+| **Update Herald and Herald Remote Keys** | Update both apps where you installed them. If Herald was installed after an older add-on, reinstall the add-on. |
+| **Herald comes from a different source** | Install Herald and the add-on from Google Play or from Herald’s GitHub releases. You can mix the two. Builds from anywhere else can’t connect. |
 | **Herald’s own shortcut is in charge** | The Remote shortcut edition is installed, so its built-in shortcut runs your keys and the add-on stays idle. No button acts twice. |
 
-Google Play updates Herald without touching the add-on, and Herald’s updates keep it connected. Update the add-on from the release page when a new one is out. Home Assistant never installs or updates it. To stop using it, turn it off in Android Accessibility or uninstall Herald Remote Keys. Herald reports the shortcut as off right away.
+Google Play updates Herald and the add-on separately. Update an add-on from GitHub from the release page or with Obtainium. Home Assistant never installs or updates the add-on. To stop using it, turn it off in Android Accessibility or uninstall Herald Remote Keys. Herald reports the shortcut as off right away.
 
 ## Pause remote shortcuts
 
