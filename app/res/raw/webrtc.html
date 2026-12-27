@@ -1,6 +1,6 @@
 <!doctype html>
 <html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}#v{width:100%;height:100%;object-fit:contain;display:block}#wall{display:none;position:fixed;top:0;right:0;bottom:0;left:0;background:#000}.tile{position:absolute;overflow:hidden;background:#000}.tile video{width:100%;height:100%;display:block}</style>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}#v,#sv{width:100%;height:100%;object-fit:contain;display:block}#wall{display:none;position:fixed;top:0;right:0;bottom:0;left:0;background:#000}.tile{position:absolute;overflow:hidden;background:#000}.tile video{width:100%;height:100%;display:block}</style>
 </head><body><video id="v" autoplay playsinline muted poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video><div id="wall"></div>
 <script>
 // Herald WebRTC player (PLAN-20261201-webrtc-via-ha + PLAN-20261207-camera-reliability).
@@ -371,6 +371,15 @@ function firstFrame(s, v) {
 }
 
 function startFrameCount(s, v) {
+  if (s.softPlayer) {
+    s.frameRead = function () { return s.softPlayer.stats().drawn; };
+    var softInterval = setInterval(function () {
+      if (s.stopped || !s.pc) { clearInterval(softInterval); return; }
+      bridge(s.slot, s.gen, 'frames', s.frameRead());
+    }, 1000);
+    s.timers.push(softInterval);
+    return;
+  }
   if (s.probeFrames) {
     var probeShown = s.frameRead || function () { return currentProbeFrames(s, v); };
     s.frameRead = probeShown;
@@ -515,6 +524,85 @@ function gather(p) {
   });
 }
 
+// Software video (LG only, opts.soft): the encoded frames go to the player of the page around this one, which decodes
+// and draws them. They never reach the browser's own decoder, so the TV's video output stays with the programme.
+function startSoftPicture(s, v) {
+  var canvas = document.createElement('canvas');
+  canvas.id = 'sv';
+  v.style.display = 'none';
+  document.body.appendChild(canvas);
+  s.softCanvas = canvas;
+}
+
+// False when this browser cannot hand out encoded H.264 frames.
+function limitToH264(transceiver) {
+  if (typeof RTCRtpReceiver !== 'function' || typeof RTCRtpReceiver.prototype.createEncodedStreams !== 'function') return false;
+  if (typeof RTCRtpReceiver.getCapabilities !== 'function' || !transceiver ||
+      typeof transceiver.setCodecPreferences !== 'function') return true;
+  var found = RTCRtpReceiver.getCapabilities('video');
+  var h264 = (found ? found.codecs : []).filter(function (c) { return /^video\/h264$/i.test(c.mimeType); });
+  if (!h264.length) return false;
+  transceiver.setCodecPreferences(h264);
+  return true;
+}
+
+function startSoftTrack(s, v, soft, softMode, receiver) {
+  phase(s, 'track');
+  try {
+    s.softReader = receiver.createEncodedStreams().readable.getReader();
+  } catch (e) {
+    failOnce(s, 'soft_unsupported');
+    return;
+  }
+  s.softPlayer = soft.createPlayer({
+    canvas: s.softCanvas,
+    mode: softMode,
+    onFirstFrame: function (size) {
+      s.statsWidth = size.width;
+      s.statsHeight = size.height;
+      firstFrame(s, v);
+    },
+    onOverload: function () {
+      s.softPlayer.setMode('keyframes');
+      bridge(s.slot, s.gen, 'softMode', 'keyframes');
+    },
+    onFail: function (reason) { failOnce(s, 'soft_' + reason); }
+  });
+  var checkedType = null;
+  // The other side may send another codec than the one it agreed to.
+  function isH264(frame) {
+    var type = typeof frame.getMetadata === 'function' ? frame.getMetadata().payloadType : null;
+    if (type == null || type === checkedType) return true;
+    checkedType = type;
+    var codecs = typeof receiver.getParameters === 'function' ? receiver.getParameters().codecs || [] : [];
+    return !codecs.some(function (c) { return c.payloadType === type && !/^video\/h264$/i.test(c.mimeType); });
+  }
+  function read() {
+    s.softReader.read().then(function (part) {
+      if (s.stopped || part.done) return;
+      var frame = part.value;
+      if (!isH264(frame)) {
+        failOnce(s, 'soft_unsupported');
+        return;
+      }
+      s.softPlayer.push({
+        key: frame.type === 'key',
+        ptsMs: Math.floor((frame.timestamp >>> 0) / 90),
+        data: new Uint8Array(frame.data)
+      });
+      read();
+    }, function () { failOnce(s, 'soft_decode'); });
+  }
+  read();
+}
+
+function stopSoft(s) {
+  if (s.softReader) { try { s.softReader.cancel().catch(function () {}); } catch (e) {} }
+  if (s.softPlayer) s.softPlayer.close();
+  s.softCanvas.remove();
+  s.v.style.display = '';
+}
+
 function stopSlot(slot) {
   var s = slots[slot];
   if (!s) return;
@@ -534,6 +622,7 @@ function stopSlot(slot) {
   if (s.v) {
     try { s.v.onplaying = s.v.onpause = s.v.onemptied = s.v.onerror = null; s.v.srcObject = null; } catch (e) {}
   }
+  if (s.softCanvas) stopSoft(s);
   if (s.pc) { try { s.pc.close(); } catch (e) {} s.pc = null; }
   if (slot === 0) pc = null;
   delete slots[slot];
@@ -541,6 +630,7 @@ function stopSlot(slot) {
 
 async function startSlot(slot, gen, kind, url, servers, channel, muted, diagnostics, auth, opts) {
   stopSlot(slot);
+  var soft = !wallMode && opts && opts.soft && typeof heraldSoft !== 'undefined' ? heraldSoft : null;
   var v = wallMode ? wallVideos[slot] : document.getElementById('v');
   var probeFrames = Boolean(opts && opts.probeFrames);
   var s = {
@@ -568,17 +658,30 @@ async function startSlot(slot, gen, kind, url, servers, channel, muted, diagnost
         failOnce(s, code === 3 ? 'decode' : code === 4 ? 'unsupported' : code === 2 ? 'connect' : 'video_error');
       };
     }
-    var p = s.pc = new RTCPeerConnection({iceServers: servers || [], sdpSemantics: 'unified-plan'});
+    var config = {iceServers: servers || [], sdpSemantics: 'unified-plan'};
+    if (soft) {
+      startSoftPicture(s, v);
+      config.encodedInsertableStreams = true;
+    }
+    var p = s.pc = new RTCPeerConnection(config);
     if (slot === 0) pc = p;
     if (diagnostics) { beginDiagnostics(s, p, v); phase(s, 'peer'); }
     var hasTransceiver = typeof p.addTransceiver === 'function';
     if (hasTransceiver) {
-      p.addTransceiver('video', {direction: 'recvonly'});
-      p.addTransceiver('audio', {direction: 'recvonly'});
+      var videoTransceiver = p.addTransceiver('video', {direction: 'recvonly'});
+      if (!soft) p.addTransceiver('audio', {direction: 'recvonly'});
+    }
+    if (soft && !limitToH264(videoTransceiver)) {
+      failOnce(s, 'soft_unsupported');
+      return;
     }
     if (channel) p.createDataChannel(channel);
     p.ontrack = function (e) {
       if (s.stopped || s.pc !== p) return;
+      if (soft) {
+        if (e.track.kind === 'video' && !s.softPlayer) startSoftTrack(s, v, soft, opts.softMode, e.receiver);
+        return;
+      }
       if (e.track.kind === 'video') phase(s, 'track');
       var tracks = s.media ? s.media.getTracks() : [];
       if (tracks.indexOf(e.track) < 0) tracks.push(e.track);

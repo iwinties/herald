@@ -25,6 +25,7 @@ from pathlib import Path
 import re
 import shlex
 import struct
+import sys
 import tempfile
 import time
 from typing import Callable
@@ -38,7 +39,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .client import ApiError
+from .client import ApiError, probe_when_quiet
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -1053,10 +1054,40 @@ async def async_download_verified_apk(
     return dest_path, verified_sha
 
 
-def _default_device_factory(host: str, port: int):
-    from adb_shell.adb_device_async import AdbDeviceTcpAsync
+class AdbConnectionClosed(ConnectionError):
+    """The other end closed the ADB connection."""
 
-    return AdbDeviceTcpAsync(host, port)
+
+def closed_by_peer(exc: BaseException) -> bool:
+    """True for AdbConnectionClosed, and for the AdbUpdateError that `_connect_adb` raised from one."""
+    return isinstance(exc, AdbConnectionClosed) or isinstance(exc.__cause__, AdbConnectionClosed)
+
+
+def adb_shell_version() -> str | None:
+    """The version of the adb-shell library in use, or None while no ADB connection has loaded it."""
+    version = getattr(sys.modules.get("adb_shell"), "__version__", None)
+    return version if isinstance(version, str) else None
+
+
+def _default_device_factory(host: str, port: int):
+    from adb_shell.adb_device_async import AdbDeviceAsync
+    from adb_shell.transport.tcp_transport_async import TcpTransportAsync
+
+    class _Transport(TcpTransportAsync):
+        async def connect(self, transport_timeout_s):
+            await super().connect(transport_timeout_s)
+            # A connection can die without a word, for example in a router. Nothing else ends the button stream then.
+            probe_when_quiet(getattr(self, "_writer", None))
+
+        async def bulk_read(self, numbytes, transport_timeout_s):
+            data = await super().bulk_read(numbytes, transport_timeout_s)
+            if numbytes > 0 and not data:
+                # adb-shell 0.4.4 repeats an empty read at once, without yielding, until its read timeout:
+                # that stops Home Assistant's event loop (issue 20). No data means the other end closed.
+                raise AdbConnectionClosed("ADB connection closed")
+            return data
+
+    return AdbDeviceAsync(_Transport(host, port))
 
 
 def _load_signer(key_path: str):

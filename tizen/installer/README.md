@@ -143,13 +143,11 @@ Then open **`http://127.0.0.1:8799`**. Standalone mode strictly requires IPv4 lo
 
 ## 3. Apps2Samsung & TV-Store Support
 
-Users who already manage Samsung sideloaded apps with **Apps2Samsung** (and on-TV **TV-Store**) can install and update Herald without running Herald's installer:
+Already using **Apps2Samsung** or its on-TV **TV-Store**? Herald is in their community catalog, in one version for Tizen 9+ and one for Tizen 4-8. Pick **Herald** there and install it without this installer. [Steps and updates](apps2samsung/README.md#install-herald-with-apps2samsung)
 
-- **Official Community Catalog PR (`apps2samsung/iwinties__herald.json`):** Ready-to-submit `Apps2Samsung/tizen-community-packages` package manifest (`category: "home"`, `source: "release"`, `cert_level: "public"`, `flags: ["closed-source", "freemium"]`, matching `^HeraldReceiver-.*-unsigned[.]tpk$`).
-- **Self-Hosted Signed Repository (`apps2samsung/generate_repo.py`):** Zero-pip Python 3 + `openssl` CLI implementing Apps2Samsung Independent Repository Format v1 (`keygen` with RSA `>= 3072`-bit enforcement, `build`, `verify`) for hosting `https://herald.tbrkr.co/tizen/repository.json.signed` + `repository.pem` + `repository.json`.
-- **7-Day Freshness Cadence:** Apps2Samsung/TV-Store reject manifests whose `generatedAt` is older than 7 days (`expired`), more than 1 hour ahead (`future`), or older than the previously accepted timestamp (`rollback`). Re-sign on a daily schedule even between releases.
+Stay with the tool you installed Herald with. A Samsung TV accepts an update only from the same author certificate, and this installer’s automatic updates need its own saved profile.
 
-See [`apps2samsung/README.md`](apps2samsung/README.md) for full maintainer publishing instructions.
+Herald doesn’t publish a repository of its own to add as a source. The `apps2samsung/` folder holds the catalog entry and tools for [hosting your own signed repository](apps2samsung/README.md#2-hosting-your-own-signed-repository-optional).
 
 ---
 

@@ -111,7 +111,7 @@ node webos/installer/app/cli.mjs pair-key --host 192.0.2.50 --passphrase AB12CD
 # 3. Install latest SHA-256 verified release (or a local .ipk with optional --sha256)
 node webos/installer/app/cli.mjs install --tv 192.0.2.50
 node webos/installer/app/cli.mjs install --tv 192.0.2.50 \
-  --ipk ./co.tbrkr.herald_0.4.2_all.ipk \
+  --ipk ./co.tbrkr.herald_0.5.0_all.ipk \
   --sha256 <64-hex-sha256>
 # Optional: provision a one-time headless bootstrap secret (for unpaired TVs, expires in 10 min)
 node webos/installer/app/cli.mjs install --tv 192.0.2.50 --bootstrap --bootstrap-client "Home Assistant"
@@ -172,7 +172,7 @@ On rooted LG TVs with Homebrew Channel SSH enabled on port `22`, install Herald 
 node webos/installer/app/cli.mjs install \
   --tv 192.0.2.50 \
   --mode homebrew_root \
-  --ipk ./co.tbrkr.herald_0.4.2_all.ipk \
+  --ipk ./co.tbrkr.herald_0.5.0_all.ipk \
   --elevate \
   --install-initd
 
@@ -228,10 +228,12 @@ A published prerelease can carry a webOS package. The package filename still use
 
 ### Self-Hosted Homebrew Channel Repository & `webosbrew/apps-repo` Catalog
 
-[`homebrew-repo/`](homebrew-repo/) provides pure-Node (`>= 20`) tooling for distributing Herald directly through the TV's **Homebrew Channel** app (`org.webosbrew.hbchannel`):
+Herald isn’t in the **Homebrew Channel** catalog yet ([in review](https://github.com/webosbrew/apps-repo/pull/446)) and publishes no Homebrew repository of its own. On a rooted TV, use this installer.
+
+For maintainers, [`homebrew-repo/`](homebrew-repo/) provides pure-Node (`>= 20`) tooling for distributing Herald directly through the TV's Homebrew Channel app (`org.webosbrew.hbchannel`):
 
 - **`homebrew-repo/generate_repo.mjs` (`keygen`, `build`, `verify`):** Safely inspects `.ipk` archives, generates `org.webosbrew.hbchannel`-compatible `repo.json`, standalone `co.tbrkr.herald.json` manifest, `SHA256SUMS`, and optional detached Ed25519 signatures (`repo.json.sig`, `co.tbrkr.herald.json.sig`, `repo.pub.pem`) using atomic staged publication with backup rollback and strict public HTTPS FQDN URL validation.
-- **`homebrew-repo/co.tbrkr.herald.yml`:** Ready-to-submit `webosbrew/apps-repo` community catalog descriptor.
+- **`homebrew-repo/co.tbrkr.herald.yml`:** The `webosbrew/apps-repo` community catalog descriptor, as submitted.
 - **`homebrew-repo/validate_homebrew_repo.mjs`:** Offline schema, SHA-256, Ed25519 signature, URL allowlist, tamper rejection, and rollback test suite.
 
 See [`homebrew-repo/README.md`](homebrew-repo/README.md) for step-by-step custom repository hosting and `webosbrew/apps-repo` PR instructions.

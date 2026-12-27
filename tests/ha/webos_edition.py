@@ -1,6 +1,7 @@
 """Offline Home Assistant tests for non-Android webOS edition guards."""
 
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from fake_herald import FakeHerald, action, pair, run, until
@@ -975,6 +976,141 @@ def test_webos_edition():
             east.flags.pop("allowances_v1", None)
             east.flags.update(saved_pro_flags)
             await box.async_refresh()
+
+        # A TV that lists video_decoders can decode H.264 itself, away from its own video player.
+        # Protect then sends live video with decoder software where that can work, else images as before.
+        saved_decoder_flags = {k: east.flags[k] for k in ("video_decoders", "soft_h264") if k in east.flags}
+        no_time_limit = {"duration": 0, "sticky_cap": 0}
+
+        async def decoders(soft):
+            east.flags["video_decoders"] = ["hardware", "software"]
+            east.flags.pop("soft_h264", None)
+            if soft is not None:
+                east.flags["soft_h264"] = soft
+            await box.async_refresh()
+
+        async def show(card_id, video, **extra):
+            reply = await action(hass, "show_card", device_id=box.device_id, id=card_id, video=video, **extra)
+            assert reply[box.device_id]["ok"] is True, (card_id, reply)
+            return east.seen("POST", "cards")[-1]["video"]
+
+        async def refused(card_id, video, **extra):
+            posted_before = len(east.seen("POST", "cards"))
+            reply = await action(hass, "show_card", device_id=box.device_id, id=card_id, video=video, **extra)
+            assert reply[box.device_id]["ok"] is False, (card_id, reply)
+            assert len(east.seen("POST", "cards")) == posted_before, card_id
+            return reply[box.device_id]["error"]
+
+        def images_only(video):
+            return "push" in video and not {"url", "webrtc", "whep", "decoder"} & set(video)
+
+        stream_source = AsyncMock(return_value="rtsp://fixture.invalid/front")
+        fixture_camera = type(webrtc.get_camera_from_entity_id(hass, cam_webrtc))
+        try:
+            with patch("homeassistant.components.camera.async_get_stream_source", new=stream_source):
+                # R14 A TV app without video_decoders has one player only: naming it changes nothing.
+                old = {"mjpeg": "http://fixture.invalid/mjpeg", "decoder": "hardware"}
+                assert await show("wp-old-typed", dict(old)) == old
+                kept = await show("wp-old-camera", {"camera": cam_front, "decoder": "hardware"})
+                assert "push" in kept and "url" not in kept, kept
+                error = await refused("wp-old-video", {"url": "rtsp://fixture.invalid/direct", "decoder": "hardware"})
+                assert webos_playback.PROTECT_VIDEO_REJECTED in error, error
+
+                await decoders(True)
+                # (a) An RTSP camera, on its own and with a card that has no time limit and so no backup.
+                sw = await show("wp-soft-rtsp", {"camera": cam_front})
+                assert sw["url"] == "rtsp://fixture.invalid/front" and sw["decoder"] == "software", sw
+                sw = await show("wp-soft-sticky", {"camera": cam_front}, style=no_time_limit)
+                assert sw == {"url": "rtsp://fixture.invalid/front", "decoder": "software"}, sw
+                sw = await show("wp-soft-stream", {"camera": cam_front, "transport": "stream"})
+                assert sw == {"url": "rtsp://fixture.invalid/front", "decoder": "software"}, sw
+                # (f) and (j) What Protect still refuses.
+                for bad in (
+                    {"camera": cam_front, "decoder": "hardware"},
+                    {"url": "rtsp://fixture.invalid/direct", "decoder": "hardware"},
+                    {"whep": "https://fixture.invalid/whep", "decoder": "hardware"},
+                ):
+                    error = await refused("wp-soft-hardware", bad)
+                    assert webos_playback.PROTECT_HARDWARE_REJECTED in error, (bad, error)
+                for bad in (
+                    {"camera": cam_front, "transport": "hls"},
+                    {"url": "https://fixture.invalid/live.m3u8"},
+                    {"url": "https://fixture.invalid/clip.mp4"},
+                ):
+                    error = await refused("wp-soft-refused", bad)
+                    assert webos_playback.PROTECT_VIDEO_REJECTED in error, (bad, error)
+                # (h) Direct sources: the TV must have shown that it can decode H.264.
+                direct = (
+                    {"whep": "https://fixture.invalid/whep"},
+                    {"url": "rtsp://fixture.invalid/direct"},
+                )
+                for source in direct:
+                    assert await show("wp-soft-direct", dict(source)) == {**source, "decoder": "software"}
+                await decoders(None)
+                for source in direct:
+                    error = await refused("wp-soft-direct-unknown", dict(source))
+                    assert webos_playback.PROTECT_VIDEO_REJECTED in error, (source, error)
+                error = await refused("wp-soft-stream-unknown", {"camera": cam_front, "transport": "stream"})
+                assert webos_playback.PROTECT_VIDEO_REJECTED in error, error
+                # (c) Before the TV's first try, only a card with a backup may try.
+                sw = await show("wp-soft-first", {"camera": cam_front})
+                assert sw["url"] == "rtsp://fixture.invalid/front" and sw["decoder"] == "software", sw
+                assert "push" in sw["fallback"], sw
+                # (d) No time limit, no backup: images. (e) A TV that cannot decode H.264: images.
+                assert images_only(await show("wp-soft-first-sticky", {"camera": cam_front}, style=no_time_limit))
+                await decoders(False)
+                assert images_only(await show("wp-soft-cannot", {"camera": cam_front}))
+                error = await refused("wp-soft-cannot-stream", {"camera": cam_front, "transport": "stream"})
+                assert webos_playback.PROTECT_VIDEO_REJECTED in error, error
+                # A camera whose stream address cannot be read still shows its images.
+                await decoders(True)
+                stream_source.side_effect = RuntimeError("camera offline")
+                assert images_only(await show("wp-soft-no-source", {"camera": cam_front}))
+                stream_source.side_effect = None
+
+                # (i) Quality names the TV's own player, unless the caller chose a decoder.
+                quality = {"webos_playback": "quality"}
+                hw = await show("wp-hard-rtsp", {"camera": cam_front}, **quality)
+                assert hw["url"] == "rtsp://fixture.invalid/front" and hw["decoder"] == "hardware", hw
+                for source in direct:
+                    assert await show("wp-hard-direct", dict(source), **quality) == {**source, "decoder": "hardware"}
+                hw = await show("wp-hard-chosen", {"camera": cam_front, "decoder": "auto"}, **quality)
+                assert hw["decoder"] == "auto", hw
+                assert "decoder" not in await show("wp-hard-image", {"mjpeg": "http://fixture.invalid/mjpeg"}, **quality)
+                # Automatic leaves the choice to the TV.
+                assert "decoder" not in await show("wp-auto", {"camera": cam_front}, webos_playback="auto")
+
+                stream_source.return_value = None
+                # (b) A camera with WebRTC only.
+                sw = await show("wp-soft-webrtc", {"camera": cam_webrtc})
+                assert "token" in sw["webrtc"] and sw["decoder"] == "software", sw
+                # (k) A WebRTC source that is not used leaves nothing registered for this TV.
+                sessions = set(box.webrtc)
+                await decoders(None)
+                assert images_only(await show("wp-soft-webrtc-sticky", {"camera": cam_webrtc}, style=no_time_limit))
+                await decoders(False)
+                assert images_only(await show("wp-soft-webrtc-cannot", {"camera": cam_webrtc}))
+                assert set(box.webrtc) <= sessions, (sessions, set(box.webrtc))
+                # (g) A camera with Home Assistant HLS only: images, and no HLS stream is started for it.
+                await decoders(True)
+                with (
+                    patch(
+                        "homeassistant.components.camera.async_request_stream",
+                        new=AsyncMock(return_value="/api/hls/fixture/master_playlist.m3u8"),
+                    ) as request_stream,
+                    patch.object(
+                        fixture_camera,
+                        "camera_capabilities",
+                        new=SimpleNamespace(frontend_stream_types={camera_test.StreamType.HLS}),
+                    ),
+                ):
+                    assert images_only(await show("wp-soft-hls", {"camera": cam_webrtc}))
+                    request_stream.assert_not_awaited()
+        finally:
+            for key in ("video_decoders", "soft_h264"):
+                east.flags.pop(key, None)
+            east.flags.update(saved_decoder_flags)
+            await box.async_refresh()
         print("PASS webOS auto/protect/quality modes, capability cascade, older receivers and Free/Pro limits")
 
         # 12. Opt-in adaptive recovery: disabled by default, excludes test events & ambiguous outcomes,
@@ -1002,7 +1138,7 @@ def test_webos_edition():
         ):
             seen_count = len(east.seen("POST", "cards"))
 
-            async def drive_test():
+            async def drive_test(seen_count):
                 await until(lambda: len(east.seen("POST", "cards")) > seen_count)
                 cid = east.seen("POST", "cards")[seen_count]["id"]
                 assert cid.startswith("check_")
@@ -1013,11 +1149,23 @@ def test_webos_edition():
             test_task = hass.async_create_task(
                 camera_test.run(hass, entry, cam_front, None, route="auto")
             )
-            await drive_test()
+            await drive_test(seen_count)
             test_result = await test_task
             assert test_result is not None and test_result["backup"] == "Backup stream attempted", test_result
             test_card = [c for c in east.seen("POST", "cards") if c.get("id", "").startswith("check_")][-1]
             assert test_card["video"]["url"] == "rtsp://fixture.invalid/front", test_card["video"]
+            assert "decoder" not in test_card["video"], test_card["video"]
+            # R14 Automatic is measured as a card in Automatic plays it, a named route on LG's own player.
+            east.flags["video_decoders"] = ["hardware", "software"]
+            await box.async_refresh()
+            for route, decoder in (("auto", "auto"), ("stream", "hardware")):
+                seen_count = len(east.seen("POST", "cards"))
+                test_task = hass.async_create_task(camera_test.run(hass, entry, cam_front, None, route=route))
+                await drive_test(seen_count)
+                await test_task
+                assert east.seen("POST", "cards")[seen_count]["video"]["decoder"] == decoder, route
+            east.flags.pop("video_decoders")
+            await box.async_refresh()
             assert box.webos_playback.summary()["tracked_cameras"] == 0
             assert test_card["id"] not in box.camera_cards
 

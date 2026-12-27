@@ -734,3 +734,177 @@ function makeHarness({ fetchImpl, wall = false, videoOpts = {}, pcOpts = {} } = 
   assert.equal(hLate.pcs[0].remoteDescription, null, 'stopped peer must not apply late SDP answer');
   console.log('PASS webrtc.html WHEP non-OK guard and late post-stop Location delivery');
 }
+
+// Test 9: Software video (opts.soft). The encoded frames go to the host page's player; the browser's own decoder and
+// the <video> are not used.
+{
+  const H264 = { mimeType: 'video/H264', sdpFmtpLine: 'packetization-mode=1' };
+  const VP8 = { mimeType: 'video/VP8' };
+
+  function softHarness({ codecs = [VP8, H264, { mimeType: 'video/rtx' }], encoded = true, wall = false } = {}) {
+    const h = makeHarness({ wall });
+    h.preferences = [];
+    h.offered = [];
+    h.body = [];
+    h.players = [];
+    h.reads = [];
+    h.cancelled = 0;
+    h.written = 0;
+    Object.assign(h.sandbox, { Uint8Array });
+    h.sandbox.RTCPeerConnection.prototype.addTransceiver = (kind, init) => {
+      h.offered.push(`${kind} ${init.direction}`);
+      return { setCodecPreferences: (list) => h.preferences.push([kind, list]) };
+    };
+    h.sandbox.RTCRtpReceiver = class {};
+    if (encoded) h.sandbox.RTCRtpReceiver.prototype.createEncodedStreams = () => {};
+    h.sandbox.RTCRtpReceiver.getCapabilities = () => ({ codecs });
+    h.sandbox.document.body = { appendChild(el) { h.body.push(el); } };
+    const createElement = h.sandbox.document.createElement;
+    h.sandbox.document.createElement = (tag) => (tag !== 'canvas' ? createElement(tag) : {
+      tagName: 'CANVAS',
+      remove() { h.body.splice(h.body.indexOf(this), 1); },
+    });
+    for (const target of [h.sandbox.herald, h.sandbox.heraldWall]) {
+      if (target) target.softMode = (...args) => h.events.push({ name: 'softMode', args });
+    }
+    h.sandbox.heraldSoft = {
+      createPlayer(opts) {
+        const player = { opts, units: [], drawn: 0, closed: false, modes: [opts.mode] };
+        h.players.push(player);
+        return {
+          push: (unit) => player.units.push(unit),
+          setMode: (mode) => player.modes.push(mode),
+          stats: () => ({ drawn: player.drawn }),
+          close: () => { player.closed = true; },
+        };
+      },
+    };
+    h.track = (kind) => ({
+      track: { kind },
+      receiver: {
+        getParameters: () => ({ codecs: [{ payloadType: 96, mimeType: 'video/H264' }, { payloadType: 97, mimeType: 'video/VP8' }] }),
+        createEncodedStreams: () => ({
+          readable: {
+            getReader: () => ({
+              read: () => new Promise((resolve, reject) => h.reads.push({ resolve, reject })),
+              cancel: () => { h.cancelled += 1; return Promise.resolve(); },
+            }),
+          },
+          get writable() { h.written += 1; return {}; },
+        }),
+      },
+    });
+    h.frame = async (fields) => {
+      h.reads.shift().resolve({ done: false, value: Object.assign({ type: 'delta', timestamp: 0, data: new ArrayBuffer(4) }, fields) });
+      await h.flushMicrotasks();
+    };
+    h.start = async (opts) => {
+      await h.sandbox.start('webrtc', '', [], '', true, false, '', Object.assign({ probeFrames: true }, opts));
+      await h.flushMicrotasks();
+    };
+    h.named = (name) => h.events.filter((e) => e.name === name).map((e) => e.args);
+    return h;
+  }
+
+  // Without opts.soft nothing changes, also when the host has a player.
+  const plain = softHarness();
+  await plain.start({});
+  assert.deepEqual(Object.keys(plain.pcs[0].cfg), ['iceServers', 'sdpSemantics']);
+  assert.deepEqual(plain.preferences, []);
+  assert.deepEqual(plain.offered, ['video recvonly', 'audio recvonly']);
+  plain.pcs[0].ontrack(plain.track('video'));
+  assert.ok(plain.singleVideo.srcObject);
+  assert.equal(plain.players.length, 0);
+  assert.equal(plain.body.length, 0);
+  plain.sandbox.stop();
+
+  const h = softHarness();
+  let plays = 0;
+  h.singleVideo.play = () => { plays += 1; return Promise.resolve(); };
+  await h.start({ soft: true });
+  assert.equal(h.pcs[0].cfg.encodedInsertableStreams, true);
+  assert.deepEqual(h.preferences, [['video', [H264]]]);
+  assert.equal(h.singleVideo.style.display, 'none');
+  assert.equal(h.named('offer').length, 1);
+  h.pcs[0].ontrack(h.track('audio'));
+  assert.equal(h.players.length, 0, 'the sound is ignored');
+  h.pcs[0].ontrack(h.track('video'));
+  assert.equal(h.players[0].opts.canvas, h.body[0]);
+  await h.frame({ type: 'key', timestamp: 4294967295, getMetadata: () => ({ payloadType: 96 }) });
+  await h.frame({ timestamp: 9000 });
+  const [player] = h.players;
+  assert.deepEqual(player.units.map((u) => [u.key, u.ptsMs, u.data.length]), [[true, 47721858, 4], [false, 100, 4]]);
+  assert.equal(h.written, 0, 'nothing goes back to the browser\'s decoder');
+  assert.equal(h.singleVideo.srcObject, null);
+  assert.equal(plays, 0);
+
+  // Frame reports come from drawn pictures.
+  await h.advance(5000);
+  assert.equal(h.named('firstFrame').length, 0);
+  h.singleVideo.videoWidth = h.singleVideo.videoHeight = 0;
+  player.drawn = 1;
+  player.opts.onFirstFrame({ width: 1280, height: 720 });
+  assert.deepEqual(h.named('size'), [[1280, 720]]);
+  assert.equal(h.named('firstFrame').length, 1);
+  player.drawn = 26;
+  await h.advance(1000);
+  player.drawn = 51;
+  await h.advance(1000);
+  assert.deepEqual(h.named('frames'), [[26], [51]]);
+  player.opts.onOverload();
+  assert.deepEqual(player.modes, [undefined, 'keyframes']);
+  assert.deepEqual(h.named('softMode'), [['keyframes']]);
+
+  h.sandbox.stop();
+  assert.equal(h.cancelled, 1);
+  assert.equal(player.closed, true);
+  assert.equal(h.body.length, 0);
+  assert.equal(h.singleVideo.style.display, '');
+  assert.deepEqual(h.named('failed'), []);
+
+  // Reasons to give up. The host page then goes on to its next player.
+  const failing = {
+    soft_decode: (t) => t.players[0].opts.onFail('decode'),
+    soft_unsupported: (t) => t.frame({ type: 'key', getMetadata: () => ({ payloadType: 97 }) }),
+  };
+  for (const [reason, cause] of Object.entries(failing)) {
+    const t = softHarness();
+    await t.start({ soft: true });
+    t.pcs[0].ontrack(t.track('video'));
+    await cause(t);
+    assert.deepEqual(t.named('failed'), [[reason]]);
+    t.sandbox.stop();
+  }
+  const broken = softHarness();
+  await broken.start({ soft: true });
+  broken.pcs[0].ontrack(broken.track('video'));
+  broken.reads.shift().reject(new Error('stream broke'));
+  await broken.flushMicrotasks();
+  assert.deepEqual(broken.named('failed'), [['soft_decode']]);
+  for (const missing of [{ codecs: [VP8] }, { encoded: false }]) {
+    const t = softHarness(missing);
+    await t.start({ soft: true });
+    assert.deepEqual(t.named('failed'), [['soft_unsupported']]);
+    assert.deepEqual(t.named('offer'), [], 'no session is opened that nobody can watch');
+  }
+
+  // R13 The page plays no sound here, so it asks for none.
+  const silent = softHarness();
+  await silent.start({ soft: true });
+  assert.deepEqual(silent.offered, ['video recvonly']);
+  // R13 A second picture in the same session has nowhere to go. The first one plays on, and its reader is the one that stops.
+  silent.pcs[0].ontrack(silent.track('video'));
+  silent.pcs[0].ontrack(silent.track('video'));
+  assert.equal(silent.players.length, 1);
+  assert.equal(silent.reads.length, 1);
+  silent.sandbox.stop();
+  assert.equal(silent.players[0].closed, true);
+
+  // A wall keeps its own videos.
+  const wall = softHarness({ wall: true });
+  wall.sandbox.initWall([[0, 0, 1, 1]]);
+  await wall.sandbox.startSlot(0, 1, 'webrtc', '', [], '', true, false, '', { probeFrames: true, soft: true });
+  assert.equal(wall.pcs[0].cfg.encodedInsertableStreams, undefined);
+  assert.equal(wall.body.length, 0);
+  console.log('PASS webrtc.html software video: H.264 only, frames to the host player, drawn frames reported, clean stop');
+}

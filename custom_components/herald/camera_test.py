@@ -815,6 +815,8 @@ async def _run_one(
                 source = {"camera": camera, "muted": True, "transport": route}
                 if route == "software":
                     source.update(transport="stream", decoder="software")
+                elif route == "auto" and services.webos_playback.decoder_policy_known(box):
+                    source["decoder"] = "auto"
                 if still:
                     source["preview_camera"] = still
                 draft, check.preview = await services.prepare_preview(hass, {
@@ -823,8 +825,9 @@ async def _run_one(
                     "video": source,
                     "style": {"duration": duration, "sound": "none", "audio_focus": "none"},
                 }, user_id)
-                # A user-initiated comparison exercises the requested route. It goes
-                # through send_bound directly, so it never registers a training attempt.
+                # A user-initiated comparison exercises the requested route: a named one on LG's own
+                # player, Automatic with the decoder left to the TV. It goes through send_bound
+                # directly, so it never registers a training attempt.
                 if is_webos_box(box):
                     draft["webos_playback"] = "quality"
                 card = await services.prepare_for_tv(hass, box, draft, check.preview)

@@ -177,7 +177,7 @@ You’ll need a free Samsung account and a TV on the same network as the install
 - For **Home Assistant OS or Supervised**, [add the repository](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald), install **Herald Tizen Installer**, start it and choose **Open Web UI**.
 - On a **computer**, download the [desktop installer](https://github.com/iwinties/herald/releases/latest) for Linux, macOS or Windows and its `.sha256` file. On macOS, run `codesign --force --sign - <file>` first. Run the installer with `serve` and open `http://127.0.0.1:8799`.
 
-[Docker and command line](../tizen/installer/README.md) · [Apps2Samsung](../tizen/installer/apps2samsung/README.md) · [Portainer template](docker/portainer-templates.json)
+[Docker and command line](../tizen/installer/README.md) · [Apps2Samsung](../tizen/installer/apps2samsung/README.md#install-herald-with-apps2samsung) · [Portainer template](docker/portainer-templates.json)
 
 Pre-built multi-arch (`linux/amd64`, `linux/arm64`) standalone images are published at `ghcr.io/iwinties/herald-tizen-installer:latest` (bound to `127.0.0.1:8799` for local security; on a remote Docker, Unraid or Portainer host, forward ports `8799` and `4794` over SSH while running the wizard).
 
@@ -237,7 +237,7 @@ Some sets can decode only one video stream at a time. If an image freezes when y
 
 <a id="lg-webos-preview"></a>
 
-**Preview** · webOS TV 22 or later · Herald `0.4.2` · Installer `0.1.10`
+**Preview** · webOS TV 22 or later · Herald `0.5.0` · Installer `0.1.10`
 
 Use the **Overlay** package for alerts, cameras and pairing. It’s the default. **Store Preview** is a separate gallery that replaces the receiver and can’t receive alerts.
 
@@ -334,9 +334,9 @@ Check that the fingerprint matches the one on the TV before you enter the six-di
 Update in place to keep your pairings, settings and [original Free limits](MIGRATION.md#keep-your-original-free-limits).
 
 - Use the installer for [Samsung](#update-samsung) or [LG](#update-lg). [Check daily updates](#samsung-tizen-and-lg-webos-installers).
-- Update the **Home Assistant** integration to `0.14.0` in **Settings → Updates** (2026.11+) or HACS (2026.10), then restart Home Assistant. Updating the integration alone leaves your TV app unchanged.
+- Update the **Home Assistant** integration to `0.14.1` in **Settings → Updates** (2026.11+) or HACS (2026.10), then restart Home Assistant. Updating the integration alone leaves your TV app unchanged.
 
-[What changed in 0.14.0](../CHANGELOG.md#0140)
+[What changed in 0.14.1](../CHANGELOG.md#0141)
 
 ### Android and Fire TV updates
 

@@ -396,6 +396,8 @@ DIAG_ENGINE_VALUES = frozenset(
         "push_image",
         "html_video",
         "hls_js",
+        "webcodecs",
+        "webcodecs_key",
         "other",
     )
 )
@@ -446,6 +448,8 @@ DIAG_SURFACE_PATHS = frozenset(
         "iframe",
         "video",
         "img",
+        "canvas",
+        "video_sub",
         "other",
     )
 )

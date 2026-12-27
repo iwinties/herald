@@ -87,6 +87,9 @@ _HOLD = 0.5
 _EXPIRY = 10.0
 # A stream that ends cleanly after this long is the routine `timeout 1800` rollover.
 _CLEAN_ROLLOVER_MIN_S = 60.0
+# The button stream ends itself after 1800 s (`timeout 1800`); both limits leave it 10 s to do so.
+STREAM_TRANSPORT_TIMEOUT_S = 1810
+STREAM_READ_TIMEOUT_S = 1810
 
 
 def key_slug(code: str) -> str:
@@ -678,7 +681,7 @@ async def edges(dev, selected: Config):
     allowed_keys = selected.keys
     async for chunk in dev.streaming_shell(
         command(selected),
-        transport_timeout_s=1810, read_timeout_s=1810, decode=False,
+        transport_timeout_s=STREAM_TRANSPORT_TIMEOUT_S, read_timeout_s=STREAM_READ_TIMEOUT_S, decode=False,
     ):
         if len(chunk) > 65536:
             raise ValueError("oversized remote packet")
@@ -707,6 +710,7 @@ class Monitor:
         self.connects: int = 0
         self.reconnects: int = 0
         self.events_fired: int = 0
+        self.peer_closed: int = 0
         self._connected_at: float | None = None
         self._last_event: tuple[str, str, float] | None = None
         self._skipped_keyboard_sources: int | None = None
@@ -797,7 +801,11 @@ class Monitor:
             "connects": self.connects,
             "reconnects": self.reconnects,
             "events_fired": self.events_fired,
+            "peer_closed": self.peer_closed,
         }
+        adb_shell = adb_updater.adb_shell_version()
+        if adb_shell is not None:
+            snap["adb_shell"] = adb_shell
         if self.last_error is not None and self.last_error in ADB_REMOTE_ERRORS:
             snap["last_error"] = self.last_error
         if self._skipped_keyboard_sources is not None:
@@ -892,6 +900,8 @@ class Monitor:
                                 self.state = "error"
                                 self.last_error = "stream_error"
             except adb_updater.AdbUpdateError as exc:
+                if adb_updater.closed_by_peer(exc):
+                    self.peer_closed += 1
                 if current():
                     self._connected_at = None
                     self.state = "error"
@@ -901,8 +911,10 @@ class Monitor:
                         else "adb_connect_failed"
                     )
                     self.reconnects += 1
-            except Exception:
+            except Exception as exc:
                 # No device output or auth details in logs. CancelledError propagates.
+                if adb_updater.closed_by_peer(exc):
+                    self.peer_closed += 1
                 if current():
                     self._connected_at = None
                     self.state = "error"

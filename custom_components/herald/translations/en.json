@@ -837,7 +837,7 @@
       },
       "webos_playback": {
         "title": "Camera playback (webOS)",
-        "description": "Camera alerts on **{name}**\n\n**Automatic** can switch to images if video stalls. **Protect current playback** uses images from the start. **Prefer video quality** tries video even after repeated failures.\n\nCameras currently starting with images in Automatic · {adaptive_count}",
+        "description": "Camera alerts on **{name}**\n\n**Automatic** can switch to images if video stalls. **Protect current playback** never uses the TV's own video player: the TV decodes H.264 video itself where it can, and shows images otherwise. **Prefer video quality** tries video even after repeated failures.\n\nCameras currently starting with images in Automatic · {adaptive_count}",
         "data": {
           "webos_playback": "Default camera playback",
           "webos_adaptive_recovery": "Adaptive image recovery after repeated video failures",

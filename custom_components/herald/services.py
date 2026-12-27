@@ -657,6 +657,8 @@ async def _prepare_card(hass, box, data, *, playback_meta=None):
         schemes = webrtc.schemes_of([box])
         transports = webrtc.transports_of([box])
         source_kind = one(video, ("url", "camera", "whep", "mjpeg", "snapshot"))
+        # An older TV app has no software decoder, so there the decoder option says nothing.
+        has_policy = webos_playback.decoder_policy_known(box)
         if source_kind == "camera":
             entity = video.pop("camera")
             if CONF_VERIFY_SSL in video:
@@ -673,7 +675,17 @@ async def _prepare_card(hass, box, data, *, playback_meta=None):
                 allow_ephemeral = ephemeral_ttl is not None
                 signed_ttl = ephemeral_ttl or webrtc.SIGNED_CAMERA_TTL
                 protect = mode == const.WEBOS_PLAYBACK_PROTECT
-                if protect and transport in webos_playback.VIDEO_TRANSPORTS:
+                if protect and has_policy and video.get("decoder") == "hardware":
+                    raise ServiceValidationError(webos_playback.PROTECT_HARDWARE_REJECTED)
+                soft_state = webos_playback.soft_h264(box)
+                try_soft = (
+                    protect
+                    and has_policy
+                    and soft_state is not False
+                    and transport in ("auto", "stream", "webrtc")
+                )
+                soft_decoder = False
+                if protect and transport in webos_playback.VIDEO_TRANSPORTS and not try_soft:
                     raise ServiceValidationError(webos_playback.PROTECT_VIDEO_REJECTED)
                 if (
                     mode == const.WEBOS_PLAYBACK_AUTO
@@ -682,7 +694,33 @@ async def _prepare_card(hass, box, data, *, playback_meta=None):
                 ):
                     adaptive_decision = webos_playback.ensure(box).plan(entity)
                 resolved = None
-                if transport == "auto" and (protect or adaptive_decision == "adaptive_image"):
+                if try_soft:
+                    candidate = None
+                    try:
+                        candidate = await webrtc.resolve(
+                            hass, entity, transport, schemes, transports,
+                            # Home Assistant would start an HLS stream that this TV cannot decode itself.
+                            allow_ephemeral=allow_ephemeral and "push" not in transports,
+                            signed_ttl=signed_ttl,
+                        )
+                    except Exception:  # noqa: BLE001 - without a video source the images still work
+                        if transport != "auto":
+                            raise
+                    if candidate is not None:
+                        candidate = webrtc.add_fallback(
+                            hass, entity, candidate, transport, transports, ephemeral_ttl,
+                            edition=(box.data or {}).get("edition"),
+                        )
+                        if webos_playback.software_playable(candidate) and (
+                            soft_state is True or "fallback" in candidate
+                        ):
+                            resolved = candidate
+                            soft_decoder = True
+                    if resolved is None and transport != "auto":
+                        raise ServiceValidationError(webos_playback.PROTECT_VIDEO_REJECTED)
+                if resolved is None and transport == "auto" and (
+                    protect or adaptive_decision == "adaptive_image"
+                ):
                     try:
                         resolved = await webos_playback.resolve_image_only(
                             hass, entity, schemes, transports,
@@ -720,6 +758,8 @@ async def _prepare_card(hass, box, data, *, playback_meta=None):
                     webrtc.sent(box, bound, "refused")
                     raise
                 video.update(bound)
+                if soft_decoder:
+                    video["decoder"] = "software"
             except (webrtc.Full, push_stream.Full):
                 if adaptive_decision == "probe_primary":
                     webos_playback.ensure(box).cancel_pending_probe(entity)
@@ -736,12 +776,28 @@ async def _prepare_card(hass, box, data, *, playback_meta=None):
                     adaptive_image=used_adaptive_image,
                 )
         else:
-            if mode == const.WEBOS_PLAYBACK_PROTECT and source_kind in ("url", "whep"):
+            is_protect = mode == const.WEBOS_PLAYBACK_PROTECT
+            if is_protect and has_policy and video.get("decoder") == "hardware":
+                raise Failure("prepare", webos_playback.PROTECT_HARDWARE_REJECTED)
+            soft_decoder = is_protect and source_kind in ("url", "whep")
+            if soft_decoder and not (
+                has_policy
+                and webos_playback.soft_h264(box) is True
+                and (source_kind == "whep" or webos_playback.software_playable(video))
+            ):
                 raise Failure("prepare", webos_playback.PROTECT_VIDEO_REJECTED)
             try:
                 video = await webrtc.typed(video, schemes, transports)
             except ServiceValidationError as exc:
                 raise Failure("prepare", str(exc)) from None
+            if soft_decoder:
+                video["decoder"] = "software"
+        if (
+            mode == const.WEBOS_PLAYBACK_QUALITY
+            and has_policy
+            and any(kind in video for kind in ("url", "webrtc", "whep"))
+        ):
+            video.setdefault("decoder", "hardware")
         card["video"] = video
     return card
 

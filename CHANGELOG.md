@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.14.1
+
+<!-- release:v0.14.1 -->
+### Cameras on LG that leave your programme running
+
+**LG webOS** · `0.5.0`
+
+- **A camera no longer turns the programme black.** LG’s own video player takes the TV’s main video output, so the show behind a camera card went dark. On webOS 23 and later, Herald now decodes H.264 from `rtsp://` cameras and WebRTC itself and the programme keeps playing. For H.265, HLS and MP4 it asks LG’s player for the TV’s second video output where the TV allows it.
+- **Protect current playback** now shows live video where the TV can decode it, and images otherwise. It never opens LG’s player.
+- Video shown this way is silent. Camera walls and monitors still use LG’s player. For the best picture, use an H.264 stream of 1920×1080 or less with a key frame every 1 to 2 seconds. [How Herald plays cameras on LG](https://github.com/iwinties/herald/blob/v0.14.1/docs/HOME_ASSISTANT.md#camera-playback-on-lg-webos)
+
+**Home Assistant integration**
+
+- **A TV that turned off could freeze Home Assistant.** With remote buttons over ADB, a connection the TV had closed was read again and again, for up to 30 minutes, until Home Assistant stopped answering or restarted. A closed connection now fails at once and Herald reconnects while the TV is on. The same fault could stall ADB updates, repairs, restarts and TV power for 10 to 90 seconds. Reported in [#20](https://github.com/iwinties/herald/issues/20).
+- **A lost connection shows within about a minute.** Home Assistant used to say “Listening” for up to 30 minutes after a router dropped a quiet connection.
+- **Diagnostics** count the connections the TV closed (`peer_closed`) and name the version of the ADB library. [Sharing diagnostics](https://github.com/iwinties/herald/blob/v0.14.1/docs/HOME_ASSISTANT.md#sharing-diagnostics)
+
+**Android TV, Fire TV and Samsung** · No changes. The Android app only gets the new version number, and Samsung stays on `0.6.2`.
+
+**Updating** · Update the Home Assistant integration to `0.14.1` and restart Home Assistant. On LG, choose **Install / Update Latest Release** in the installer, or leave daily updates on. The new camera playback needs both. Daily automatic TV updates are on by default for eligible TVs and can interrupt Herald briefly ([how to opt out](https://github.com/iwinties/herald/blob/v0.14.1/docs/SETUP.md#automatic-tv-updates)). Installers stay on `0.1.5` for Samsung and `0.1.10` for LG. Google Play follows its own schedule.
+
+**Testing scope.** Automated tests passed. Camera playback on LG ran on LG’s firmware in an emulator. There, LG’s player sometimes failed to start right after Herald launched, and on webOS 24 the programme sometimes covered a camera on the second output. Herald then moves on to the next way it has. We have not tested this release on a physical TV.
+<!-- /release -->
+
 ## 0.14.0
 
 <!-- release:v0.14.0 -->

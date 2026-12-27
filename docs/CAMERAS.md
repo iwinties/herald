@@ -109,6 +109,10 @@ data:
 
 With Pro, on the Remote shortcut edition or with the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on), assign a supported key to a Home Assistant trigger. Select the resulting Herald remote event entity in the one-camera blueprint. Use `single_press` (default), `multi_press` or `long_press_start` to match the assignment. The first press opens the camera on the originating TV. The next closes that shortcut’s card. A TV selection can restrict which TVs respond. The shortcut does not clear a motion card for the same camera. [Set up a remote key](SETUP.md#remote-keys)
 
+## Keep the programme playing on LG
+
+LG’s own video player takes the TV’s main video output, so the programme behind a camera can turn black. On webOS 23 and later, where the TV passes Herald’s decode check, Herald decodes H.264 from `rtsp://` cameras and WebRTC itself, and the programme keeps that output. For other video it can ask LG’s player for the TV’s second output, on TVs that honor the request. Both ways are silent, and results depend on the TV, its firmware, the camera stream and the app underneath. Choose an H.264 stream of 1920×1080 or less with a key frame every 1 to 2 seconds, and see [Camera playback on LG webOS](HOME_ASSISTANT.md#camera-playback-on-lg-webos) for the three modes.
+
 ## Frame a camera
 
 In Studio, select **Camera** or choose a camera in **HA YAML**. Open **Frame a camera**, pick the sample aspect ratio and zoom or drag the picture. Use **Expand** to compare the whole image. The sample is local. Studio never opens your camera.

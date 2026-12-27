@@ -206,7 +206,18 @@ EVENTS_CONNECT_SECONDS = 5
 
 # A TV that lost power closes no connection. Back on the network it answers a probe with a reset, so a quiet
 # connection is probed: after 5 s, then every 5 s. No answer at all never ends a request before its own deadline.
+# It does end the button stream over ADB, which may be quiet for 30 minutes: after about a minute.
 KEEPALIVE = {"TCP_KEEPIDLE": 5, "TCP_KEEPINTVL": 5, "TCP_KEEPCNT": 12}
+
+
+def probe_when_quiet(connection):
+    """Turn on the probes of a connection to a TV (an asyncio transport or StreamWriter)."""
+    # Only a faster notice depends on this, and not every system has each option.
+    with suppress(OSError, AttributeError):
+        sock = connection.get_extra_info("socket")
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        for name, value in KEEPALIVE.items():
+            sock.setsockopt(socket.IPPROTO_TCP, getattr(socket, name), value)
 
 
 class PinnedTv(aiohttp.Fingerprint):
@@ -214,12 +225,7 @@ class PinnedTv(aiohttp.Fingerprint):
 
     def check(self, transport):
         super().check(transport)
-        sock = transport.get_extra_info("socket")
-        # Only a faster notice depends on this, and not every system has each option.
-        with suppress(OSError, AttributeError):
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
-            for name, value in KEEPALIVE.items():
-                sock.setsockopt(socket.IPPROTO_TCP, getattr(socket, name), value)
+        probe_when_quiet(transport)
 
 
 class HeraldClient:

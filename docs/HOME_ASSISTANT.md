@@ -18,6 +18,8 @@ In Marketplace, choose **Add from link**. In HACS, choose **⋮ → Custom repos
 
 For a manual install, copy `custom_components/herald` from the matching release into `<config>/custom_components/`. Check for `<config>/custom_components/herald/manifest.json` before restarting.
 
+The [Herald AI Notification Center](https://github.com/Mesteriis/ha-herald) integration is a different project that uses the same `herald` domain and folder, so Home Assistant can have only one of the two installed.
+
 </details>
 
 <a id="add-a-box"></a>
@@ -298,19 +300,28 @@ Signed proxy URLs last the card duration or `sticky_cap` (15 minutes to 24 hours
 | Android TV, Fire TV | Every transport. Hardware decoding with software fallback (`select.<tv>_video_decoder`). |
 | Samsung Tizen 9.0+ | Direct HTTP/HLS, `rtsp://` and pinned `rtsps://` (remuxed on the TV), WebRTC, WHEP, `push`, MJPEG and snapshots. Camera framing (`camera_crop_v1`). |
 | Samsung Tizen 4.0-8.x | As above, but WebRTC and WHEP go through Herald’s own bridge where the TV has no browser engine, with `fallback.push` as backup. Reports `camera_crop_v1: false`, so `streams[].crop` is ignored. |
-| LG webOS | Direct streams, WebRTC, WHEP, `push`, MJPEG and snapshots. Camera framing (`camera_crop_v1`). |
+| LG webOS | Direct streams, WebRTC, WHEP, `push`, MJPEG and snapshots. Camera framing (`camera_crop_v1`). Software H.264 on webOS 23 and later, where the TV passes Herald’s decode check (`video_decoders`, `soft_h264`). |
 
 ### Camera playback on LG webOS
 
-If a camera appears black or interrupts a show, try **Protect current playback**. In **Settings → Devices & services → Herald**, open **Configure → TV settings → Camera playback (webOS)** for that TV.
+LG’s own video player takes the TV’s main video output. The programme behind the camera then turns black, while its sound may go on. Herald has two other ways to show live video:
 
-- **Automatic** tries video first when available. A timed alert can switch to **Backup view** if video never starts or freezes. **Last seen** marks a still.
-- **Protect current playback** uses JPEG push, MJPEG or snapshots without opening a video decoder. If no image source works, the action fails. Some apps may still pause or hide the alert.
-- **Prefer video quality** tries video even if Automatic has learned to start with images. A backup can still take over.
+- **Herald decodes the video itself.** On webOS 23 and later, where the TV passes Herald’s decode check, it can do this for H.264 from `rtsp://` cameras and WebRTC. The TV’s video outputs stay with the programme. Of a stream that is too heavy for the TV it shows only the key frames: one picture a second if the camera sends a key frame every second, one every four seconds if it sends one every four.
+- **LG’s player on the TV’s second video output.** This also covers H.265, and HLS or MP4 addresses. Herald asks for it only on a TV that reports its video outputs. While a programme plays it does so once the TV has shown that it honors the request, or when nothing else can show the camera. In our emulator tests on webOS 24, the programme sometimes covered the camera’s picture. Herald goes on to the next way when the TV reports this. To avoid it, use an H.264 `rtsp://` or WebRTC stream, or **Protect current playback** with an image source.
 
-For an `rtsp://` camera, set the key frame interval (I-frame or GOP) to 1 or 2 seconds in the camera’s settings. The picture then appears sooner. At 10 seconds, live view on LG fails.
+Both are silent. On supported LG TVs, Herald tries to show a camera without taking over the programme's video output. Results depend on the TV, its firmware, the camera stream and the app playing underneath.
 
-Saved Home Assistant tours use each TV’s playback setting. For one `herald.show_card` or `herald.show_monitor` action, set `webos_playback` to `auto`, `protect` or `quality` alongside `entity_id`. With `protect`, use a camera entity or image source. Direct video URLs and video-only transports are rejected.
+For the best result, choose an H.264 stream of 1920×1080 or less, usually the camera’s second stream, and set the key frame interval (I-frame or GOP) to 1 or 2 seconds in the camera’s settings. At 10 seconds, live view on LG fails.
+
+To choose how a TV plays cameras, go to **Settings → Devices & services → Herald** and open **Configure → TV settings → Camera playback (webOS)** for that TV.
+
+- **Automatic** looks at what the TV is showing. With nothing playing it uses LG’s player. Over a programme it uses the two ways above, then the images of a backup. If none of them can show the camera, LG’s player is used and the programme may turn black. A timed alert can switch to **Backup view** if video never starts or freezes. **Last seen** marks a still.
+- **Protect current playback** never uses LG’s player. Herald decodes H.264 itself where the TV can, and shows JPEG push, MJPEG or snapshots otherwise. The action fails if Herald finds no such source while it prepares the card. A card that is on the screen when its camera stops stays there and says that the live view is unavailable. Some apps may still pause or hide the alert.
+- **Prefer video quality** uses LG’s player, also over a programme, and even if Automatic has learned to start with images. A backup can still take over.
+
+LG’s player is still used for cards with sound when nothing is playing, for camera walls and monitors, and, when the camera has no image backup, on TVs that cannot decode the video themselves.
+
+Saved Home Assistant tours use each TV’s playback setting. For one `herald.show_card` or `herald.show_monitor` action, set `webos_playback` to `auto`, `protect` or `quality` alongside `entity_id`. With `protect`, use a camera entity or image source. A direct `rtsp://` or WHEP address works once the TV has shown that it can decode H.264 itself. Other video addresses, the `hls` transport and `decoder: hardware` are rejected, and so are video addresses in a monitor.
 
 ```yaml
 action: herald.show_card
@@ -676,5 +687,6 @@ Download diagnostics **before restarting or reloading** the integration, from th
 | `status` | Last screen state, viewing mode, capability flags, Android media volume, battery exemption and last exit reason. Can be stale while offline. Remote keys appear only as a count, a revision and flags. |
 | `receiver_diagnostics` | On TVs with `diagnostics_v1`, Home Assistant fetches `GET /v1/diagnostics` live (cached if the TV drops) and re-filters it through an allowlist: `platform` (OS version, codecs, WebView/OpenSSL), `media_attempts` (up to 5 recent attempts with timings, codec, decoder, resolution/FPS, loss, drops, stalls and fallback reasons) and `last_probe`. |
 | Camera, push stream, audio | Preparation, preview and first-frame times, `webrtc` stats, `push_stream` counters (`ffmpeg_runs`, `snapshot_fallbacks`, `frames_sent`, `frame_errors`, `last_first_frame_ms`) and which audio targets accepted, skipped (including `quiet`, `dnd`, `privacy` and `quiet hours` policy skips) or failed. |
+| `adb_remote` | With [remote buttons over ADB](#remote-buttons-over-adb): the monitoring state, counts and the last press. `peer_closed` counts the button connections that the other end closed since Home Assistant last started or the TV entry was reloaded, so zero proves nothing about an earlier incident. `adb_shell` is the version of the ADB library, shown once the library is loaded. |
 
 **On demand:** administrators can call the response-only `herald.collect_diagnostics` in **Developer tools → Actions**, optionally with `run_probe: true` and an explicit TV to run the offline media self-test when no camera is showing. For a GitHub issue, copy only the TV’s nested `diagnostics` object (not the outer device ID) and review it. If the TV moved, use the address repair; if you re-pair, compare the fingerprint first. Crop local addresses and identifiers from screenshots. [Privacy](PRIVACY.md)

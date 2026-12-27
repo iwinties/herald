@@ -49,9 +49,11 @@ Try “Dinner’s ready” with **On my way** as a reply. Select it with the TV 
 
 [![Open Herald in Home Assistant Marketplace or HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=iwinties&repository=herald&category=integration) [![Add Herald to Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=herald)
 
-### What’s new in 0.14.0
+### What’s new in 0.14.1
 
-On Android TV and Fire TV with Remote shortcut, what you open with **Hold Back** no longer closes again right away on a slow TV. [0.14.0 notes](CHANGELOG.md#0140)
+On LG, a camera no longer turns the programme behind it black: Herald decodes the video itself on webOS 23 and later. In Home Assistant, a TV that turns off can no longer freeze it through remote buttons over ADB. [0.14.1 notes](CHANGELOG.md#0141)
+
+Since 0.14.0, on Android TV and Fire TV with Remote shortcut, what you open with **Hold Back** no longer closes again right away on a slow TV. [0.14.0 notes](CHANGELOG.md#0140)
 
 Since 0.13.1, live view from an `rtsp://` camera on LG no longer stops a few seconds after the picture appears. [0.13.1 notes](CHANGELOG.md#0131)
 

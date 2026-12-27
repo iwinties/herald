@@ -8,7 +8,7 @@ image="ghcr.io/home-assistant/home-assistant:${1:-${HERALD_HA_VERSION:-2026.10.1
 echo "IMAGE $image"
 python3 tools/make_chime.py --check
 python3 tests/locales.py
-modules="message_my_tv config_flow actions camera_actions shared_replies events license_sync quick_control_tiles quick_control_kinds tile_kinds_fixture herald_tile_actions tile_editor_flow tile_media tile_graphs quick_controls_action remote_key_actions remote_key_labels remote_key_flow viewing panels panel_flow tours tour_flow speakers update_adb adb_remote adb_remote_actions tizen_edition webos_edition lg_power_on lg_wake tv_power device_link first_set_looks pages recipes guide_actions porch usage"
+modules="message_my_tv config_flow actions camera_actions shared_replies events license_sync quick_control_tiles quick_control_kinds tile_kinds_fixture herald_tile_actions tile_editor_flow tile_media tile_graphs quick_controls_action remote_key_actions remote_key_labels remote_key_flow viewing panels panel_flow tours tour_flow speakers update_adb adb_closed adb_remote adb_remote_actions tizen_edition webos_edition lg_power_on lg_wake tv_power device_link first_set_looks pages recipes guide_actions porch usage"
 logs=$(mktemp -d)
 # The image compiles only Home Assistant's own code, so every fresh container compiled the libraries
 # again. The modules of one run share that bytecode; /fixture stays private to each container.

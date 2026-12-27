@@ -2,6 +2,7 @@
 
 from collections import OrderedDict
 import time
+from urllib.parse import urlsplit
 
 from homeassistant.components.camera.helper import get_camera_from_entity_id
 from homeassistant.exceptions import ServiceValidationError
@@ -20,6 +21,7 @@ PROTECT_VIDEO_REJECTED = (
     "Protect current playback on LG webOS does not allow native video streams; "
     "use an image stream (push, mjpeg, snapshot) or override webos_playback"
 )
+PROTECT_HARDWARE_REJECTED = "Protect current playback cannot use decoder hardware"
 INVALID_PLAYBACK_MODE = "Select webos_playback auto, protect or quality"
 _ATTEMPT_MAX_AGE = 3600.0
 _PROBE_PENDING_WINDOW = 30.0
@@ -41,6 +43,34 @@ def is_webos_edition(data) -> bool:
 def is_webos_box(box) -> bool:
     """True when a coordinator box currently represents an LG webOS receiver."""
     return box is not None and is_webos_edition(getattr(box, "data", None))
+
+
+def decoder_policy_known(box) -> bool:
+    """True when this LG TV can decode camera video itself, away from its own video player."""
+    if not is_webos_box(box):
+        return False
+    decoders = box.data.get("video_decoders")
+    return isinstance(decoders, list) and "software" in decoders
+
+
+def soft_h264(box) -> bool | None:
+    """What the TV learned about decoding H.264 itself: True, False, or None before its first try."""
+    data = getattr(box, "data", None)
+    value = data.get("soft_h264") if isinstance(data, dict) else None
+    return value if isinstance(value, bool) else None
+
+
+def software_playable(resolved) -> bool:
+    """True for a source the TV can decode itself: WebRTC, or a direct RTSP stream."""
+    if "webrtc" in resolved:
+        return True
+    url = resolved.get("url")
+    if not isinstance(url, str):
+        return False
+    try:
+        return urlsplit(url).scheme in ("rtsp", "rtsps")
+    except ValueError:
+        return False
 
 
 def configured_mode(entry) -> str:
