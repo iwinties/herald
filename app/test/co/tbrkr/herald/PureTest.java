@@ -2406,6 +2406,10 @@ public final class PureTest {
                         "overlay_allowed", true), Arrays.asList("One", "Two"), Arrays.asList("host:7979", "[::1]:7979"), true), "status");
         eq(Arrays.asList("MQTT", "ntfy", "TvOverlay"), SettingsModel.INTEGRATIONS, "integration destinations");
         eq("Off", SettingsModel.fieldValue("enabled", false), "boolean");
+        eq("Chime", SettingsModel.fieldValue("sound", "chime"), "category sound chime");
+        eq("None", SettingsModel.fieldValue("sound", "none"), "category sound none");
+        eq("clip:bell", SettingsModel.fieldValue("sound", "clip:bell"), "category sound clip");
+        eq("60%", SettingsModel.fieldValue("sound_volume", 60), "category sound volume unit");
         eq("3 s", SettingsModel.fieldValue("duration", 3), "duration unit");
         eq("Top left", SettingsModel.fieldValue("chip_placement", "top_left"), "placement");
         eq("Bottom end", SettingsModel.fieldValue("camera_icon_buttons", "bottom_end"), "icon button corner label");
@@ -5307,17 +5311,18 @@ public final class PureTest {
         pass("compat maps notify_fixed to a chip, empty message with an icon, and visible false deletes it");
 
         long now = f.now / 1000;
-        Object[][] times = {{now + 61,61}, {999999999,604800}, {59,59}, {"1h2m3s",3723},
-                {"0y0w1d1s",86401}, {"1y",604800}, {"999999999999999999999s",604800}, {0,0}};
+        Object[][] times = {{now + 61,61}, {Long.toString(now + 61),61}, {999999999,604800}, {"999999999",604800},
+                {59,59}, {"3600",3600}, {"0059",59}, {"999999999999999999999",604800}, {"1h2m3s",3723},
+                {"0y0w1d1s",86401}, {"1y",604800}, {"999999999999999999999s",604800}, {0,0}, {"0",0}, {"-0",0}};
         for (Object[] pair : times) {
             compatPost(compat, fixed, Json.fields("id","bell","message","Hi","expiration",pair[0]), 200, received);
             eq(pair[1].equals(0) ? null : Long.valueOf(now + (int)pair[1]), f.chips.rows().get(0).get("expires_at"), "expiry");
         }
-        for (Object invalid : List.of("", "2s1m", "1s2s", "1", "1w!", 1.5, false))
+        for (Object invalid : List.of("", "2s1m", "1s2s", "1w!", "1.5", "+1", "-", " 10", 1.5, false))
             compatPost(compat, fixed, Json.fields("id","bell","message","Hi","expiration",invalid), 400, "bad chip");
-        pass("compat parses expiration as epoch, seconds and duration string, capped at 604800");
+        pass("compat parses expiration as epoch, seconds, numeric string and duration string, capped at 604800");
 
-        for (long past : new long[]{1000000000L, now - 1, now, -1}) {
+        for (Object past : List.of(1000000000L, "1000000000", now - 1, Long.toString(now - 1), now, Long.toString(now), -1, "-1", "-999999999999999999999")) {
             compatPost(compat, fixed, Json.fields("id","bell","message","Hi"), 200, received);
             compatPost(compat, fixed, Json.fields("id","bell","expiration",past), 200, received);
             eq(0, f.chips.rows().size(), "past expiration deletes");
@@ -5575,6 +5580,17 @@ public final class PureTest {
         compatText(compat, "/notify", "{\"title\":\"x\",\"media\":\"x\"}", 400, "bad json");
         compatText(compat, "/notify", "{\"title\":\"x\",\"image\":5}", 400, "bad image");
         compatText(compat, "/notify", "[]", 400, "bad json");
+        // good-test: ha-tvoverlay_ui probes connectivity with POST /notify {} and sends expiration as numeric strings.
+        compatText(compat, "/notify", "{}", 200, received);
+        compatText(compat, "/notify", "{\"title\":null,\"message\":null}", 200, received);
+        eq(0, f.cards.showing().size(), "empty compat probe shows no card");
+        compatText(compat, "/notify", "{\"title\":\"\"}", 400, "empty card");
+        f.settings.putCategory("general", Json.fields("style", Json.fields("sound", "chime")));
+        compatText(compat, "/notify", "{\"id\":\"front_door\",\"title\":\"Front door\",\"message\":\"Motion\","
+                + "\"corner\":\"top_start\",\"duration\":15,\"video\":\"rtsp://192.0.2.9/front\"}", 200, received);
+        eq(1, f.cards.showing().size(), "tvoverlay_ui camera card shown");
+        eq("chime", f.cards.showing().get(0).spec.style.fields.get("sound"), "compat card inherits category chime");
+        f.cards.delete("front_door");
         for (String bad : List.of("\"iconColor\":\"red\"", "\"iconColor\":\"12345\"", "\"iconColor\":5", "\"icon\":\"mdi:not-an-icon\"",
                 "\"icon\":\"file:///a.png\"", "\"visible\":\"True\"", "\"expiration\":\"\""))
             compatText(compat, "/notify_fixed", "{\"id\":\"c\",\"message\":\"x\"," + bad + "}", 400, "bad chip");

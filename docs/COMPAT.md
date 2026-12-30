@@ -10,10 +10,11 @@ Herald’s native API keeps its own port and pairing. [TvOverlay REST field refe
 
 ### Existing add-ons
 
-These add-ons were written for TvOverlay. Herald 0.9.0 and later accept the messages they send. That was tested with Herald’s code and copies of those messages, not with a real hub and TV.
+These add-ons were written for TvOverlay. Herald 0.9.0 and later accept the messages they send (`ha-tvoverlay_ui` connection probes and numeric-string expirations need `0.15.1`, Samsung `0.6.4`, or LG `0.5.2`). That was tested with Herald’s code and copies of those messages, not with a real hub and TV.
 
 | Sender | What Herald accepts |
 |---|---|
+| [TvOverlay UI for Home Assistant (`ha-tvoverlay_ui`)](https://github.com/manjotsc/ha-tvoverlay_ui) | Adding and reconfiguring the TV (`POST /notify {}` probe), polling `GET /get`, `tvoverlay_ui.notify` cards (text, images and video), and `tvoverlay_ui.notify_fixed` / `clear_fixed` chips. Control switches and sliders write `/set/*`, which Herald ignores. |
 | [TvOverlay app for Homey](https://github.com/steffjenl/com-homey-tvoverlay) | Adding the TV, text, pictures and video. Its screen-on and layout cards do nothing on Herald. |
 | [Android Notifications binding for openHAB](https://community.openhab.org/t/164620) | Finding the TV, the online check, cards and chips. |
 | [TvOverlay plugin for Jeedom](https://github.com/replicatorbe/jeedom-plugin-tvoverlaybe) | The status request, showing and removing cards, and chips. |
@@ -25,7 +26,7 @@ Null or empty fields count as not sent. Colors can have 6 or 8 hex digits, with 
 
 ### POST /notify
 
-The card inherits the category’s Look, style overrides and announcement default. Your request can change the corner and duration for this card. It can’t override `announce`. For speech on a media card, include a title or message. Even if speech is refused and the card appears silently, the success reply keeps its usual format.
+The card inherits the category’s Look, style overrides (including **Sound** (`chime` or `clip:<key>`), **Sound volume**, **Video sound** and **Audio focus**) and announcement default. On Android TV and Fire TV, open **Categories → General** (or the category chosen under **Integrations → TvOverlay → More options**) and set **Sound** to **Chime** to play a chime without pausing playback, or turn on **Speak cards aloud** for chime + TTS. Your request can change the corner and duration for this card. It can’t override `announce`. For speech on a media card, include a title or message. Even if speech is refused and the card appears silently, the success reply keeps its usual format. An empty JSON body (`{}` or all-null fields) acknowledges a sender’s connection check with `200` without showing a card.
 
 | Field | Status | Herald behavior |
 |---|---|---|
@@ -66,7 +67,7 @@ The `preview` card uses the compatibility category. It shows “From Monitor” 
 | borderColor | Applied | #RRGGBB gives the chip a thin outline. |
 | backgroundColor | Applied | #RRGGBB sets the chip fill. |
 | shape | Applied | rectangular, rounded or circle. A labeled circle uses a pill. |
-| expiration | Applied | Integer ≥1000000000 is epoch seconds. Smaller integers are relative seconds. Ordered duration strings may contain y, w, d, h, m, s (365-day years, 7-day weeks). Cap 604800 s. Absent/zero means never, negative seconds or a due epoch deletes, malformed values give bad chip. |
+| expiration | Applied | Integer or numeric string ≥1000000000 is epoch seconds. Smaller integers or numeric strings are relative seconds. Ordered duration strings may contain y, w, d, h, m, s (365-day years, 7-day weeks). Cap 604800 s. Absent/zero means never, negative seconds or a due epoch deletes, malformed values give bad chip. |
 
 Fixed notifications count toward this TV’s [status chip allowance](MIGRATION.md#keep-your-original-free-limits) (3 on New Free, 12 on Original Free and Pro). Updating an existing ID reuses its slot.
 

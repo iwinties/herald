@@ -198,6 +198,8 @@ final class Compat {
     }
 
     private void show(Map<String,Object> doc, String category) {
+        // Senders such as ha-tvoverlay_ui probe connectivity with POST /notify {}.
+        if (doc.isEmpty()) return;
         Object seconds = doc.get("duration");
         boolean brief = seconds instanceof Number
                 && (((Number)seconds).doubleValue() == 1 || ((Number)seconds).doubleValue() == 2);
@@ -314,6 +316,19 @@ final class Compat {
         if (!(value instanceof String)) throw CardSpec.bad("chip");
         String s = (String)value;
         if (s.isEmpty()) throw CardSpec.bad("chip");
+        if (s.matches("-?[0-9]+")) {
+            if (s.charAt(0) == '-') return s.matches("-0+") ? 0 : -1;
+            int start = 0;
+            while (start < s.length() - 1 && s.charAt(start) == '0') start++;
+            String digits = s.substring(start);
+            if (digits.length() > 15) return WEEK;
+            long n = Long.parseLong(digits);
+            if (n >= 1000000000L) {
+                if (n <= now) return -1;
+                n -= now;
+            }
+            return (int)Math.min(WEEK, n);
+        }
         int[] scales = {365 * 86400, WEEK, 86400, 3600, 60, 1};
         int previous = -1, total = 0;
         for (int i = 0; i < s.length();) {

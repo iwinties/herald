@@ -49,9 +49,9 @@ Try “Dinner’s ready” with **On my way** as a reply. Select it with the TV 
 
 [![Open Herald in Home Assistant Marketplace or HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=iwinties&repository=herald&category=integration) [![Add Herald to Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=herald)
 
-### What’s new in 0.15.0
+### What’s new in 0.15.1
 
-Your doorbell can ring on Home Assistant phones too (Pro), one button moves an open camera to another TV (Pro), Android 11+ Wireless debugging works for ADB, `toggle: true` opens and closes any card with one press, and cards over a Free limit now show what fits. On Samsung Tizen 4.0-8.x, cards no longer bring the whole Herald app back over live TV after **Home**, and TVs that restart in standby try to wake Herald silently. [0.15.0 notes](CHANGELOG.md#0150)
+Android TV and Fire TV now expose **Sound** (`None` / `Chime` / custom clip), **Sound volume** and **Video sound** right inside **Categories**, so cards arriving over the TvOverlay listener or native actions can chime without pausing playback. The TvOverlay listener (`0.15.1`, Samsung `0.6.4`, LG `0.5.2`) also accepts `ha-tvoverlay_ui`'s empty `POST /notify {}` connection check and numeric-string chip expirations such as `"3600"`. [0.15.1 notes](CHANGELOG.md#0151)
 
 Since 0.14.1, on LG, a camera no longer turns the programme behind it black: Herald decodes the video itself on webOS 23 and later. In Home Assistant, a TV that turns off can no longer freeze it through remote buttons over ADB. [0.14.1 notes](CHANGELOG.md#0141)
 

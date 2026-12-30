@@ -2489,6 +2489,7 @@ public final class SettingsActivity extends Activity {
                 field("Speak cards aloud", item.get("announce"), value -> settings.putCategory(id, Json.fields("announce", value)),
                         Arrays.asList(false, true));
                 Map<String,Object> effective = Settings.object(item.get("effective"), "effective");
+                categoryFields(settings, id, effective, "sound");
                 action("Preview buttons", () -> previewButtons(Json.fields("title", item.get("name") + " test",
                         "category", id, "style", Json.fields("duration", 8))));
                 action("Send test", () -> test("card", Json.fields("category", id, "title", item.get("name") + " test",
@@ -2498,7 +2499,8 @@ public final class SettingsActivity extends Activity {
                 motionControls(settings,null,id);
                 categoryFields(settings, id, effective, "icon", "icon_color", "backdrop_color", "backdrop_opacity");
                 categoryFields(settings, id, effective, "accent", "width", "corner", "border", "opacity", "padding",
-                        "blur", "surface", "gradient_stops", "frame_accent", "edge_glow", "audio_focus", "focus_while_shown",
+                        "blur", "surface", "gradient_stops", "frame_accent", "edge_glow", "sound_volume", "video_sound",
+                        "audio_focus", "focus_while_shown",
                         "font", "font_weight", "text_size", "title_color", "text_color", "label",
                         "text_align", "max_lines", "image_position", "progress_bar",
                         "camera_header", "live_badge", "live_badge_color", "camera_buttons", "camera_icon_buttons", "camera_icon_opacity",
@@ -4820,6 +4822,17 @@ public final class SettingsActivity extends Activity {
                 }
                 showStyledListDialog(title, names, flags, choices.indexOf(value),
                         which -> act(() -> save.accept(choices.get(which))));
+                return;
+            }
+            if ("sound".equals(key)) {
+                String current = String.valueOf(value);
+                String[] names = new String[]{"None", "Chime", "Custom clip\u2026"};
+                int selected = "chime".equals(current) ? 1 : current.startsWith("clip:") ? 2 : 0;
+                showStyledListDialog(title, names, null, selected, which -> act(() -> {
+                    if (which == 0) save.accept("none");
+                    else if (which == 1) save.accept("chime");
+                    else edit(title, current.startsWith("clip:") ? current : "clip:", false, save::accept);
+                }));
                 return;
             }
             if ((key.startsWith("clock_") && !key.equals("clock_enabled") && !key.equals("clock_visibility")) || key.equals("chip_shape")

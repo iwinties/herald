@@ -382,6 +382,9 @@ final class SettingsModel {
             case "frame_accent": return "Add corner brackets to the card or camera view.";
             case "edge_glow": return "Pulse a soft glow around the screen while the card is visible.";
             case "dnd": return "Suppress non-urgent cards and routine chips while watching movies.";
+            case "sound": return "Play a chime or cached clip when a card arrives, without speech.";
+            case "sound_volume": return "Volume for this category\u2019s card chime or clip.";
+            case "video_sound": return "Play camera audio when a card doesn\u2019t set muted or unmuted.";
             case "audio_focus": return "None mixes audio. Duck and Pause ask other apps to lower their volume or pause playback.";
             case "focus_while_shown": return "Keep the audio setting until the card closes. Most apps stay paused or play at a lower volume.";
             case "width": return "Set the part of the screen a card fills. By size follows the size setting.";
@@ -418,7 +421,8 @@ final class SettingsModel {
         if (key.equals("effect_scale") || key.equals("pattern_scale")) return value + "%";
         if (key.equals("width")) return "auto".equals(value) ? "By size" : value instanceof Number ? value + "%" : value + " at 1080p";
         if (key.equals("speaker_at_night") && "urgent".equals(value)) return "Urgent only";
-        if (key.equals("volume_tv") || key.equals("volume_speaker") || key.equals("opacity") || key.equals("chip_tooltip_opacity")
+        if (key.equals("sound")) return "none".equals(value) ? "None" : "chime".equals(value) ? "Chime" : String.valueOf(value);
+        if (key.equals("volume_tv") || key.equals("volume_speaker") || key.equals("sound_volume") || key.equals("opacity") || key.equals("chip_tooltip_opacity")
                 || key.equals("camera_icon_opacity")) return value + "%";
         if (key.startsWith("gradient_") && key.endsWith("_position")) return value + "%";
         if (key.equals("status_edge_inset")) return value + " px at 1080p";

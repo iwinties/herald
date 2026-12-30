@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.15.1
+
+<!-- release:v0.15.1 -->
+### Category chimes in TV settings and full `ha-tvoverlay_ui` compatibility
+
+- **Category sound controls on Android TV and Fire TV.** Open **Categories → General** (or any category) to set **Sound** to **Chime** (or a cached `clip:<key>`) without turning on text-to-speech, and adjust **Sound volume** and **Video sound** under **More options**. Cards arriving through the TvOverlay compatibility listener inherit these defaults and mix over playback without pausing.
+- **Full `manjotsc/ha-tvoverlay_ui` compatibility (`0.15.1`, Samsung `0.6.4`, LG `0.5.2`).** The optional TvOverlay listener now acknowledges empty `POST /notify {}` connection probes (used when adding or reconfiguring a TV in `tvoverlay_ui`) with HTTP `200` without drawing a card, and parses bare numeric-string expirations such as `"3600"` or epoch strings in `POST /notify_fixed`.
+- **TvOverlay migration docs.** Updated the [compatibility guide](https://github.com/iwinties/herald/blob/v0.15.1/docs/COMPAT.md), [migration guide](https://github.com/iwinties/herald/blob/v0.15.1/docs/MIGRATION.md#moving-from-tvoverlay) and [TvOverlay page](https://herald.tbrkr.co/tvoverlay-alternative) with `tvoverlay_ui` notes and chime setup for both compatibility and native Home Assistant actions.
+
+**Updating** · Update the TV app and Home Assistant integration to `0.15.1` in any order and restart Home Assistant. Eligible TVs with [daily auto-updates](https://github.com/iwinties/herald/blob/v0.15.1/docs/SETUP.md#automatic-tv-updates) (on by default; may briefly interrupt Herald) pick up `0.15.1` / Samsung `0.6.4` / LG `0.5.2` automatically (installers stay on `0.1.5` and `0.1.10`); Google Play updates on its own schedule.
+<!-- /release -->
+
 ## 0.15.0
 
 <!-- release:v0.15.0 -->

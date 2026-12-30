@@ -2,7 +2,7 @@
 
 Move existing automations to Herald one at a time. Jump to [TvOverlay](#moving-from-tvoverlay), [PiPup](#moving-from-pipup) or [Notifications for Android TV and Fire TV](#moving-from-nfandroidtv) (`nfandroidtv`). The PiPup examples also cover forks such as `mhoogenbosch/PiPup` and `alex-savin/PiPup` and the `ha-pipup` integration.
 
-Herald runs on Android TV and Google TV (Android 8+) and Amazon Fire TV (Fire OS 7 and 8), with previews for Samsung Tizen (`0.6.3`) and LG webOS (`0.5.1`). It pairs with Home Assistant 2026.10+ over local HTTPS.
+Herald runs on Android TV and Google TV (Android 8+) and Amazon Fire TV (Fire OS 7 and 8), with previews for Samsung Tizen (`0.6.4`) and LG webOS (`0.5.2`). It pairs with Home Assistant 2026.10+ over local HTTPS.
 
 ## Keep your original Free limits
 
@@ -41,8 +41,9 @@ Each paired TV gets a Home Assistant device and a `notify.<tv>` entity. You can 
 
 ## Moving from TvOverlay
 
-- **Move to Home Assistant actions.** Replace TvOverlay REST calls with `herald.show_card`, `herald.clear_card`, `herald.set_chip` and `herald.clear_chip`.
+- **Move to Home Assistant actions.** Replace TvOverlay REST calls or `tvoverlay_ui` (`ha-tvoverlay_ui`) actions (`tvoverlay_ui.notify`, `tvoverlay_ui.notify_fixed`, `tvoverlay_ui.clear_fixed`) with `herald.show_card`, `herald.clear_card`, `herald.set_chip` and `herald.clear_chip`.
 - **Keep existing senders during the switch.** Open **Integrations → TvOverlay** on the TV. The optional HTTP listener uses port 5001 by default. Allow only trusted senders. Check the [compatibility guide](COMPAT.md) for `/notify`, `/notify_fixed` and `/set/*` rules.
+- **Add a chime without rebuilding automations.** Built-in categories start silent. To chime on every card arriving through the TvOverlay listener, open **Categories → General** on the TV (or pick another category under **Integrations → TvOverlay → More options**) and set **Sound** to **Chime** (mixes over playback by default; choose **Audio focus** under **More options** to duck or pause). For native actions, add `style: {sound: chime}` to `herald.show_card`, use the [Doorbell or motion camera blueprint](CAMERAS.md#set-up-one-camera) (chime on by default), or call `herald.play_sound` with `media:` or `path:` for a custom `.mp3` or `.wav` chime.
 
 ### TvOverlay `/notify` to `herald.show_card`
 
@@ -91,9 +92,10 @@ data:
     placement: top_right
     duration: 15
     icon_color: "#4FC3F7"
+    sound: chime
 ```
 
-For a live camera instead of a snapshot, replace `image` with `video: {camera: camera.front_door, muted: true}`.
+For a live camera instead of a snapshot, replace `image` with `video: {camera: camera.front_door, muted: true}`. Omit `sound: chime` for a silent card, set `audio_focus: duck` to lower playback during the chime, or call `herald.play_sound` (`media:` or `path:`) for a custom audio file.
 
 ### TvOverlay `/notify_fixed` to `herald.set_chip` and `herald.clear_chip`
 
