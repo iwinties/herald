@@ -7,6 +7,18 @@ using System.Xml.Linq;
 namespace Herald.TizenInstaller.Cert;
 
 /// <summary>
+/// Thrown when only the bare Samsung OAuth return URL (<c>http://localhost:4794/signin/callback</c>)
+/// is supplied without any query string or POST sign-in payload.
+/// </summary>
+public sealed class BareCallbackUrlException : FormatException
+{
+    public BareCallbackUrlException()
+        : base("Samsung OAuth callback URL has no sign-in data (only the bare return address was pasted). Samsung sends the sign-in response in the POST body, not in the browser address bar.")
+    {
+    }
+}
+
+/// <summary>
 /// Transient Samsung Account OAuth2 sign-in result. Never persisted to disk or logged.
 /// </summary>
 public sealed class SamsungOAuthResult
@@ -82,7 +94,22 @@ public sealed class SamsungOAuthFlow
             throw new FormatException("Samsung OAuth callback input is empty.");
         }
 
-        var trimmed = rawInput.Trim();
+        if (Encoding.UTF8.GetByteCount(rawInput) > MaxCallbackBodyBytes)
+        {
+            throw new FormatException("Samsung OAuth callback input exceeds maximum allowed size.");
+        }
+
+        var trimmed = NormalizePastedCallbackInput(rawInput.Trim());
+        if (string.IsNullOrWhiteSpace(trimmed))
+        {
+            throw new FormatException("Samsung OAuth callback input is empty.");
+        }
+
+        if (IsBareCallbackUrl(trimmed))
+        {
+            throw new BareCallbackUrlException();
+        }
+
         var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         if (trimmed.StartsWith('{'))
@@ -93,7 +120,7 @@ public sealed class SamsungOAuthFlow
         {
             ExtractFromQueryOrForm(queryPart, fields);
         }
-        else
+        else if (!TryExtractFromColonLines(trimmed, fields))
         {
             var normalized = trimmed.StartsWith('?') || trimmed.StartsWith('#')
                 ? trimmed[1..]
@@ -106,17 +133,18 @@ public sealed class SamsungOAuthFlow
             TryExtractJsonCode(rawCode, fields);
         }
 
+        // Fall back to an embedded JSON token object when no structured token or error was found above.
+        if (string.IsNullOrWhiteSpace(FirstNonEmpty(fields, TokenKeys)) &&
+            string.IsNullOrWhiteSpace(FirstNonEmpty(fields, ErrorKeys)))
+        {
+            TryExtractEmbeddedTokenJson(trimmed, fields);
+        }
+
         var accessToken = FirstNonEmpty(fields, TokenKeys);
         var userId = FirstNonEmpty(fields, UserIdKeys);
 
         if (string.IsNullOrWhiteSpace(accessToken))
         {
-            var errorCode = FirstNonEmpty(fields, ["errorCode", "error"]);
-            if (!string.IsNullOrWhiteSpace(errorCode) && IsSafeErrorCodeToken(errorCode))
-            {
-                throw new FormatException($"Samsung OAuth callback failed with error code '{errorCode}'.");
-            }
-
             if (!string.IsNullOrWhiteSpace(FirstNonEmpty(fields, ErrorKeys)))
             {
                 throw new FormatException("Samsung OAuth callback reported an authentication error.");
@@ -245,7 +273,8 @@ public sealed class SamsungOAuthFlow
         int? overridePort,
         string? fallbackEmail = null,
         Action<Uri>? onListening = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Func<SamsungOAuthResult, string>? successHtmlFactory = null)
     {
         if (timeout <= TimeSpan.Zero)
         {
@@ -348,14 +377,15 @@ public sealed class SamsungOAuthFlow
                 try
                 {
                     var result = ParseCallbackInput(payload, fallbackEmail);
-                    const string successHtml =
+                    const string defaultSuccessHtml =
                         "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Herald Tizen Installer</title></head>" +
                         "<body style=\"font-family:system-ui,sans-serif;max-width:520px;margin:48px auto;padding:0 16px;\">" +
                         "<h1>Samsung Account sign-in received</h1>" +
                         "<p>You may close this browser tab and return to Herald Tizen Installer.</p>" +
                         "</body></html>";
 
-                    await WriteResponseAsync(context.Response, 200, successHtml, "text/html; charset=utf-8")
+                    var responseHtml = successHtmlFactory?.Invoke(result) ?? defaultSuccessHtml;
+                    await WriteResponseAsync(context.Response, 200, responseHtml, "text/html; charset=utf-8")
                         .ConfigureAwait(false);
                     return result;
                 }
@@ -445,6 +475,758 @@ public sealed class SamsungOAuthFlow
         return false;
     }
 
+    private static string NormalizePastedCallbackInput(string input)
+    {
+        var current = input.Trim();
+        for (var depth = 0; depth < 3; depth++)
+        {
+            if (current.Length >= 2 && current[0] == '"' && current[^1] == '"')
+            {
+                try
+                {
+                    var unwrapped = JsonSerializer.Deserialize<string>(current);
+                    if (!string.IsNullOrWhiteSpace(unwrapped) && !string.Equals(unwrapped, current, StringComparison.Ordinal))
+                    {
+                        current = unwrapped.Trim();
+                        continue;
+                    }
+                }
+                catch (JsonException)
+                {
+                    // Not a JSON string literal; proceed with original text.
+                }
+            }
+
+            if (TryExtractFromCurlCommand(current, out var curlBody))
+            {
+                current = curlBody.Trim();
+                continue;
+            }
+
+            if (TryExtractFromPowerShellCommand(current, out var psBody))
+            {
+                current = psBody.Trim();
+                continue;
+            }
+
+            if (TryExtractFromFetchSnippet(current, out var fetchBody))
+            {
+                current = fetchBody.Trim();
+                continue;
+            }
+
+            if (TryExtractFromRawHttpRequest(current, out var rawHttpPayload))
+            {
+                current = rawHttpPayload.Trim();
+                continue;
+            }
+
+            break;
+        }
+
+        return current;
+    }
+
+    private static bool IsBareCallbackUrl(string input)
+    {
+        if (!input.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+            !input.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (input.IndexOfAny(['\r', '\n', ' ', '\t']) >= 0)
+        {
+            return false;
+        }
+
+        if (!Uri.TryCreate(input, UriKind.Absolute, out var uri))
+        {
+            return false;
+        }
+
+        var query = uri.Query.TrimStart('?');
+        var fragment = uri.Fragment.TrimStart('#');
+        if (!string.IsNullOrWhiteSpace(query) || !string.IsNullOrWhiteSpace(fragment))
+        {
+            return false;
+        }
+
+        var isCallbackPath = uri.AbsolutePath.TrimEnd('/').Equals("/signin/callback", StringComparison.OrdinalIgnoreCase);
+        var isCallbackPortLoopback = uri.Port == 4794 &&
+            (string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+             SamsungCertEndpoints.IsLoopbackHost(uri.Host));
+
+        return isCallbackPath || isCallbackPortLoopback;
+    }
+
+    private static bool TryExtractFromCurlCommand(string input, out string extracted)
+    {
+        extracted = string.Empty;
+        if (!input.StartsWith("curl ", StringComparison.OrdinalIgnoreCase) &&
+            !input.StartsWith("curl.exe ", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var isWindowsCmd = input.Contains("^\"", StringComparison.Ordinal) ||
+            input.Contains("^&", StringComparison.Ordinal) ||
+            input.Contains("^%", StringComparison.Ordinal);
+
+        var joined = isWindowsCmd
+            ? input.Replace("^\r\n", " ", StringComparison.Ordinal).Replace("^\n", " ", StringComparison.Ordinal)
+            : input.Replace("\\\r\n", " ", StringComparison.Ordinal).Replace("\\\n", " ", StringComparison.Ordinal);
+
+        string[] dataFlags = ["--data-raw", "--data-binary", "--data-urlencode", "--data", "-d"];
+        var parts = new List<string>();
+        var pos = 0;
+
+        while (pos < joined.Length)
+        {
+            var matchedIndex = -1;
+            var matchedLen = 0;
+            foreach (var flag in dataFlags)
+            {
+                var idx = FindCurlDataFlag(joined, flag, pos);
+                if (idx >= 0 && (matchedIndex < 0 || idx < matchedIndex))
+                {
+                    matchedIndex = idx;
+                    matchedLen = flag.Length;
+                }
+            }
+
+            if (matchedIndex < 0)
+            {
+                break;
+            }
+
+            var valuePos = matchedIndex + matchedLen;
+            if (valuePos < joined.Length && joined[valuePos] == '=')
+            {
+                valuePos++;
+            }
+            else
+            {
+                while (valuePos < joined.Length && char.IsWhiteSpace(joined[valuePos]))
+                {
+                    valuePos++;
+                }
+            }
+
+            if (valuePos >= joined.Length)
+            {
+                break;
+            }
+
+            if (isWindowsCmd &&
+                valuePos + 1 < joined.Length &&
+                joined[valuePos] == '^' &&
+                joined[valuePos + 1] == '"')
+            {
+                if (TryReadWindowsCmdCaretQuoted(joined, valuePos, out var val, out var nextPos))
+                {
+                    parts.Add(val);
+                    pos = nextPos;
+                    continue;
+                }
+            }
+            else if (TryReadShellQuotedOrToken(joined, valuePos, out var val, out var nextPos))
+            {
+                parts.Add(isWindowsCmd ? UnescapeWindowsCmdValue(val) : val);
+                pos = nextPos;
+                continue;
+            }
+
+            pos = valuePos + 1;
+        }
+
+        if (parts.Count == 0)
+        {
+            return false;
+        }
+
+        extracted = string.Join('&', parts.Where(static p => !string.IsNullOrWhiteSpace(p)));
+        return !string.IsNullOrWhiteSpace(extracted);
+    }
+
+    private static int FindCurlDataFlag(string text, string flag, int startIndex)
+    {
+        var idx = startIndex;
+        while (idx < text.Length)
+        {
+            idx = text.IndexOf(flag, idx, StringComparison.Ordinal);
+            if (idx < 0)
+            {
+                return -1;
+            }
+
+            var boundaryBefore = idx == 0 || char.IsWhiteSpace(text[idx - 1]);
+            var after = idx + flag.Length;
+            var boundaryAfter = after < text.Length && (char.IsWhiteSpace(text[after]) || text[after] == '=');
+            if (boundaryBefore && boundaryAfter)
+            {
+                return idx;
+            }
+
+            idx++;
+        }
+
+        return -1;
+    }
+
+    private static bool TryReadWindowsCmdCaretQuoted(string text, int startIndex, out string value, out int nextIndex)
+    {
+        value = string.Empty;
+        nextIndex = startIndex;
+        if (startIndex + 1 >= text.Length || text[startIndex] != '^' || text[startIndex + 1] != '"')
+        {
+            return false;
+        }
+
+        var sb = new StringBuilder();
+        var i = startIndex + 2;
+        while (i < text.Length)
+        {
+            if (text[i] == '^' && i + 1 < text.Length)
+            {
+                if (text[i + 1] == '"')
+                {
+                    // Closing ^" delimiter when followed by end or whitespace; otherwise literal escaped quote.
+                    if (i + 2 >= text.Length || char.IsWhiteSpace(text[i + 2]))
+                    {
+                        value = sb.ToString();
+                        nextIndex = i + 2;
+                        return true;
+                    }
+                }
+
+                // Handle ^\^" produced by Chromium for embedded quotes inside cmd ^"...^" strings.
+                if (text[i + 1] == '\\' && i + 3 < text.Length && text[i + 2] == '^' && text[i + 3] == '"')
+                {
+                    sb.Append('"');
+                    i += 4;
+                    continue;
+                }
+
+                sb.Append(text[i + 1]);
+                i += 2;
+                continue;
+            }
+
+            if (text[i] == '%' && i + 1 < text.Length && text[i + 1] == '%')
+            {
+                sb.Append('%');
+                i += 2;
+                continue;
+            }
+
+            sb.Append(text[i]);
+            i++;
+        }
+
+        return false;
+    }
+
+    private static string UnescapeWindowsCmdValue(string value)
+    {
+        if (!value.Contains('^', StringComparison.Ordinal) && !value.Contains("%%", StringComparison.Ordinal))
+        {
+            return value;
+        }
+
+        var sb = new StringBuilder(value.Length);
+        for (var i = 0; i < value.Length; i++)
+        {
+            if (value[i] == '^' && i + 1 < value.Length)
+            {
+                sb.Append(value[i + 1]);
+                i++;
+            }
+            else if (value[i] == '%' && i + 1 < value.Length && value[i + 1] == '%')
+            {
+                sb.Append('%');
+                i++;
+            }
+            else
+            {
+                sb.Append(value[i]);
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    private static bool TryReadShellQuotedOrToken(string text, int startIndex, out string value, out int nextIndex)
+    {
+        value = string.Empty;
+        nextIndex = startIndex;
+        if (startIndex >= text.Length)
+        {
+            return false;
+        }
+
+        // ANSI-C quoting: $'...'
+        if (text[startIndex] == '$' && startIndex + 1 < text.Length && text[startIndex + 1] == '\'')
+        {
+            var sb = new StringBuilder();
+            var i = startIndex + 2;
+            while (i < text.Length)
+            {
+                var ch = text[i];
+                if (ch == '\'')
+                {
+                    value = sb.ToString();
+                    nextIndex = i + 1;
+                    return true;
+                }
+
+                if (ch == '\\' && i + 1 < text.Length)
+                {
+                    i++;
+                    var esc = text[i];
+                    sb.Append(esc switch
+                    {
+                        'n' => '\n',
+                        'r' => '\r',
+                        't' => '\t',
+                        '\\' => '\\',
+                        '\'' => '\'',
+                        '"' => '"',
+                        _ => esc
+                    });
+                    i++;
+                    continue;
+                }
+
+                sb.Append(ch);
+                i++;
+            }
+
+            return false;
+        }
+
+        // POSIX single-quoted '...' (supporting '\'' concatenation for embedded single quotes)
+        if (text[startIndex] == '\'')
+        {
+            var sb = new StringBuilder();
+            var i = startIndex + 1;
+            while (i < text.Length)
+            {
+                if (text[i] == '\'')
+                {
+                    if (i + 3 < text.Length && text[i + 1] == '\\' && text[i + 2] == '\'' && text[i + 3] == '\'')
+                    {
+                        sb.Append('\'');
+                        i += 4;
+                        continue;
+                    }
+
+                    value = sb.ToString();
+                    nextIndex = i + 1;
+                    return true;
+                }
+
+                sb.Append(text[i]);
+                i++;
+            }
+
+            return false;
+        }
+
+        // Double-quoted "..."
+        if (text[startIndex] == '"')
+        {
+            var sb = new StringBuilder();
+            var i = startIndex + 1;
+            while (i < text.Length)
+            {
+                if (text[i] == '\\' && i + 1 < text.Length)
+                {
+                    var next = text[i + 1];
+                    if (next is '"' or '\\' or '$' or '`')
+                    {
+                        sb.Append(next);
+                        i += 2;
+                        continue;
+                    }
+                }
+
+                if (text[i] == '"')
+                {
+                    value = sb.ToString();
+                    nextIndex = i + 1;
+                    return true;
+                }
+
+                sb.Append(text[i]);
+                i++;
+            }
+
+            return false;
+        }
+
+        // Unquoted token
+        var end = startIndex;
+        while (end < text.Length && !char.IsWhiteSpace(text[end]))
+        {
+            end++;
+        }
+
+        if (end <= startIndex)
+        {
+            return false;
+        }
+
+        value = text[startIndex..end];
+        nextIndex = end;
+        return true;
+    }
+
+    private static bool TryExtractFromPowerShellCommand(string input, out string extracted)
+    {
+        extracted = string.Empty;
+        if (!input.Contains("Invoke-WebRequest", StringComparison.OrdinalIgnoreCase) &&
+            !input.Contains("Invoke-RestMethod", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var bodyIdx = input.IndexOf("-Body", StringComparison.OrdinalIgnoreCase);
+        if (bodyIdx < 0)
+        {
+            return false;
+        }
+
+        var pos = bodyIdx + 5;
+        while (pos < input.Length && char.IsWhiteSpace(input[pos]))
+        {
+            pos++;
+        }
+
+        if (pos >= input.Length)
+        {
+            return false;
+        }
+
+        var quote = input[pos];
+        if (quote is not ('"' or '\''))
+        {
+            return false;
+        }
+
+        var sb = new StringBuilder();
+        var i = pos + 1;
+        while (i < input.Length)
+        {
+            if (quote == '"' && input[i] == '`' && i + 1 < input.Length)
+            {
+                sb.Append(input[i + 1]);
+                i += 2;
+                continue;
+            }
+
+            if (quote == '\'' && input[i] == '\'' && i + 1 < input.Length && input[i + 1] == '\'')
+            {
+                sb.Append('\'');
+                i += 2;
+                continue;
+            }
+
+            if (input[i] == quote)
+            {
+                extracted = sb.ToString();
+                return !string.IsNullOrWhiteSpace(extracted);
+            }
+
+            sb.Append(input[i]);
+            i++;
+        }
+
+        return false;
+    }
+
+    private static bool TryExtractFromFetchSnippet(string input, out string extracted)
+    {
+        extracted = string.Empty;
+        if (!input.Contains("fetch(", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        string[] markers = ["\"body\"", "'body'", "body:"];
+        var bodyKeyIdx = -1;
+        var afterKey = -1;
+        foreach (var marker in markers)
+        {
+            var idx = input.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+            if (idx >= 0)
+            {
+                bodyKeyIdx = idx;
+                afterKey = idx + marker.Length;
+                break;
+            }
+        }
+
+        if (bodyKeyIdx < 0)
+        {
+            return false;
+        }
+
+        var pos = afterKey;
+        while (pos < input.Length && (char.IsWhiteSpace(input[pos]) || input[pos] == ':'))
+        {
+            pos++;
+        }
+
+        if (pos >= input.Length || input[pos] is not ('"' or '\''))
+        {
+            return false;
+        }
+
+        var quote = input[pos];
+        if (quote == '"')
+        {
+            var end = FindJsStringLiteralEnd(input, pos);
+            if (end < 0)
+            {
+                return false;
+            }
+
+            var jsonStr = input[pos..end];
+            try
+            {
+                var decoded = JsonSerializer.Deserialize<string>(jsonStr);
+                if (!string.IsNullOrWhiteSpace(decoded))
+                {
+                    extracted = decoded;
+                    return true;
+                }
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
+
+            return false;
+        }
+
+        var sb = new StringBuilder();
+        var i = pos + 1;
+        while (i < input.Length)
+        {
+            if (input[i] == '\\' && i + 1 < input.Length)
+            {
+                var esc = input[i + 1];
+                sb.Append(esc switch
+                {
+                    'n' => '\n',
+                    'r' => '\r',
+                    't' => '\t',
+                    '\\' => '\\',
+                    '\'' => '\'',
+                    '"' => '"',
+                    _ => esc
+                });
+                i += 2;
+                continue;
+            }
+
+            if (input[i] == '\'')
+            {
+                extracted = sb.ToString();
+                return !string.IsNullOrWhiteSpace(extracted);
+            }
+
+            sb.Append(input[i]);
+            i++;
+        }
+
+        return false;
+    }
+
+    private static int FindJsStringLiteralEnd(string text, int openQuoteIndex)
+    {
+        var quote = text[openQuoteIndex];
+        var escape = false;
+        for (var i = openQuoteIndex + 1; i < text.Length; i++)
+        {
+            var ch = text[i];
+            if (escape)
+            {
+                escape = false;
+                continue;
+            }
+
+            if (ch == '\\')
+            {
+                escape = true;
+                continue;
+            }
+
+            if (ch == quote)
+            {
+                return i + 1;
+            }
+        }
+
+        return -1;
+    }
+
+    private static bool TryExtractFromRawHttpRequest(string input, out string extracted)
+    {
+        extracted = string.Empty;
+        var firstNewLine = input.IndexOf('\n');
+        if (firstNewLine < 0)
+        {
+            return false;
+        }
+
+        var firstLine = input[..firstNewLine].TrimEnd('\r').Trim();
+        if (!firstLine.Contains(" HTTP/", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (firstLine.StartsWith("POST ", StringComparison.OrdinalIgnoreCase))
+        {
+            var sepIdx = input.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+            var sepLen = 4;
+            if (sepIdx < 0)
+            {
+                sepIdx = input.IndexOf("\n\n", StringComparison.Ordinal);
+                sepLen = 2;
+            }
+
+            if (sepIdx >= 0 && sepIdx + sepLen < input.Length)
+            {
+                var body = input[(sepIdx + sepLen)..].Trim();
+                if (!string.IsNullOrWhiteSpace(body))
+                {
+                    extracted = body;
+                    return true;
+                }
+            }
+        }
+        else if (firstLine.StartsWith("GET ", StringComparison.OrdinalIgnoreCase))
+        {
+            var httpIdx = firstLine.IndexOf(" HTTP/", StringComparison.OrdinalIgnoreCase);
+            if (httpIdx > 4)
+            {
+                var target = firstLine[4..httpIdx].Trim();
+                var qIdx = target.IndexOf('?');
+                if (qIdx >= 0 && qIdx + 1 < target.Length)
+                {
+                    extracted = target[(qIdx + 1)..];
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryExtractFromColonLines(string input, Dictionary<string, string> fields)
+    {
+        if (!input.Contains(':', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var matchedAny = false;
+        var lines = input.Split('\n');
+        foreach (var rawLine in lines)
+        {
+            var line = rawLine.Trim();
+            if (string.IsNullOrEmpty(line))
+            {
+                continue;
+            }
+
+            var colon = line.IndexOf(':');
+            if (colon <= 0 || colon + 1 >= line.Length || line[0] == '"')
+            {
+                continue;
+            }
+
+            var key = line[..colon].Trim();
+            if (!IsRecognizedCallbackKey(key))
+            {
+                continue;
+            }
+
+            var val = line[(colon + 1)..].Trim();
+            if (val.Length >= 2 && val[0] == '"' && val[^1] == '"')
+            {
+                try
+                {
+                    val = JsonSerializer.Deserialize<string>(val) ?? val;
+                }
+                catch (JsonException)
+                {
+                    val = val[1..^1];
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(val))
+            {
+                // Preserve opaque token and JSON values verbatim without percent-decoding `%40` etc.
+                fields[key] = val;
+                matchedAny = true;
+            }
+        }
+
+        return matchedAny;
+    }
+
+    private static bool IsRecognizedCallbackKey(string key)
+    {
+        if (string.Equals(key, "code", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return TokenKeys.Contains(key, StringComparer.OrdinalIgnoreCase) ||
+            UserIdKeys.Contains(key, StringComparer.OrdinalIgnoreCase) ||
+            EmailKeys.Contains(key, StringComparer.OrdinalIgnoreCase) ||
+            ExpiryKeys.Contains(key, StringComparer.OrdinalIgnoreCase) ||
+            ErrorKeys.Contains(key, StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static void TryExtractEmbeddedTokenJson(string input, Dictionary<string, string> fields)
+    {
+        var searchFrom = 0;
+        while (searchFrom < input.Length)
+        {
+            var open = input.IndexOf('{', searchFrom);
+            if (open < 0)
+            {
+                return;
+            }
+
+            var end = FindBalancedJsonObjectEnd(input, open);
+            if (end < 0)
+            {
+                return;
+            }
+
+            var candidate = input[open..end];
+            var probe = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (TryExtractFromJson(candidate, probe) &&
+                (!string.IsNullOrWhiteSpace(FirstNonEmpty(probe, TokenKeys)) ||
+                 !string.IsNullOrWhiteSpace(FirstNonEmpty(probe, ErrorKeys))))
+            {
+                foreach (var kv in probe)
+                {
+                    fields[kv.Key] = kv.Value;
+                }
+
+                return;
+            }
+
+            searchFrom = open + 1;
+        }
+    }
+
     private static bool TryExtractQueryOrFragmentFromUrl(string input, out string queryPart)
     {
         queryPart = string.Empty;
@@ -525,10 +1307,13 @@ public sealed class SamsungOAuthFlow
             }
 
             var rawValue = input[valueStart..valueEnd];
-            var decodedValue = DecodePercentSequences(rawValue);
             if (!string.IsNullOrWhiteSpace(key))
             {
-                fields[key] = decodedValue;
+                // Keep raw `code` un-decoded here so TryExtractJsonCode can distinguish form-space `+`
+                // from percent-encoded `%2B` in a single pass without corrupting tokens or `+` emails.
+                fields[key] = string.Equals(key, "code", StringComparison.OrdinalIgnoreCase)
+                    ? rawValue
+                    : DecodePercentSequences(rawValue);
             }
 
             index = valueEnd;
@@ -756,24 +1541,6 @@ public sealed class SamsungOAuthFlow
         };
     }
 
-    private static bool IsSafeErrorCodeToken(string text)
-    {
-        if (string.IsNullOrWhiteSpace(text) || text.Length > 48)
-        {
-            return false;
-        }
-
-        foreach (char ch in text)
-        {
-            if (!(ch is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z') or (>= '0' and <= '9') or '_' or '-' or '.'))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
     private static async Task WriteResponseAsync(
         HttpListenerResponse response,
         int statusCode,
@@ -784,6 +1551,8 @@ public sealed class SamsungOAuthFlow
         response.StatusCode = statusCode;
         response.ContentType = contentType;
         response.Headers["Cache-Control"] = "no-store";
+        response.Headers["X-Content-Type-Options"] = "nosniff";
+        response.Headers["Referrer-Policy"] = "no-referrer";
         response.ContentLength64 = bytes.Length;
         if (bytes.Length > 0)
         {

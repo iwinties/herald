@@ -83,7 +83,8 @@ dotnet run -c Release --project tizen/installer/app/Herald.TizenInstaller.csproj
 
 Then open **`http://127.0.0.1:8799`**.
 
-- In standalone desktop mode, Step 2 automatically listens on **`http://127.0.0.1:4794/signin/callback`** and captures the Samsung OAuth callback with zero URL copy-pasting (manual paste remains available as a fallback).
+- In standalone desktop mode, Step 2 automatically listens on **`http://127.0.0.1:4794/signin/callback`** and captures Samsung's POST sign-in callback with zero copy-pasting (manual paste of `Copy as cURL`, `Copy as fetch`, PowerShell, POST form body, or JSON remains available as a fallback).
+- On a remote browser (Home Assistant Ingress or Gladys), Samsung sends the sign-in response in a background `POST` to `http://localhost:4794/signin/callback`, not in the browser address bar. Copy the failed `callback` request from Chrome/Edge/Brave DevTools (**F12** -> **Network** -> **Preserve log** -> right-click `callback` -> **Copy -> Copy as cURL**, or **Payload -> View source**), or run `herald-tizen-installer cert capture` on your computer (available in installer `0.1.6`+; desktop release binaries pick it up on the next full Herald release) to capture it in any browser with a one-click Copy button.
 - After Step 3 installs and launches Herald, Step 4 displays Herald's verified TLS SHA-256 fingerprint and guides you to pair with **Herald TV Companion** (iOS/Android) by scanning the QR code shown on your TV.
 
 ### Option C: Standalone CLI (Scriptable / Headless)
@@ -95,8 +96,10 @@ herald-tizen-installer status --tv 192.0.2.50
 
 # 2. Mint (or expand up to 50 TVs) your local Samsung certificate profile
 herald-tizen-installer cert login --tv 192.0.2.50 --profile default --author-name Herald
-# Or headless/remote with a pasted callback URL:
-herald-tizen-installer cert login --tv 192.0.2.50 --manual-callback "http://localhost:4794/signin/callback?..."
+# Or capture a Samsung sign-in response on your desktop to paste into Gladys or Home Assistant:
+herald-tizen-installer cert capture
+# Or headless/remote with a pasted Copy as cURL, POST form body, or JSON response:
+herald-tizen-installer cert login --tv 192.0.2.50 --manual-callback "state=...&code=%7B...%7D"
 
 # 3. Backup or restore certificate profiles
 herald-tizen-installer cert export --profile default --out ./herald-tizen-cert-default.zip

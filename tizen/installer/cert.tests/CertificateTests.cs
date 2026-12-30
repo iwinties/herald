@@ -123,6 +123,108 @@ public static class CertificateTests
             fallbackEmail: "fallback%40example.com");
         AssertEqual("fallback@example.com", resFallbackEmail.Email, "Fallback email should be decoded");
 
+        // (e) DevTools Copy as cURL (POSIX bash) with --data-raw
+        var curlBash =
+            "curl 'http://localhost:4794/signin/callback' \\\n" +
+            "  -H 'Content-Type: application/x-www-form-urlencoded' \\\n" +
+            $"  --data-raw 'state=accountcheckdogeneratedstatetext&code={encodedCode}'";
+        var resCurlBash = SamsungOAuthFlow.ParseCallbackInput(curlBash);
+        AssertEqual("mock-tok-c1", resCurlBash.AccessToken, "Copy as cURL (bash) token");
+        AssertEqual("user-003", resCurlBash.UserId, "Copy as cURL (bash) userId");
+        AssertEqual("carol@example.com", resCurlBash.Email, "Copy as cURL (bash) email");
+
+        // (f) DevTools Copy as cURL (Windows cmd with ^ escapes)
+        var cmdEncoded = encodedCode.Replace("%", "^%", StringComparison.Ordinal);
+        var curlCmd =
+            "curl ^\"http://localhost:4794/signin/callback^\" ^\r\n" +
+            "  -H ^\"Content-Type: application/x-www-form-urlencoded^\" ^\r\n" +
+            $"  --data-raw ^\"state=accountcheckdogeneratedstatetext^&code={cmdEncoded}^\"";
+        var resCurlCmd = SamsungOAuthFlow.ParseCallbackInput(curlCmd);
+        AssertEqual("mock-tok-c1", resCurlCmd.AccessToken, "Copy as cURL (cmd) token");
+        AssertEqual("user-003", resCurlCmd.UserId, "Copy as cURL (cmd) userId");
+
+        // (g) DevTools Copy as PowerShell
+        var psCmd =
+            $"Invoke-WebRequest -UseBasicParsing -Uri \"http://localhost:4794/signin/callback\" -Method \"POST\" -Body \"state=ok&code={encodedCode}\"";
+        var resPs = SamsungOAuthFlow.ParseCallbackInput(psCmd);
+        AssertEqual("mock-tok-c1", resPs.AccessToken, "Copy as PowerShell token");
+        AssertEqual("user-003", resPs.UserId, "Copy as PowerShell userId");
+
+        // (h) DevTools Copy as fetch
+        var fetchSnippet =
+            "fetch(\"http://localhost:4794/signin/callback\", {\n" +
+            "  \"method\": \"POST\",\n" +
+            $"  \"body\": \"state=ok&code={encodedCode}\"\n" +
+            "});";
+        var resFetch = SamsungOAuthFlow.ParseCallbackInput(fetchSnippet);
+        AssertEqual("mock-tok-c1", resFetch.AccessToken, "Copy as fetch token");
+        AssertEqual("user-003", resFetch.UserId, "Copy as fetch userId");
+
+        // (i) Raw HTTP POST request with headers and blank line
+        var rawHttp =
+            "POST /signin/callback HTTP/1.1\r\n" +
+            "Host: localhost:4794\r\n" +
+            "Content-Type: application/x-www-form-urlencoded\r\n\r\n" +
+            $"state=ok&code={encodedCode}";
+        var resRawHttp = SamsungOAuthFlow.ParseCallbackInput(rawHttp);
+        AssertEqual("mock-tok-c1", resRawHttp.AccessToken, "Raw HTTP POST token");
+        AssertEqual("user-003", resRawHttp.UserId, "Raw HTTP POST userId");
+
+        // (j) DevTools parsed Form Data rows (`code: {...}`) and quoted JSON string
+        var formRows =
+            "state: accountcheckdogeneratedstatetext\n" +
+            "code: {\"access_token\":\"mock-tok-rows\",\"userId\":\"user-009\",\"inputEmailID\":\"rows%40example.com\"}";
+        var resRows = SamsungOAuthFlow.ParseCallbackInput(formRows);
+        AssertEqual("mock-tok-rows", resRows.AccessToken, "DevTools colon rows token");
+        AssertEqual("user-009", resRows.UserId, "DevTools colon rows userId");
+        AssertEqual("rows@example.com", resRows.Email, "DevTools colon rows email");
+
+        var quotedJson = JsonSerializer.Serialize("{\"access_token\":\"mock-tok-quoted\",\"userId\":\"user-010\",\"inputEmailID\":\"q%40example.com\"}");
+        var resQuoted = SamsungOAuthFlow.ParseCallbackInput(quotedJson);
+        AssertEqual("mock-tok-quoted", resQuoted.AccessToken, "Quoted JSON string token");
+        AssertEqual("user-010", resQuoted.UserId, "Quoted JSON string userId");
+
+        // good-test: review finding — colon row with opaque token containing `&error=SECRET&`
+        // must parse as colon row (not form query), and error messages must never interpolate callback error values.
+        var colonWithErrorLikeToken = "code: {\"access_token\":\"tok&error=SYNTHETIC_SECRET_1&x\",\"userId\":\"user-011\",\"inputEmailID\":\"c%40example.com\"}";
+        var resColonErr = SamsungOAuthFlow.ParseCallbackInput(colonWithErrorLikeToken);
+        AssertEqual("tok&error=SYNTHETIC_SECRET_1&x", resColonErr.AccessToken, "Colon row opaque token with &error=");
+        AssertEqual("user-011", resColonErr.UserId, "Colon row userId");
+
+        var exCallbackError = AssertThrows<FormatException>(() =>
+            SamsungOAuthFlow.ParseCallbackInput("error=SYNTHETIC_SECRET_2&errorCode=SYNTHETIC_SECRET_3"));
+        Assert(!exCallbackError.Message.Contains("SYNTHETIC_SECRET_2", StringComparison.Ordinal), "Error must never echo callback error");
+        Assert(!exCallbackError.Message.Contains("SYNTHETIC_SECRET_3", StringComparison.Ordinal), "Error must never echo callback errorCode");
+
+        // good-test: review finding — form-encoded JSON with spaces (`+` outside strings) must preserve
+        // `%2B` as `+` (not turn into space), and colon rows must preserve literal `%40` in opaque tokens.
+        var spacedFormEncoded =
+            "state=ok&code=" + WebUtility.UrlEncode("{\"access_token\": \"A+B\", \"userId\": \"user-012\", \"inputEmailID\": \"a+tag@example.com\"}");
+        var resSpacedForm = SamsungOAuthFlow.ParseCallbackInput(spacedFormEncoded);
+        AssertEqual("A+B", resSpacedForm.AccessToken, "Form-encoded JSON with spaces preserves + in token");
+        AssertEqual("a+tag@example.com", resSpacedForm.Email, "Form-encoded JSON with spaces preserves + in email");
+
+        var colonLiteralPercent = "code: {\"access_token\":\"tok%40literal+1\",\"userId\":\"user-013\",\"inputEmailID\":\"p%40example.com\"}";
+        var resColonPercent = SamsungOAuthFlow.ParseCallbackInput(colonLiteralPercent);
+        AssertEqual("tok%40literal+1", resColonPercent.AccessToken, "Colon row preserves literal %40 and + in opaque token");
+        AssertEqual("p@example.com", resColonPercent.Email, "Colon row still decodes %40 in email");
+
+        // good-test: Samsung sends the OAuth token via HTTP POST, so copying the bare address bar
+        // URL leaves no query parameters and must be distinguished clearly from other errors.
+        AssertThrows<BareCallbackUrlException>(() =>
+            SamsungOAuthFlow.ParseCallbackInput("http://localhost:4794/signin/callback"));
+        AssertThrows<BareCallbackUrlException>(() =>
+            SamsungOAuthFlow.ParseCallbackInput("http://localhost:4794/signin/callback?"));
+        AssertThrows<BareCallbackUrlException>(() =>
+            SamsungOAuthFlow.ParseCallbackInput("http://localhost:4794/"));
+        AssertThrows<BareCallbackUrlException>(() =>
+            SamsungOAuthFlow.ParseCallbackInput("http://127.0.0.1:4794/signin/callback"));
+
+        // Oversized payload rejected without echoing content
+        var oversized = "access_token=secret-oversized-" + new string('x', 70 * 1024);
+        var exOversized = AssertThrows<FormatException>(() => SamsungOAuthFlow.ParseCallbackInput(oversized));
+        Assert(!exOversized.Message.Contains("secret-oversized", StringComparison.Ordinal), "Oversized error must not echo input");
+
         // Fail closed when access_token or userId is missing (and never echo secret)
         var exMissingToken = AssertThrows<FormatException>(() =>
             SamsungOAuthFlow.ParseCallbackInput("userId=user-007&inputEmailID=test%40example.com"));
@@ -171,15 +273,18 @@ public static class CertificateTests
         var getResponse = await http.GetAsync(
             $"{boundGetUri}?access_token=loopback-get-tok&userId=u-loop-1&inputEmailID=loop%40example.com");
         AssertEqual(HttpStatusCode.OK, getResponse.StatusCode, "GET loopback response code");
+        AssertEqual("no-referrer", getResponse.Headers.GetValues("Referrer-Policy").Single(), "Loopback Referrer-Policy");
+        AssertEqual("nosniff", getResponse.Headers.GetValues("X-Content-Type-Options").Single(), "Loopback X-Content-Type-Options");
         var getHtml = await getResponse.Content.ReadAsStringAsync();
         Assert(getHtml.Contains("Samsung Account sign-in received", StringComparison.Ordinal), "GET confirmation HTML");
+        Assert(!getHtml.Contains("loopback-get-tok", StringComparison.Ordinal), "Default loopback HTML must not echo token");
 
         var getResult = await getTask;
         AssertEqual("loopback-get-tok", getResult.AccessToken, "Loopback GET token");
         AssertEqual("u-loop-1", getResult.UserId, "Loopback GET userId");
         AssertEqual("loop@example.com", getResult.Email, "Loopback GET email");
 
-        // 2. POST form callback with JSON code={...}
+        // 2. POST form callback with JSON code={...} and custom successHtmlFactory
         var postPort = MockSamsungCertServer.AllocateFreePort();
         var postEndpoints = new SamsungCertEndpoints(
             oAuthRedirectUri: $"http://127.0.0.1:{postPort}/signin/callback",
@@ -191,7 +296,8 @@ public static class CertificateTests
             TimeSpan.FromSeconds(5),
             overridePort: postPort,
             fallbackEmail: null,
-            onListening: uri => postListening.TrySetResult(uri));
+            onListening: uri => postListening.TrySetResult(uri),
+            successHtmlFactory: r => $"<html><body>CUSTOM:{r.UserId}</body></html>");
 
         var boundPostUri = await postListening.Task;
         var postContent = new FormUrlEncodedContent(new Dictionary<string, string>
@@ -201,6 +307,8 @@ public static class CertificateTests
         });
         var postResponse = await http.PostAsync(boundPostUri, postContent);
         AssertEqual(HttpStatusCode.OK, postResponse.StatusCode, "POST loopback response code");
+        var postHtml = await postResponse.Content.ReadAsStringAsync();
+        Assert(postHtml.Contains("CUSTOM:u-loop-2", StringComparison.Ordinal), "Custom successHtmlFactory used");
 
         var postResult = await postTask;
         AssertEqual("loopback-post-tok", postResult.AccessToken, "Loopback POST token");

@@ -168,7 +168,7 @@ Sideloaded Fire TV APKs activate Herald Pro through web checkout at `herald.tbrk
 
 ## Samsung Tizen
 
-**Preview** · Tizen 4.0 or later (2018+) · Herald `0.6.4` · Installer `0.1.5`
+**Preview** · Tizen 4.0 or later (2018+) · Herald `0.6.4` · Installer `0.1.6` (desktop binaries `0.1.5` until the next full release)
 
 You’ll need a free Samsung account and a TV on the same network as the installer.
 
@@ -187,7 +187,7 @@ Pre-built multi-arch (`linux/amd64`, `linux/arm64`) standalone images are publis
 2. Turn on **Developer Mode**. Set **Host PC IP** to the address shown in the installer.
 3. Hold **Power** for five seconds until you see the Samsung logo, or unplug the TV for ten seconds. Standby won’t work.
 4. In the installer, scan for the TV or enter its IP address. The installer picks the right package for Tizen 4.0–8.x (`tizen40`) or 9.0 and later.
-5. Sign in with Samsung. In Home Assistant, the browser may stop at a page that won’t load. Copy the full `http://localhost:4794/signin/callback` address into the wizard and choose **Provision Certificate**. Save the backup ZIP for future updates.
+5. Sign in with Samsung. On your computer (or in Home Assistant on the same machine, or with `ssh -L 4794:127.0.0.1:4794`), the installer catches the sign-in automatically. From another computer in Home Assistant, Samsung sends the sign-in response in a background POST to `http://localhost:4794/signin/callback` rather than the address bar: in Chrome, Edge, or Brave, open a new tab, press **F12** -> **Network** -> check **Preserve log**, open the Samsung sign-in link in that tab, sign in, right-click the red `callback` row -> **Copy -> Copy as cURL** (or **Payload -> View source**), paste it into the wizard and choose **Provision Certificate**. On Firefox or Safari, run `herald-tizen-installer cert capture` (installer `0.1.6`+) on your computer. Save the backup ZIP for future updates.
 6. Choose **Install / Update Latest Release**. Once Herald opens, check **Home & Status** (**Home** on Tizen 4.0–8.x) for the TV address and select **Test Card**.
 
 [Pair your phone](COMPANION.md#pair-a-phone) or [send a message from Home Assistant](HOME_ASSISTANT.md#install). To pair a new TV with Home Assistant without reading a code from the screen, [install from the command line with `--bootstrap`](../tizen/installer/README.md#option-c-standalone-cli-scriptable--headless). It prints a one-time secret that works for 10 minutes.

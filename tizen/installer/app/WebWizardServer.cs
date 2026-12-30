@@ -412,6 +412,11 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
         {
             await TryWriteErrorAsync(context.Response, 409, ex.Message, ct).ConfigureAwait(false);
         }
+        catch (BareCallbackUrlException ex)
+        {
+            await WriteJsonAsync(context.Response, 400, new { error = ex.Message, code = "bare_callback_url" }, ct)
+                .ConfigureAwait(false);
+        }
         catch (Exception ex) when (ex is ArgumentException or FormatException or JsonException or InvalidDataException)
         {
             await TryWriteErrorAsync(context.Response, 400, ex.Message, ct).ConfigureAwait(false);
@@ -532,7 +537,7 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
         }
 
         string authorizeUrl = _oauthFlow.BuildAuthorizeUrl();
-        bool startLoopback = requestedMode == "loopback" && !_options.IngressMode;
+        bool startLoopback = requestedMode == "loopback";
         string flowId = Guid.NewGuid().ToString("N");
 
         CancelExistingOAuthLoopback();
@@ -545,6 +550,7 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
             _oauthState = startLoopback ? "waiting" : "manual_ready";
         }
 
+        bool loopbackConfirmed = false;
         if (startLoopback)
         {
             var loopCts = CancellationTokenSource.CreateLinkedTokenSource(_cts?.Token ?? CancellationToken.None);
@@ -584,29 +590,42 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
                 }
                 catch (Exception ex)
                 {
-                    listeningReady.TrySetResult(false);
+                    bool boundYet = listeningReady.Task.IsCompleted && listeningReady.Task.Result;
                     lock (_oauthLock)
                     {
                         if (string.Equals(_oauthFlowId, flowId, StringComparison.Ordinal))
                         {
-                            _oauthState = "error";
-                            _oauthError = ex.Message;
+                            if (_options.IngressMode && !boundYet)
+                            {
+                                // Best-effort loopback bind in Ingress mode: keep manual paste ready if port 4794 is busy.
+                                _oauthState = "manual_ready";
+                                _oauthError = null;
+                            }
+                            else
+                            {
+                                _oauthState = "error";
+                                _oauthError = ex.Message;
+                            }
                         }
                     }
+
+                    listeningReady.TrySetResult(false);
                 }
             });
 
             await Task.WhenAny(listeningReady.Task, Task.Delay(1500, ct)).ConfigureAwait(false);
+            loopbackConfirmed = listeningReady.Task.IsCompleted && listeningReady.Task.Result;
         }
 
         var snap = GetOAuthStateSnapshot(flowId);
+        bool listening = startLoopback && loopbackConfirmed && snap.State == "waiting";
         await WriteJsonAsync(response, 200, new
         {
             flowId,
             state = snap.State,
-            mode = startLoopback ? "loopback" : "manual",
+            mode = listening ? "loopback" : "manual",
             authorizeUrl,
-            loopbackListening = startLoopback && snap.State == "waiting"
+            loopbackListening = listening
         }, ct).ConfigureAwait(false);
     }
 

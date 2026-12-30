@@ -45,6 +45,9 @@ dotnet run -c Release --no-build --project "${SCRIPT_DIR}/signing.tests/Herald.T
 echo "==> Running CLI, Web Wizard & HA Add-on tests (T04)"
 dotnet run -c Release --no-build --project "${SCRIPT_DIR}/app.tests/Herald.TizenInstaller.App.Tests.csproj"
 
+echo "==> Running Web Wizard OAuth JS behavioral tests (T04)"
+node --test "${SCRIPT_DIR}/app.tests/wizard-oauth.test.mjs"
+
 echo "==> Verifying Home Assistant Add-on icon byte-identity and YAML files"
 cmp "${REPO_ROOT}/custom_components/herald/brand/icon.png" \
     "${SCRIPT_DIR}/ha-addon/herald_tizen_installer/icon.png"

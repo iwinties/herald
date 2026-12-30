@@ -17,6 +17,8 @@ public sealed record CliRuntimeOptions
     public int? OAuthLoopbackPortOverride { get; init; }
     public TimeSpan HeraldProbeTimeout { get; init; } = TimeSpan.FromSeconds(8);
     public IReadOnlyList<string>? LocalLanIpsOverride { get; init; }
+    public bool DisableBrowserLaunch { get; init; }
+    public Action<Uri>? OnOAuthLoopbackListening { get; init; }
 }
 
 /// <summary>
@@ -25,7 +27,7 @@ public sealed record CliRuntimeOptions
 /// </summary>
 public static class CliCommandRouter
 {
-    public const string AppVersion = "0.1.5";
+    public const string AppVersion = "0.1.6";
     public const string DefaultAppId = "co.tbrkr.herald.tv";
     public const string DefaultPackageId = "co.tbrkr.herald";
 
@@ -226,7 +228,7 @@ public static class CliCommandRouter
     {
         if (args.Length == 0)
         {
-            rt.Error.WriteLine("Expected cert subcommand: status | login | export | import");
+            rt.Error.WriteLine("Expected cert subcommand: status | login | capture | export | import");
             return 2;
         }
 
@@ -236,6 +238,7 @@ public static class CliCommandRouter
         {
             "status" => HandleCertStatus(subArgs, rt),
             "login" => await HandleCertLoginAsync(subArgs, rt, ct).ConfigureAwait(false),
+            "capture" => await HandleCertCaptureAsync(subArgs, rt, ct).ConfigureAwait(false),
             "export" => HandleCertExport(subArgs, rt),
             "import" => HandleCertImport(subArgs, rt),
             _ => FailUnknownCommand($"cert {sub}", rt)
@@ -384,6 +387,143 @@ public static class CliCommandRouter
         }
 
         return 0;
+    }
+
+    private static async Task<int> HandleCertCaptureAsync(string[] args, CliRuntimeOptions rt, CancellationToken ct)
+    {
+        var opts = ParseArgs(args);
+        double timeoutSec = ParseDouble(opts.GetOption("timeout"), 300.0, 5.0, 900.0);
+        bool noOpen = opts.HasFlag("no-open") || rt.DisableBrowserLaunch;
+        bool printPayload = opts.HasFlag("print");
+        bool json = opts.HasFlag("json");
+
+        SamsungCertEndpoints endpoints = rt.CertEndpoints ?? SamsungCertEndpoints.FromEnvironment();
+        var oauthFlow = new SamsungOAuthFlow(endpoints);
+        string authorizeUrl = oauthFlow.BuildAuthorizeUrl();
+
+        if (!json)
+        {
+            rt.Out.WriteLine("Waiting for Samsung sign-in on http://127.0.0.1:4794/signin/callback...");
+            rt.Out.WriteLine("Sign in with your Samsung account in your browser (or open this link):");
+            rt.Out.WriteLine($"  {authorizeUrl}");
+        }
+
+        SamsungOAuthResult oauthResult = await oauthFlow.WaitForLoopbackCallbackAsync(
+            TimeSpan.FromSeconds(timeoutSec),
+            overridePort: rt.OAuthLoopbackPortOverride,
+            fallbackEmail: null,
+            onListening: uri =>
+            {
+                rt.OnOAuthLoopbackListening?.Invoke(uri);
+                if (!noOpen)
+                {
+                    TryOpenBrowser(authorizeUrl);
+                }
+            },
+            ct: ct,
+            successHtmlFactory: BuildCaptureSuccessHtml).ConfigureAwait(false);
+
+        string payloadJson = SerializeCapturedOAuthPayload(oauthResult);
+        if (json)
+        {
+            rt.Out.WriteLine(payloadJson);
+        }
+        else if (printPayload)
+        {
+            rt.Out.WriteLine("Samsung sign-in captured. Paste this response into Gladys or Home Assistant (keep it private):");
+            rt.Out.WriteLine(payloadJson);
+        }
+        else
+        {
+            rt.Out.WriteLine("Samsung sign-in captured. Copy the response from the browser tab and paste it into Gladys or Home Assistant.");
+        }
+
+        return 0;
+    }
+
+    private static readonly JsonSerializerOptions CapturePayloadJsonOptions = new()
+    {
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    private static string SerializeCapturedOAuthPayload(SamsungOAuthResult result)
+    {
+        var payload = new Dictionary<string, object>
+        {
+            ["access_token"] = result.AccessToken,
+            ["userId"] = result.UserId
+        };
+        if (!string.IsNullOrWhiteSpace(result.Email))
+        {
+            payload["inputEmailID"] = result.Email;
+        }
+        if (result.ExpiresInSeconds.HasValue)
+        {
+            payload["expires_in"] = result.ExpiresInSeconds.Value;
+        }
+
+        return JsonSerializer.Serialize(payload, CapturePayloadJsonOptions);
+    }
+
+    private static string BuildCaptureSuccessHtml(SamsungOAuthResult result)
+    {
+        string encodedPayload = System.Net.WebUtility.HtmlEncode(SerializeCapturedOAuthPayload(result));
+        return
+            "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">" +
+            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
+            "<title>Herald Samsung Sign-In</title>" +
+            "<style>body{font-family:system-ui,-apple-system,sans-serif;max-width:560px;margin:48px auto;padding:0 16px;color:#111;line-height:1.5}" +
+            "textarea{width:100%;height:110px;font-family:ui-monospace,monospace;font-size:12px;padding:10px;border:1px solid #ccc;border-radius:8px;box-sizing:border-box}" +
+            "button{margin-top:12px;padding:10px 18px;font-size:15px;font-weight:600;border:0;border-radius:8px;background:#111;color:#fff;cursor:pointer}" +
+            ".note{margin-top:12px;color:#555;font-size:14px}</style></head><body>" +
+            "<h1>Samsung sign-in ready</h1>" +
+            "<p>Copy the text below and paste it into <strong>Herald Installer</strong> in Gladys or Home Assistant, then close this tab.</p>" +
+            $"<textarea id=\"payload\" readonly onclick=\"this.select()\">{encodedPayload}</textarea>" +
+            "<div><button id=\"copyBtn\" type=\"button\">Copy sign-in response</button> <span id=\"status\"></span></div>" +
+            "<p class=\"note\">Keep this text private. It is a temporary Samsung sign-in response used once to create your TV certificate.</p>" +
+            "<script>" +
+            "document.getElementById('copyBtn').addEventListener('click',function(){" +
+            "var el=document.getElementById('payload'),st=document.getElementById('status');" +
+            "el.focus();el.select();" +
+            "function fallbackCopy(){var ok=false;try{ok=document.execCommand('copy');}catch(_){ok=false;}" +
+            "st.textContent=ok?'Copied!':'Select the box and press Ctrl+C (or Cmd+C) to copy.';}" +
+            "if(navigator.clipboard&&navigator.clipboard.writeText){" +
+            "navigator.clipboard.writeText(el.value).then(function(){st.textContent='Copied!';},fallbackCopy);" +
+            "}else{fallbackCopy();}" +
+            "});</script></body></html>";
+    }
+
+    private static void TryOpenBrowser(string url)
+    {
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = url,
+                    UseShellExecute = true
+                });
+            }
+            else if (OperatingSystem.IsMacOS())
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("open", url)
+                {
+                    UseShellExecute = false
+                });
+            }
+            else if (OperatingSystem.IsLinux())
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("xdg-open", url)
+                {
+                    UseShellExecute = false
+                });
+            }
+        }
+        catch
+        {
+            // Headless environments fall back cleanly to the printed URL.
+        }
     }
 
     private static int HandleCertExport(string[] args, CliRuntimeOptions rt)
@@ -829,6 +969,8 @@ public static class CliCommandRouter
     private static bool IsBooleanFlag(string name) =>
         name.Equals("json", StringComparison.OrdinalIgnoreCase) ||
         name.Equals("no-launch", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("no-open", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("print", StringComparison.OrdinalIgnoreCase) ||
         name.Equals("reinstall-on-mismatch", StringComparison.OrdinalIgnoreCase) ||
         name.Equals("bootstrap", StringComparison.OrdinalIgnoreCase) ||
         name.Equals("overwrite", StringComparison.OrdinalIgnoreCase) ||
@@ -838,14 +980,15 @@ public static class CliCommandRouter
     private static void PrintUsage(TextWriter output)
     {
         output.WriteLine($"""
-            herald-tizen-installer {AppVersion} — Samsung Tizen sideload installer for Herald
+            herald-tizen-installer {AppVersion} - Samsung Tizen sideload installer for Herald
 
             Usage:
               herald-tizen-installer scan [--timeout 4] [--json]
               herald-tizen-installer status --tv <ip> [--json]
               herald-tizen-installer cert status [--profile default] [--tv-duid <duid>] [--json]
               herald-tizen-installer cert login --tv <ip> [--profile default] [--author-name Herald]
-                                                [--privilege public|partner] [--manual-callback <url>] [--email <email>]
+                                                [--privilege public|partner] [--manual-callback <payload>] [--email <email>]
+              herald-tizen-installer cert capture [--no-open] [--print] [--json] [--timeout 300]
               herald-tizen-installer cert export --profile default --out <backup.zip>
               herald-tizen-installer cert import --file <backup.zip> [--overwrite]
               herald-tizen-installer sign <unsigned.tpk> -o <signed.tpk> [--profile default] [--duid <duid>]

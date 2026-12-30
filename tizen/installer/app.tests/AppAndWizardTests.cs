@@ -40,6 +40,7 @@ public static class AppAndWizardTests
             ("BootstrapProvisioning_CliWorkflowAndWizardOneTimeRead", TestBootstrapProvisioningCliWorkflowAndWizardAsync),
             ("RemovalWarnings_MismatchOptInCliHelpAndInPlaceUpdates", TestRemovalWarningsAndNonDestructiveUpdatesAsync),
             ("SdbHardening_AuthEnrollmentReuseLazyKeyAndRtlProbeAsync", SdbHardening_AuthEnrollmentReuseLazyKeyAndRtlProbeAsync),
+            ("RemoteOAuth_CertCaptureBareUrlErrorCopyAsCurlAndIngressLoopback", TestRemoteOAuthCaptureBareUrlAndIngressLoopbackAsync),
         };
 
         int passed = 0;
@@ -2293,6 +2294,202 @@ public static class AppAndWizardTests
         }
 
         throw new DirectoryNotFoundException("Could not locate herald repository root from test base directory.");
+    }
+
+    // good-test: remote Gladys and Home Assistant users only see bare http://localhost:4794/signin/callback
+    // in the address bar because Samsung sends the token in an HTTP POST body.
+    private static async Task TestRemoteOAuthCaptureBareUrlAndIngressLoopbackAsync()
+    {
+        using var env = new TempTestDir();
+        await using var sdbd = new MockSdbdServer();
+        await using var certServer = new MockSamsungCertServer();
+        using var http = new HttpClient();
+
+        // 1. CLI `cert capture` default mode returns a copyable browser page without printing the token to stdout
+        int capPort1 = MockSamsungCertServer.AllocateFreePort();
+        var capListening1 = new TaskCompletionSource<Uri>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var capTask1 = RunCliAsync(
+            new[] { "cert", "capture", "--timeout", "15" },
+            new CliRuntimeOptions
+            {
+                CertEndpoints = certServer.CreateEndpoints($"http://127.0.0.1:{capPort1}/signin/callback"),
+                OAuthLoopbackPortOverride = capPort1,
+                DisableBrowserLaunch = true,
+                OnOAuthLoopbackListening = uri => capListening1.TrySetResult(uri)
+            });
+
+        Uri capUri1 = await capListening1.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        using var post1 = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["state"] = "accountcheckdogeneratedstatetext",
+            ["code"] = "{\"access_token\": \"CAP+TOK_SECRET_1\", \"userId\": \"uid_cap_1\", \"inputEmailID\": \"cap+tag@example.com\"}"
+        });
+        using HttpResponseMessage resp1 = await http.PostAsync(capUri1, post1).ConfigureAwait(false);
+        AssertEqual(HttpStatusCode.OK, resp1.StatusCode, "cert capture HTML status");
+        string capHtml = await resp1.Content.ReadAsStringAsync().ConfigureAwait(false);
+        AssertTrue(capHtml.Contains("Samsung sign-in ready", StringComparison.Ordinal), "cert capture HTML heading");
+        AssertTrue(capHtml.Contains("Copy sign-in response", StringComparison.Ordinal), "cert capture copy button");
+        AssertTrue(capHtml.Contains("CAP+TOK_SECRET_1", StringComparison.Ordinal), "cert capture HTML preserves + in token");
+        AssertTrue(capHtml.Contains("cap+tag@example.com", StringComparison.Ordinal), "cert capture HTML preserves + in email");
+        AssertTrue(capHtml.Contains("Ctrl+C", StringComparison.Ordinal), "cert capture HTML includes manual copy fallback message");
+        Match taMatch = Regex.Match(capHtml, @"<textarea[^>]*>([^<]*)</textarea>", RegexOptions.Singleline);
+        AssertTrue(taMatch.Success, "cert capture HTML must contain textarea payload");
+        SamsungOAuthResult roundTripHtml = SamsungOAuthFlow.ParseCallbackInput(WebUtility.HtmlDecode(taMatch.Groups[1].Value));
+        AssertEqual("CAP+TOK_SECRET_1", roundTripHtml.AccessToken, "cert capture textarea round-trip token");
+        AssertEqual("cap+tag@example.com", roundTripHtml.Email, "cert capture textarea round-trip email");
+
+        var (capRc1, capOut1, capErr1) = await capTask1.ConfigureAwait(false);
+        AssertEqual(0, capRc1, $"cert capture default exit failed: {capErr1}");
+        AssertTrue(!capOut1.Contains("CAP+TOK_SECRET_1", StringComparison.Ordinal), "default cert capture must not print token to stdout");
+
+        // 1b. CLI cert login error redaction: malformed colon row containing `&error=SECRET` must never leak to stderr
+        var (errCliRc, _, errCliStderr) = await RunCliAsync(
+            new[] { "cert", "login", "--duid", "TESTDUID0001", "--manual-callback", "error=CLI_SECRET_MARKER_99" },
+            new CliRuntimeOptions { CertEndpoints = certServer.CreateEndpoints() }).ConfigureAwait(false);
+        AssertEqual(1, errCliRc, "error callback must fail");
+        AssertTrue(!errCliStderr.Contains("CLI_SECRET_MARKER_99", StringComparison.Ordinal), "CLI stderr must never echo callback error token");
+
+        // 2. CLI `cert capture --json` outputs JSON accepted directly by ParseCallbackInput
+        int capPort2 = MockSamsungCertServer.AllocateFreePort();
+        var capListening2 = new TaskCompletionSource<Uri>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var capTask2 = RunCliAsync(
+            new[] { "cert", "capture", "--json", "--timeout", "15" },
+            new CliRuntimeOptions
+            {
+                CertEndpoints = certServer.CreateEndpoints($"http://127.0.0.1:{capPort2}/signin/callback"),
+                OAuthLoopbackPortOverride = capPort2,
+                DisableBrowserLaunch = true,
+                OnOAuthLoopbackListening = uri => capListening2.TrySetResult(uri)
+            });
+
+        Uri capUri2 = await capListening2.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        using var post2 = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["code"] = "{\"access_token\":\"CAP_TOK_JSON_2\",\"userId\":\"uid_cap_2\",\"inputEmailID\":\"cap2%40example.com\"}"
+        });
+        using HttpResponseMessage resp2 = await http.PostAsync(capUri2, post2).ConfigureAwait(false);
+        AssertEqual(HttpStatusCode.OK, resp2.StatusCode, "cert capture --json HTML status");
+
+        var (capRc2, capOut2, capErr2) = await capTask2.ConfigureAwait(false);
+        AssertEqual(0, capRc2, $"cert capture --json exit failed: {capErr2}");
+        SamsungOAuthResult parsedCaptured = SamsungOAuthFlow.ParseCallbackInput(capOut2);
+        AssertEqual("CAP_TOK_JSON_2", parsedCaptured.AccessToken, "cert capture --json round-trip token");
+        AssertEqual("uid_cap_2", parsedCaptured.UserId, "cert capture --json round-trip userId");
+        AssertEqual("cap2@example.com", parsedCaptured.Email, "cert capture --json round-trip email");
+
+        // 3. WebWizardServer in Ingress mode: bare URL returns 400 code=bare_callback_url; Copy as cURL succeeds; best-effort loopback works
+        int ingressOAuthPort = MockSamsungCertServer.AllocateFreePort();
+        await using var wizard = new WebWizardServer(new WebWizardOptions
+        {
+            BindAddress = "127.0.0.1",
+            Port = 0,
+            DataDir = Path.Combine(env.Dir, "ingress-data"),
+            IngressMode = true,
+            IngressAllowedRemoteIps = new[] { "127.0.0.1" },
+            CertEndpoints = certServer.CreateEndpoints($"http://localhost:{ingressOAuthPort}/signin/callback"),
+            OAuthLoopbackPortOverride = ingressOAuthPort,
+            DefaultSdbPort = sdbd.Port,
+            HeraldProbeTimeout = TimeSpan.Zero
+        });
+        wizard.Start();
+
+        // 3a-0. Wizard UI uses multiline textarea (preserving newlines for raw HTTP POST / Form Data rows) and stops polling on completion
+        string wizHtml = await http.GetStringAsync($"{wizard.BaseUrl}/").ConfigureAwait(false);
+        string wizJs = await http.GetStringAsync($"{wizard.BaseUrl}/app.js").ConfigureAwait(false);
+        AssertTrue(wizHtml.Contains("<textarea id=\"callbackInput\"", StringComparison.Ordinal), "callbackInput must be a multiline textarea");
+        AssertTrue(wizHtml.Contains("spellcheck=\"false\"", StringComparison.Ordinal), "callbackInput must disable spellcheck");
+        AssertTrue(wizJs.Contains("stopOAuthPolling()", StringComparison.Ordinal) && wizJs.Contains("st.state === \"completed\"", StringComparison.Ordinal),
+            "app.js must stop OAuth polling on manual completion and completed status");
+
+        // 3a-1. Wizard HTTP 400 error redaction: callback error token must never echo in HTTP 400 JSON
+        using (var errReq = new HttpRequestMessage(HttpMethod.Post, $"{wizard.BaseUrl}/api/oauth/complete")
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new
+            {
+                tvIp = "127.0.0.1",
+                callbackInput = "error=WIZ_SECRET_MARKER_88",
+                profile = "default",
+                authorName = "Herald"
+            }), Encoding.UTF8, "application/json")
+        })
+        {
+            errReq.Headers.Add(WebWizardServer.WizardCsrfHeader, "1");
+            using HttpResponseMessage errResp = await http.SendAsync(errReq).ConfigureAwait(false);
+            AssertEqual(HttpStatusCode.BadRequest, errResp.StatusCode, "error callback must return 400");
+            string errBody = await errResp.Content.ReadAsStringAsync().ConfigureAwait(false);
+            AssertTrue(!errBody.Contains("WIZ_SECRET_MARKER_88", StringComparison.Ordinal), "Wizard 400 JSON must never echo callback error token");
+        }
+
+        // 3a. Bare http://localhost:4794/signin/callback -> 400 with code=bare_callback_url
+        using (var bareReq = new HttpRequestMessage(HttpMethod.Post, $"{wizard.BaseUrl}/api/oauth/complete")
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new
+            {
+                tvIp = "127.0.0.1",
+                callbackInput = "http://localhost:4794/signin/callback",
+                profile = "default",
+                authorName = "Herald"
+            }), Encoding.UTF8, "application/json")
+        })
+        {
+            bareReq.Headers.Add(WebWizardServer.WizardCsrfHeader, "1");
+            using HttpResponseMessage bareResp = await http.SendAsync(bareReq).ConfigureAwait(false);
+            AssertEqual(HttpStatusCode.BadRequest, bareResp.StatusCode, "bare callback URL must return 400");
+            using var bareDoc = JsonDocument.Parse(await bareResp.Content.ReadAsStringAsync().ConfigureAwait(false));
+            AssertEqual("bare_callback_url", bareDoc.RootElement.GetProperty("code").GetString(), "bare callback error code");
+        }
+
+        // 3b. DevTools Copy as cURL succeeds through /api/oauth/complete
+        string encodedCode = Uri.EscapeDataString("{\"access_token\":\"CURL_WIZ_TOK\",\"userId\":\"uid_curl\",\"inputEmailID\":\"curl%40example.com\"}");
+        string copyAsCurl = $"curl 'http://localhost:4794/signin/callback' -H 'Content-Type: application/x-www-form-urlencoded' --data-raw 'state=ok&code={encodedCode}'";
+        using (var curlDoc = await PostWizardJsonAsync(http, $"{wizard.BaseUrl}/api/oauth/complete", new
+        {
+            tvIp = "127.0.0.1",
+            callbackInput = copyAsCurl,
+            profile = "default",
+            authorName = "Herald"
+        }).ConfigureAwait(false))
+        {
+            AssertEqual("Valid", curlDoc.RootElement.GetProperty("status").GetString(), "Copy as cURL should mint Valid profile");
+        }
+
+        // 3c. Ingress mode accepts explicit loopback start and captures POST on 127.0.0.1
+        using var startDoc = await PostWizardJsonAsync(http, $"{wizard.BaseUrl}/api/oauth/start", new { mode = "loopback" }).ConfigureAwait(false);
+        AssertTrue(startDoc.RootElement.GetProperty("loopbackListening").GetBoolean(), "Ingress explicit loopback should listen on 127.0.0.1");
+        string flowId = startDoc.RootElement.GetProperty("flowId").GetString()!;
+
+        using var post3 = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["code"] = "{\"access_token\":\"INGRESS_LOOP_TOK\",\"userId\":\"uid_ing\",\"inputEmailID\":\"ing%40example.com\"}"
+        });
+        using (HttpResponseMessage cbResp = await http.PostAsync($"http://127.0.0.1:{ingressOAuthPort}/signin/callback", post3).ConfigureAwait(false))
+        {
+            AssertEqual(HttpStatusCode.OK, cbResp.StatusCode, "Ingress loopback POST callback status");
+        }
+
+        string statusJson = string.Empty;
+        for (int i = 0; i < 40; i++)
+        {
+            statusJson = await http.GetStringAsync($"{wizard.BaseUrl}/api/oauth/status?flowId={flowId}").ConfigureAwait(false);
+            if (statusJson.Contains("\"captured\"", StringComparison.Ordinal)) break;
+            await Task.Delay(50).ConfigureAwait(false);
+        }
+        AssertTrue(statusJson.Contains("\"captured\"", StringComparison.Ordinal), "Ingress loopback should capture token");
+        AssertTrue(!statusJson.Contains("INGRESS_LOOP_TOK", StringComparison.Ordinal), "Ingress status must never leak token");
+
+        // 3d. Ingress mode falls back to manual_ready cleanly when loopback port is busy
+        using var blocker = new TcpListener(IPAddress.Loopback, ingressOAuthPort);
+        blocker.Start();
+        try
+        {
+            using var busyDoc = await PostWizardJsonAsync(http, $"{wizard.BaseUrl}/api/oauth/start", new { mode = "loopback" }).ConfigureAwait(false);
+            AssertEqual("manual_ready", busyDoc.RootElement.GetProperty("state").GetString(), "Busy port in Ingress should fall back to manual_ready");
+            AssertTrue(!busyDoc.RootElement.GetProperty("loopbackListening").GetBoolean(), "Busy port should report loopbackListening=false");
+        }
+        finally
+        {
+            blocker.Stop();
+        }
     }
 
     private static void AssertTrue(bool condition, string message)

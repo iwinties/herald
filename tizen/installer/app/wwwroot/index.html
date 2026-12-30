@@ -82,11 +82,12 @@
 
         <div id="oauthManualBox" class="subpanel hidden">
           <p class="muted" id="oauthHint">
-            After signing in with Samsung, your browser will redirect to <code>http://localhost:4794/signin/callback?...</code>.
-            Copy the full URL from your browser's address bar (even if the page shows "unable to connect") and paste it below:
+            Running on another computer? Samsung sends the sign-in response in a background POST to <code>http://localhost:4794/signin/callback</code>, not in the address bar.
+            In Chrome, Edge, or Brave: open a new tab, press <strong>F12</strong> &rarr; <strong>Network</strong> &rarr; check <strong>Preserve log</strong>, open <strong>Open Samsung Sign-In</strong> in that tab, sign in, right-click the red <code>callback</code> row &rarr; <strong>Copy &rarr; Copy as cURL</strong> (or <strong>Payload &rarr; View source</strong>), and paste it below.
+            On Firefox or Safari, run <code>herald-tizen-installer cert capture</code> on your computer or use an SSH tunnel for port <code>4794</code>.
           </p>
           <div class="row">
-            <input id="callbackInput" class="input" type="text" placeholder="Paste redirected http://localhost:4794/signin/callback?... URL" autocomplete="off">
+            <textarea id="callbackInput" class="input" rows="3" placeholder="Paste Samsung sign-in response (Copy as cURL, POST payload, or JSON)" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
             <button id="oauthCompleteBtn" class="btn btn-primary" type="button">Provision Certificate</button>
           </div>
         </div>

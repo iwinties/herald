@@ -13,7 +13,7 @@ You need **Tizen 4.0 or later** and a free Samsung account.
 ## Usage
 
 1. Choose **Scan LAN for Samsung TVs**. If your TV doesn’t appear, enter its IP address and choose **Check TV**.
-2. Choose **Sign in with Samsung Account**. Copy the full redirect address back into the wizard, even if the browser says it can’t connect to localhost. Choose **Provision Certificate** and save the backup ZIP.
+2. Choose **Sign in with Samsung Account**. Samsung sends the sign-in response in a background POST to `http://localhost:4794/signin/callback`, not in the address bar. On the Home Assistant machine itself (or with `ssh -L 4794:127.0.0.1:4794`), the wizard catches it automatically. From another computer using Chrome, Edge, or Brave: open a new tab, press **F12** -> **Network** -> check **Preserve log**, open the Samsung sign-in link in that tab, sign in, right-click the red `callback` row -> **Copy -> Copy as cURL** (or **Payload -> View source**), paste it into the wizard, and choose **Provision Certificate**. On Firefox or Safari, run `herald-tizen-installer cert capture` on your computer. Save the backup ZIP.
 3. Choose **Install / Update Latest Release** or upload a local unsigned `.tpk`. The installer selects the right package, signs it for this TV and opens Herald.
 4. In Home Assistant, open **Settings → Devices & services** and add the discovered Herald TV. Check that the fingerprints match before entering the code.
 

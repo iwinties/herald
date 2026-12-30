@@ -113,6 +113,12 @@ h2 { margin: 0 0 2px; font-size: 1.1rem; }
   font-size: 0.92rem;
 }
 
+textarea.input {
+  resize: vertical;
+  min-height: 68px;
+  font-family: var(--mono);
+}
+
 .btn {
   display: inline-flex;
   align-items: center;

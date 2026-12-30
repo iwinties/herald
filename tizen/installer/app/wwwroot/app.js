@@ -9,6 +9,9 @@
     uninstallInFlight: false,
     reinstallChoice: null,
     oauthFlowId: null,
+    oauthFlowSeq: 0,
+    oauthStartInFlight: false,
+    oauthCompleteInFlight: 0,
     oauthPollTimer: null,
     jobPollTimer: null,
   };
@@ -224,46 +227,103 @@
     }
   }
 
-  async function onOAuthStart() {
-    if (state.oauthPollTimer) clearInterval(state.oauthPollTimer);
-    const mode = state.info?.ingressMode ? "manual" : "loopback";
-    const res = await apiJson("./api/oauth/start", "POST", {
-      mode,
-      email: $("accountEmail").value.trim() || null,
-    });
-    state.oauthFlowId = res.flowId || null;
-    $("oauthLink").href = res.authorizeUrl;
-    $("oauthLink").classList.remove("hidden");
-    $("oauthManualBox").classList.remove("hidden");
+  function isCurrentOAuthFlow(flowSeq, flowId = state.oauthFlowId) {
+    return flowSeq === state.oauthFlowSeq && flowId === state.oauthFlowId;
+  }
 
-    if (res.loopbackListening) {
-      $("oauthStatusMsg").textContent = "Listening on localhost:4794 for Samsung sign-in callback (or paste the redirected URL below)…";
-      window.open(res.authorizeUrl, "_blank", "noopener");
-      state.oauthPollTimer = setInterval(async () => {
-        try {
-          const qs = state.oauthFlowId ? `?flowId=${encodeURIComponent(state.oauthFlowId)}` : "";
-          const st = await apiJson(`./api/oauth/status${qs}`);
-          if (st.state === "captured") {
-            clearInterval(state.oauthPollTimer);
-            $("oauthStatusMsg").textContent = `Captured Samsung sign-in for ${st.email || st.userId}. Minting certificate…`;
-            await completeOAuth(true);
-          } else if (st.state === "expired" || st.state === "stale") {
-            clearInterval(state.oauthPollTimer);
-            $("oauthStatusMsg").textContent = "OAuth session expired. Click 'Sign in with Samsung Account' to retry.";
-          } else if (st.state === "error") {
-            clearInterval(state.oauthPollTimer);
-            $("oauthStatusMsg").textContent = `OAuth error: ${st.error || "failed"}`;
+  function stopOAuthPolling(expectedSeq) {
+    if (expectedSeq !== undefined && expectedSeq !== state.oauthFlowSeq) {
+      return;
+    }
+    if (state.oauthPollTimer) {
+      clearInterval(state.oauthPollTimer);
+      state.oauthPollTimer = null;
+    }
+  }
+
+  async function onOAuthStart() {
+    if (state.oauthStartInFlight) return;
+    state.oauthStartInFlight = true;
+    const startBtn = $("oauthStartBtn");
+    if (startBtn) startBtn.disabled = true;
+    stopOAuthPolling();
+    const flowSeq = ++state.oauthFlowSeq;
+    state.oauthFlowId = null;
+    try {
+      const isIngress = Boolean(state.info?.ingressMode);
+      const res = await apiJson("./api/oauth/start", "POST", {
+        mode: "loopback",
+        email: $("accountEmail").value.trim() || null,
+      });
+      if (flowSeq !== state.oauthFlowSeq) return;
+      state.oauthFlowId = res.flowId || null;
+      $("oauthLink").href = res.authorizeUrl;
+      $("oauthLink").classList.remove("hidden");
+      $("oauthManualBox").classList.remove("hidden");
+
+      if (res.loopbackListening) {
+        $("oauthStatusMsg").textContent = isIngress
+          ? "Sign in with Samsung, then paste the sign-in response below (automatic capture also works on this host or with SSH port 4794)."
+          : "Listening on localhost:4794 for Samsung sign-in (or paste the sign-in response below)…";
+        if (!isIngress) {
+          window.open(res.authorizeUrl, "_blank", "noopener");
+        }
+        const polledFlowSeq = flowSeq;
+        const polledFlowId = state.oauthFlowId;
+        let pollInFlight = false;
+        let timerId = null;
+        timerId = setInterval(async () => {
+          if (!isCurrentOAuthFlow(polledFlowSeq, polledFlowId)) {
+            clearInterval(timerId);
+            return;
           }
-        } catch (_) { /* ignore transient poll errors */ }
-      }, 1000);
-    } else {
-      $("oauthStatusMsg").textContent = "Click 'Open Samsung Sign-In', sign in, then paste the redirected localhost:4794 URL below.";
-      window.open(res.authorizeUrl, "_blank", "noopener");
+          if (pollInFlight) return;
+          pollInFlight = true;
+          try {
+            const qs = polledFlowId ? `?flowId=${encodeURIComponent(polledFlowId)}` : "";
+            const st = await apiJson(`./api/oauth/status${qs}`);
+            if (!isCurrentOAuthFlow(polledFlowSeq, polledFlowId)) {
+              clearInterval(timerId);
+              return;
+            }
+            if (st.state === "captured") {
+              stopOAuthPolling(polledFlowSeq);
+              $("oauthStatusMsg").textContent = `Captured Samsung sign-in for ${st.email || st.userId}. Minting certificate…`;
+              await completeOAuth(true, false, polledFlowSeq, polledFlowId);
+            } else if (st.state === "completed" || st.state === "idle") {
+              stopOAuthPolling(polledFlowSeq);
+            } else if (st.state === "expired" || st.state === "stale") {
+              stopOAuthPolling(polledFlowSeq);
+              $("oauthStatusMsg").textContent = "OAuth session expired. Click 'Sign in with Samsung Account' to retry.";
+            } else if (st.state === "error") {
+              stopOAuthPolling(polledFlowSeq);
+              $("oauthStatusMsg").textContent = `OAuth error: ${st.error || "failed"}`;
+            }
+          } catch (_) { /* ignore transient poll errors */ }
+          finally {
+            pollInFlight = false;
+          }
+        }, 1000);
+        state.oauthPollTimer = timerId;
+      } else {
+        $("oauthStatusMsg").textContent = "Follow the steps below to copy Samsung's sign-in response, paste it, and choose Provision Certificate.";
+      }
+    } finally {
+      state.oauthStartInFlight = false;
+      if (startBtn) startBtn.disabled = false;
     }
   }
 
   // Without a pasted address, use the sign-in the installer caught itself.
-  async function completeOAuth(useCaptured = !$("callbackInput").value.trim(), allowAuthorRotation = false) {
+  async function completeOAuth(
+    useCaptured = !$("callbackInput").value.trim(),
+    allowAuthorRotation = false,
+    expectedFlowSeq = state.oauthFlowSeq,
+    expectedFlowId = state.oauthFlowId
+  ) {
+    if (!isCurrentOAuthFlow(expectedFlowSeq, expectedFlowId)) {
+      return;
+    }
     const manualIp = $("manualIp").value.trim();
     const tvIp = manualIp || state.selectedTv?.ip || null;
     if (!tvIp) {
@@ -271,6 +331,7 @@
       return;
     }
     const duid = (state.selectedTv && state.selectedTv.ip === tvIp) ? (state.selectedTv.duid || null) : null;
+    const submittedInput = useCaptured ? null : $("callbackInput").value.trim();
     const body = {
       profile: ($("profileName").value || "default").trim(),
       authorName: ($("authorName").value || "Herald").trim(),
@@ -278,24 +339,31 @@
       email: $("accountEmail").value.trim() || null,
       tvIp,
       duid,
-      flowId: state.oauthFlowId,
+      flowId: expectedFlowId,
       useCaptured,
-      callbackInput: useCaptured ? null : $("callbackInput").value.trim(),
+      callbackInput: submittedInput,
       allowAuthorRotation,
     };
+    state.oauthCompleteInFlight += 1;
     $("oauthCompleteBtn").disabled = true;
     try {
       const res = await apiJson("./api/oauth/complete", "POST", body);
-      $("callbackInput").value = "";
-      $("oauthStatusMsg").textContent = `Certificate profile '${res.profile.name}' ready (${res.status}) covering ${res.profile.duids.length}/50 TVs.`;
+      if (isCurrentOAuthFlow(expectedFlowSeq, expectedFlowId)) {
+        stopOAuthPolling(expectedFlowSeq);
+        $("callbackInput").value = "";
+        $("oauthStatusMsg").textContent = `Certificate profile '${res.profile.name}' ready (${res.status}) covering ${res.profile.duids.length}/50 TVs.`;
+      }
       await refreshCerts();
     } catch (err) {
-      if (err.code === "author_rotation_required" && !allowAuthorRotation && confirm(ROTATION_WARNING)) {
-        return completeOAuth(useCaptured, true);
+      if (isCurrentOAuthFlow(expectedFlowSeq, expectedFlowId)) {
+        if (err.code === "author_rotation_required" && !allowAuthorRotation && confirm(ROTATION_WARNING)) {
+          return await completeOAuth(useCaptured, true, expectedFlowSeq, expectedFlowId);
+        }
+        $("oauthStatusMsg").textContent = `Certificate provisioning failed: ${err.message}`;
       }
-      $("oauthStatusMsg").textContent = `Certificate provisioning failed: ${err.message}`;
     } finally {
-      $("oauthCompleteBtn").disabled = false;
+      state.oauthCompleteInFlight = Math.max(0, state.oauthCompleteInFlight - 1);
+      $("oauthCompleteBtn").disabled = state.oauthCompleteInFlight > 0;
     }
   }
 
