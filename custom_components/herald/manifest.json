@@ -2,6 +2,7 @@
   "domain": "herald",
   "name": "Herald",
   "after_dependencies": [
+    "mobile_app",
     "recorder"
   ],
   "codeowners": [
@@ -23,7 +24,7 @@
   "requirements": [
     "adb-shell[async]>=0.4.4"
   ],
-  "version": "0.14.1",
+  "version": "0.15.0",
   "zeroconf": [
     "_herald._tcp.local."
   ]

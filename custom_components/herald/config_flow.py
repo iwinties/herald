@@ -612,7 +612,10 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
         self._sources = None
         self._remote_host = None
         self._remote_port = None
+        self._remote_mode = None
+        self._remote_tls_guid = None
         self._remote_node = None
+        self._adb_pair_ctx = None
 
     async def async_step_usage_stats(self, user_input=None):
         tracker = usage.tracker(self.hass)
@@ -1783,6 +1786,7 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
         error_lines = {
             "adb_auth_required": "Error · ADB authorization required on the TV",
             "adb_connect_failed": "Error · Could not connect over ADB",
+            "adb_wireless_not_found": "Error · Wireless debugging not found (check Wireless debugging on the TV or enter its port)",
             "invalid_adb_key": "Error · ADB private key is invalid",
             "source_missing": "Error · Configured remote input is missing (detect buttons again)",
             "source_changed": "Error · Remote input changed (detect buttons again)",
@@ -1841,16 +1845,132 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
 
         return "\n".join((line1, line2, line3))
 
-    def _default_adb_remote_port(self, cfg=None) -> int:
+    @staticmethod
+    def _adb_connection_mode_selector():
+        return selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=[
+                    adb_updater.ADB_MODE_CLASSIC,
+                    adb_updater.ADB_MODE_WIRELESS,
+                ],
+                mode=selector.SelectSelectorMode.DROPDOWN,
+                translation_key="adb_connection_mode",
+            )
+        )
+
+    @staticmethod
+    def _parse_optional_wireless_port(raw) -> tuple[int | None, str | None]:
+        if raw is None:
+            return None, None
+        if isinstance(raw, int) and not isinstance(raw, bool):
+            if raw == 0:
+                return None, None
+            return (raw, None) if 1 <= raw <= 65535 else (None, "invalid_port")
+        text = str(raw).strip()
+        if not text:
+            return None, None
+        if len(text) <= 5 and text.isascii() and text.isdigit() and 1 <= int(text) <= 65535:
+            return int(text), None
+        return None, "invalid_port"
+
+    @staticmethod
+    def _merge_wireless_options(
+        base_options: dict,
+        *,
+        mode: str,
+        tls_port: int | None,
+        tls_guid: str | None = None,
+    ) -> dict:
+        updated = dict(base_options)
+        if mode == adb_updater.ADB_MODE_WIRELESS:
+            updated["adb_connection_mode"] = adb_updater.ADB_MODE_WIRELESS
+            if tls_port is not None:
+                updated["adb_tls_port"] = tls_port
+            else:
+                updated.pop("adb_tls_port", None)
+            if tls_guid:
+                updated["adb_tls_guid"] = tls_guid
+        else:
+            updated.pop("adb_connection_mode", None)
+            remote_cfg = updated.get(adb_remote.OPTION)
+            remote_wireless = (
+                isinstance(remote_cfg, dict)
+                and remote_cfg.get("mode") == adb_updater.ADB_MODE_WIRELESS
+            )
+            if not remote_wireless:
+                updated.pop("adb_tls_port", None)
+                updated.pop("adb_tls_guid", None)
+        return updated
+
+    @staticmethod
+    def _merge_remote_options(
+        base_options: dict,
+        *,
+        serialized: dict,
+        mode: str,
+        tls_port: int | None,
+        tls_guid: str | None,
+    ) -> dict:
+        updated = {**base_options, adb_remote.OPTION: serialized}
+        if mode == adb_updater.ADB_MODE_WIRELESS:
+            if tls_guid:
+                updated["adb_tls_guid"] = tls_guid
+            if tls_port is not None:
+                updated["adb_tls_port"] = tls_port
+            else:
+                updated.pop("adb_tls_port", None)
+        elif updated.get("adb_connection_mode") != adb_updater.ADB_MODE_WIRELESS:
+            updated.pop("adb_tls_port", None)
+            updated.pop("adb_tls_guid", None)
+        return updated
+
+    def _live_entry_for_host(self, expected_host: str):
+        live = self.hass.config_entries.async_get_entry(self.config_entry.entry_id)
+        if live is None or (live.data or {}).get("host") != expected_host:
+            return None
+        return live
+
+    def _default_adb_remote_mode(self, cfg=None) -> str:
         if cfg is not None:
+            return cfg.mode
+        old = self.config_entry.options.get(adb_remote.OPTION)
+        if isinstance(old, dict) and old:
+            # An existing remote config without a mode key is always a legacy classic setup.
+            return adb_updater.normalize_adb_mode(old.get("mode"))
+        return adb_updater.normalize_adb_mode(self.config_entry.options.get("adb_connection_mode"))
+
+    def _default_adb_remote_port(self, cfg=None) -> int:
+        if cfg is not None and cfg.mode == adb_updater.ADB_MODE_CLASSIC:
             return cfg.port
         old = self.config_entry.options.get(adb_remote.OPTION)
         raw = (
             old.get("port")
-            if isinstance(old, dict) and "port" in old
+            if isinstance(old, dict) and "port" in old and old.get("mode", adb_updater.ADB_MODE_CLASSIC) == adb_updater.ADB_MODE_CLASSIC
             else self.config_entry.options.get("adb_port", 5555)
         )
         return raw if type(raw) is int and 1 <= raw <= 65535 else 5555
+
+    def _default_adb_remote_tls_port(self, cfg=None) -> int | None:
+        top = adb_updater.parse_optional_port(self.config_entry.options.get("adb_tls_port"))
+        if top is not None:
+            return top
+        if cfg is not None and cfg.mode == adb_updater.ADB_MODE_WIRELESS:
+            return cfg.port or None
+        old = self.config_entry.options.get(adb_remote.OPTION)
+        if isinstance(old, dict) and old.get("mode") == adb_updater.ADB_MODE_WIRELESS:
+            return adb_updater.parse_optional_port(old.get("port"))
+        return None
+
+    def _default_adb_remote_tls_guid(self, cfg=None) -> str | None:
+        raw = self.config_entry.options.get("adb_tls_guid")
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()
+        if cfg is not None and cfg.tls_guid:
+            return cfg.tls_guid
+        old = self.config_entry.options.get(adb_remote.OPTION)
+        if isinstance(old, dict) and isinstance(old.get("tls_guid"), str) and old["tls_guid"].strip():
+            return old["tls_guid"].strip()
+        return None
 
     async def async_step_adb_remote(self, user_input=None):
         """Route configured TVs to the status menu and unconfigured TVs to initial consent."""
@@ -1902,70 +2022,138 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
         if not isinstance(old, dict):
             old = {}
         errors: dict[str, str] = dict(initial_errors or {})
+        port = self._default_adb_remote_port()
+        mode = self._default_adb_remote_mode()
+        custom_key = (
+            (entry.options.get("adb_key_path") or "").strip() or None
+            if mode == adb_updater.ADB_MODE_WIRELESS
+            else None
+        )
         fingerprint = "—"
         try:
-            fingerprint = await adb_updater.read_existing_key_fingerprint(self.hass) or "—"
+            fingerprint = await adb_updater.read_existing_key_fingerprint(self.hass, custom_key) or "—"
         except adb_updater.AdbUpdateError:
             pass
-        port = self._default_adb_remote_port()
+        default_tls_port = self._default_adb_remote_tls_port()
+        cur_tls_port_text = str(default_tls_port) if default_tls_port is not None else ""
         if user_input is not None:
+            pair_now = bool(user_input.get("adb_pair_wireless", False))
             if user_input.get("enabled") is not True:
-                options = dict(entry.options)
-                options.pop(adb_remote.OPTION, None)
-                return self.async_create_entry(title="", data=options)
-            port = user_input.get("port", port)
-            box = getattr(entry, "runtime_data", None)
-            if box is None or not adb_remote.eligible(box):
-                errors["base"] = "remote_unavailable"
-            else:
-                try:
-                    self._remote_host = entry.data["host"]
-                    self._remote_port = port
-                    _, ensured_fp = await adb_updater.ensure_adb_key(self.hass)
-                    if ensured_fp:
-                        fingerprint = ensured_fp
-                    found = await adb_remote.discover(box, port)
-                except adb_updater.AdbUpdateError as exc:
-                    errors["base"] = exc.code
-                except Exception:
-                    errors["base"] = "remote_unavailable"
+                if pair_now:
+                    errors["base"] = "adb_enable_first"
                 else:
-                    if not found:
+                    options = dict(entry.options)
+                    options.pop(adb_remote.OPTION, None)
+                    if options.get("adb_connection_mode") != adb_updater.ADB_MODE_WIRELESS:
+                        options.pop("adb_tls_port", None)
+                        options.pop("adb_tls_guid", None)
+                    return self.async_create_entry(title="", data=options)
+            else:
+                mode = adb_updater.normalize_adb_mode(user_input.get("adb_connection_mode", mode))
+                port = user_input.get("port", port)
+                raw_tls_port = (
+                    user_input.get("adb_tls_port")
+                    if "adb_tls_port" in user_input
+                    else cur_tls_port_text
+                )
+                cur_tls_port_text = str(raw_tls_port or "").strip()
+                tls_port, port_err = self._parse_optional_wireless_port(raw_tls_port)
+                box = getattr(entry, "runtime_data", None)
+                if box is None or not adb_remote.eligible(box):
+                    errors["base"] = "remote_unavailable"
+                elif mode == adb_updater.ADB_MODE_WIRELESS and port_err:
+                    errors["base"] = port_err
+                else:
+                    try:
+                        if mode == adb_updater.ADB_MODE_WIRELESS:
+                            wireless_key = (entry.options.get("adb_key_path") or "").strip() or None
+                            key_path, ensured_fp = await adb_updater.ensure_adb_key(
+                                self.hass, wireless_key, require_pub=False
+                            )
+                            if ensured_fp:
+                                fingerprint = ensured_fp
+                            saved_guid = self._default_adb_remote_tls_guid()
+                            if pair_now or not saved_guid:
+                                self._adb_pair_ctx = {
+                                    "origin": "adb_remote",
+                                    "host": entry.data["host"],
+                                    "key_path": key_path,
+                                    "tls_port": tls_port,
+                                    "tls_guid": saved_guid,
+                                    "remote_step_id": step_id,
+                                }
+                                return await self.async_step_adb_pair()
+                            self._remote_host = entry.data["host"]
+                            self._remote_mode = adb_updater.ADB_MODE_WIRELESS
+                            self._remote_port = tls_port or 0
+                            self._remote_tls_guid = saved_guid
+                            found = await adb_remote.discover(
+                                box,
+                                self._remote_port,
+                                mode=adb_updater.ADB_MODE_WIRELESS,
+                                tls_guid=saved_guid,
+                            )
+                        else:
+                            _, ensured_fp = await adb_updater.ensure_adb_key(self.hass)
+                            if ensured_fp:
+                                fingerprint = ensured_fp
+                            self._remote_host = entry.data["host"]
+                            self._remote_mode = adb_updater.ADB_MODE_CLASSIC
+                            self._remote_port = port
+                            self._remote_tls_guid = None
+                            found = await adb_remote.discover(box, port)
+                    except adb_updater.AdbUpdateError as exc:
+                        errors["base"] = exc.code
+                    except Exception:
                         errors["base"] = "remote_unavailable"
                     else:
-                        self._sources = found
-                        cfg = adb_remote.configured(box)
-                        resolved, _ = (
-                            adb_remote.resolve_bindings(cfg.bindings, found)
-                            if cfg is not None
-                            else (None, None)
-                        )
-                        if resolved is not None:
-                            updated = adb_remote.serialize_config(
-                                self._remote_host, port, resolved
+                        if not found:
+                            errors["base"] = "remote_unavailable"
+                        else:
+                            self._sources = found
+                            cfg = adb_remote.configured(box)
+                            resolved, _ = (
+                                adb_remote.resolve_bindings(cfg.bindings, found)
+                                if cfg is not None
+                                else (None, None)
                             )
-                            return self.async_create_entry(
-                                title="",
-                                data={**entry.options, adb_remote.OPTION: updated},
-                            )
-                        kept: list[adb_remote.Binding] = []
-                        used_nodes: set[str] = set()
-                        if cfg is not None:
-                            for b in cfg.bindings:
-                                one, _ = adb_remote.resolve_bindings((b,), found)
-                                if one is not None and one[0].node not in used_nodes:
-                                    used_nodes.add(one[0].node)
-                                    kept.append(one[0])
-                        self._adb_draft_bindings = tuple(kept)
-                        self._adb_last_detected = None
-                        return await self.async_step_adb_remote_detect()
+                            if resolved is not None:
+                                updated = adb_remote.serialize_config(
+                                    self._remote_host,
+                                    self._remote_port,
+                                    resolved,
+                                    mode=self._remote_mode,
+                                    tls_guid=self._remote_tls_guid,
+                                )
+                                new_opts = self._merge_remote_options(
+                                    dict(entry.options),
+                                    serialized=updated,
+                                    mode=self._remote_mode,
+                                    tls_port=self._remote_port or None if self._remote_mode == adb_updater.ADB_MODE_WIRELESS else None,
+                                    tls_guid=self._remote_tls_guid,
+                                )
+                                return self.async_create_entry(title="", data=new_opts)
+                            kept: list[adb_remote.Binding] = []
+                            used_nodes: set[str] = set()
+                            if cfg is not None:
+                                for b in cfg.bindings:
+                                    one, _ = adb_remote.resolve_bindings((b,), found)
+                                    if one is not None and one[0].node not in used_nodes:
+                                        used_nodes.add(one[0].node)
+                                        kept.append(one[0])
+                            self._adb_draft_bindings = tuple(kept)
+                            self._adb_last_detected = None
+                            return await self.async_step_adb_remote_detect()
         return self.async_show_form(
             step_id=step_id,
             data_schema=vol.Schema({
                 vol.Required("enabled", default=bool(old or errors)): selector.BooleanSelector(),
+                vol.Optional("adb_connection_mode", default=mode): self._adb_connection_mode_selector(),
                 vol.Required("port", default=port): vol.All(
                     vol.Coerce(int), vol.Range(min=1, max=65535)
                 ),
+                vol.Optional("adb_tls_port", default=cur_tls_port_text): selector.TextSelector(),
+                vol.Optional("adb_pair_wireless", default=False): selector.BooleanSelector(),
             }),
             description_placeholders={"fingerprint": fingerprint},
             errors=errors,
@@ -1977,8 +2165,15 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
         cfg = adb_remote.configured(box) if box is not None else None
         if getattr(self, "_remote_host", None) is None:
             self._remote_host = entry.data.get("host")
+        if getattr(self, "_remote_mode", None) is None:
+            self._remote_mode = self._default_adb_remote_mode(cfg)
         if getattr(self, "_remote_port", None) is None:
-            self._remote_port = self._default_adb_remote_port(cfg)
+            if self._remote_mode == adb_updater.ADB_MODE_WIRELESS:
+                self._remote_port = self._default_adb_remote_tls_port(cfg) or 0
+            else:
+                self._remote_port = self._default_adb_remote_port(cfg)
+        if getattr(self, "_remote_tls_guid", None) is None and self._remote_mode == adb_updater.ADB_MODE_WIRELESS:
+            self._remote_tls_guid = self._default_adb_remote_tls_guid(cfg)
         if getattr(self, "_adb_draft_bindings", None) is None:
             self._adb_draft_bindings = cfg.bindings if cfg is not None else ()
         errors: dict[str, str] = {}
@@ -1987,9 +2182,17 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
                 errors["base"] = "remote_unavailable"
             else:
                 try:
-                    await adb_updater.ensure_adb_key(self.hass)
+                    if self._remote_mode == adb_updater.ADB_MODE_WIRELESS:
+                        custom_key = (entry.options.get("adb_key_path") or "").strip() or None
+                        await adb_updater.ensure_adb_key(self.hass, custom_key, require_pub=False)
+                    else:
+                        await adb_updater.ensure_adb_key(self.hass)
                     detected = await adb_remote.detect_button(
-                        box, self._remote_port, timeout_s=20
+                        box,
+                        self._remote_port,
+                        timeout_s=20,
+                        mode=self._remote_mode,
+                        tls_guid=self._remote_tls_guid,
                     )
                 except adb_updater.AdbUpdateError as exc:
                     if exc.code == "adb_auth_required":
@@ -2044,18 +2247,28 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
             return await self.async_step_adb_remote_setup(
                 initial_errors={"base": "remote_unavailable"}
             )
+        mode = getattr(self, "_remote_mode", None) or adb_updater.ADB_MODE_CLASSIC
+        tls_guid = getattr(self, "_remote_tls_guid", None)
         try:
             serialized = adb_remote.serialize_config(
-                self._remote_host, self._remote_port, bindings
+                self._remote_host,
+                self._remote_port,
+                bindings,
+                mode=mode,
+                tls_guid=tls_guid,
             )
         except ValueError:
             return await self.async_step_adb_remote_setup(
                 initial_errors={"base": "remote_unavailable"}
             )
-        return self.async_create_entry(
-            title="",
-            data={**entry.options, adb_remote.OPTION: serialized},
+        new_opts = self._merge_remote_options(
+            dict(entry.options),
+            serialized=serialized,
+            mode=mode,
+            tls_port=self._remote_port or None if mode == adb_updater.ADB_MODE_WIRELESS else None,
+            tls_guid=tls_guid,
         )
+        return self.async_create_entry(title="", data=new_opts)
 
     async def async_step_adb_remote_remove(self, user_input=None):
         entry = self.config_entry
@@ -2079,9 +2292,16 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
                 options = dict(entry.options)
                 if not remaining:
                     options.pop(adb_remote.OPTION, None)
+                    if options.get("adb_connection_mode") != adb_updater.ADB_MODE_WIRELESS:
+                        options.pop("adb_tls_port", None)
+                        options.pop("adb_tls_guid", None)
                 else:
                     options[adb_remote.OPTION] = adb_remote.serialize_config(
-                        cfg.host, cfg.port, remaining
+                        cfg.host,
+                        cfg.port,
+                        remaining,
+                        mode=cfg.mode,
+                        tls_guid=cfg.tls_guid,
                     )
                 for key in selected:
                     options = remote_actions.adb_updated(options, adb_remote.key_slug(key), None)
@@ -2109,14 +2329,32 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
                 initial_errors={"base": "remote_unavailable"}
             )
         cfg = adb_remote.configured(box)
+        mode = getattr(self, "_remote_mode", None) or self._default_adb_remote_mode(cfg)
         port = getattr(self, "_remote_port", None)
-        if type(port) is not int or not 1 <= port <= 65535:
-            port = self._default_adb_remote_port(cfg)
+        if not adb_remote._valid_port_for_mode(port, mode) or port is None:
+            port = (
+                (self._default_adb_remote_tls_port(cfg) or 0)
+                if mode == adb_updater.ADB_MODE_WIRELESS
+                else self._default_adb_remote_port(cfg)
+            )
+        tls_guid = (
+            getattr(self, "_remote_tls_guid", None) or self._default_adb_remote_tls_guid(cfg)
+            if mode == adb_updater.ADB_MODE_WIRELESS
+            else None
+        )
         try:
             self._remote_host = entry.data["host"]
+            self._remote_mode = mode
             self._remote_port = port
-            await adb_updater.ensure_adb_key(self.hass)
-            self._sources = await adb_remote.discover(box, port)
+            self._remote_tls_guid = tls_guid
+            if mode == adb_updater.ADB_MODE_WIRELESS:
+                custom_key = (entry.options.get("adb_key_path") or "").strip() or None
+                await adb_updater.ensure_adb_key(self.hass, custom_key, require_pub=False)
+            else:
+                await adb_updater.ensure_adb_key(self.hass)
+            self._sources = await adb_remote.discover(
+                box, port, mode=mode, tls_guid=tls_guid
+            )
         except adb_updater.AdbUpdateError as exc:
             return await self.async_step_adb_remote_setup(
                 initial_errors={"base": exc.code}
@@ -2196,13 +2434,23 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
                     *others,
                     adb_remote.Binding(node, source.identity, key_set, source.name),
                 ]
+                mode = getattr(self, "_remote_mode", None) or adb_updater.ADB_MODE_CLASSIC
+                tls_guid = getattr(self, "_remote_tls_guid", None)
                 serialized = adb_remote.serialize_config(
-                    self._remote_host, self._remote_port, merged
+                    self._remote_host,
+                    self._remote_port,
+                    merged,
+                    mode=mode,
+                    tls_guid=tls_guid,
                 )
-                return self.async_create_entry(
-                    title="",
-                    data={**entry.options, adb_remote.OPTION: serialized},
+                new_opts = self._merge_remote_options(
+                    dict(entry.options),
+                    serialized=serialized,
+                    mode=mode,
+                    tls_port=self._remote_port or None if mode == adb_updater.ADB_MODE_WIRELESS else None,
+                    tls_guid=tls_guid,
                 )
+                return self.async_create_entry(title="", data=new_opts)
             else:
                 errors["base"] = "remote_unavailable"
         saved = []
@@ -2341,11 +2589,229 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
             description_placeholders={"button": buttons[slug]},
         )
 
-    async def async_step_adb_updates(self, user_input=None):
+    async def _return_to_adb_origin(self, ctx: dict, errors: dict[str, str]):
+        origin = ctx.get("origin")
+        self._adb_pair_ctx = None
+        if origin == "adb_updates":
+            return await self.async_step_adb_updates(initial_errors=errors)
+        if origin == "adb_recovery":
+            return await self.async_step_adb_recovery(initial_errors=errors)
+        return await self.async_step_adb_remote_setup(
+            step_id=ctx.get("remote_step_id", "adb_remote_setup"),
+            initial_errors=errors,
+        )
+
+    async def _complete_wireless_setup(self, ctx: dict, *, retry_after_pair: bool):
+        origin = ctx["origin"]
+        host = ctx["host"]
+        key_path = ctx["key_path"]
+        tls_port = ctx["tls_port"]
+        tls_guid = ctx["tls_guid"]
+        live_entry = self._live_entry_for_host(host)
+        if live_entry is None:
+            return await self._return_to_adb_origin(ctx, {"base": "adb_connect_failed"})
+        box = getattr(live_entry, "runtime_data", None)
+        if origin in ("adb_updates", "adb_recovery"):
+            async with adb_remote.paused(box):
+                await adb_updater.test_adb_connection(
+                    self.hass,
+                    host,
+                    0,
+                    key_path,
+                    mode=adb_updater.ADB_MODE_WIRELESS,
+                    tls_port=tls_port,
+                    tls_guid=tls_guid,
+                    retry_after_pair=retry_after_pair,
+                )
+            live_entry = self._live_entry_for_host(host)
+            if live_entry is None:
+                return await self._return_to_adb_origin(ctx, {"base": "adb_connect_failed"})
+            merged = self._merge_wireless_options(
+                {**(live_entry.options or {}), **ctx["options_patch"]},
+                mode=adb_updater.ADB_MODE_WIRELESS,
+                tls_port=tls_port,
+                tls_guid=tls_guid,
+            )
+            self._adb_pair_ctx = None
+            return self.async_create_entry(title="", data=merged)
+
+        if box is None or not adb_remote.eligible(box):
+            return await self._return_to_adb_origin(ctx, {"base": "remote_unavailable"})
+        self._remote_host = host
+        self._remote_mode = adb_updater.ADB_MODE_WIRELESS
+        self._remote_port = tls_port or 0
+        self._remote_tls_guid = tls_guid
+        found = await adb_remote.discover(
+            box,
+            self._remote_port,
+            mode=adb_updater.ADB_MODE_WIRELESS,
+            tls_guid=tls_guid,
+            retry_after_pair=retry_after_pair,
+        )
+        live_entry = self._live_entry_for_host(host)
+        if live_entry is None or not found:
+            return await self._return_to_adb_origin(ctx, {"base": "remote_unavailable"})
+        self._sources = found
+        self._adb_pair_ctx = None
+        cfg = adb_remote.configured(box)
+        resolved, _ = (
+            adb_remote.resolve_bindings(cfg.bindings, found)
+            if cfg is not None
+            else (None, None)
+        )
+        if resolved is not None:
+            updated = adb_remote.serialize_config(
+                self._remote_host,
+                self._remote_port,
+                resolved,
+                mode=adb_updater.ADB_MODE_WIRELESS,
+                tls_guid=tls_guid,
+            )
+            new_opts = self._merge_remote_options(
+                dict(live_entry.options or {}),
+                serialized=updated,
+                mode=adb_updater.ADB_MODE_WIRELESS,
+                tls_port=tls_port,
+                tls_guid=tls_guid,
+            )
+            return self.async_create_entry(title="", data=new_opts)
+        kept: list[adb_remote.Binding] = []
+        used_nodes: set[str] = set()
+        if cfg is not None:
+            for b in cfg.bindings:
+                one, _ = adb_remote.resolve_bindings((b,), found)
+                if one is not None and one[0].node not in used_nodes:
+                    used_nodes.add(one[0].node)
+                    kept.append(one[0])
+        self._adb_draft_bindings = tuple(kept)
+        self._adb_last_detected = None
+        return await self.async_step_adb_remote_detect()
+
+    async def async_step_adb_pair(
+        self,
+        user_input=None,
+        *,
+        initial_errors: dict[str, str] | None = None,
+    ):
+        """Pair Home Assistant's ADB key with an Android 11+ TV over Wireless debugging."""
+        ctx = getattr(self, "_adb_pair_ctx", None)
+        if not isinstance(ctx, dict):
+            return await self.async_step_tv_settings()
+        if self._live_entry_for_host(ctx["host"]) is None:
+            return await self._return_to_adb_origin(ctx, {"base": "adb_connect_failed"})
+        errors: dict[str, str] = dict(initial_errors or {})
+        cur_tls_port_text = str(ctx["tls_port"]) if ctx.get("tls_port") is not None else ""
+        if user_input is not None:
+            cur_tls_port_text = str(user_input.get("adb_tls_port") or "").strip()
+            tls_port, port_err = self._parse_optional_wireless_port(cur_tls_port_text)
+            if port_err:
+                errors["base"] = port_err
+            else:
+                pairing_port = int(user_input["pairing_port"])
+                pairing_code = str(user_input.get("pairing_code") or "")
+                try:
+                    guid = await adb_updater.async_pair_wireless_adb(
+                        self.hass,
+                        ctx["host"],
+                        pairing_port,
+                        pairing_code,
+                        ctx["key_path"],
+                    )
+                except adb_updater.AdbUpdateError as exc:
+                    errors["base"] = exc.code
+                else:
+                    if self._live_entry_for_host(ctx["host"]) is None:
+                        return await self._return_to_adb_origin(ctx, {"base": "adb_connect_failed"})
+                    # Pairing succeeded: keep the paired device GUID in flow state and never persist the code/port.
+                    ctx["tls_guid"] = guid
+                    ctx["tls_port"] = tls_port
+                    try:
+                        return await self._complete_wireless_setup(ctx, retry_after_pair=True)
+                    except adb_updater.AdbUpdateError as exc:
+                        if exc.code in ("adb_wireless_not_found", "adb_connect_failed"):
+                            return await self.async_step_adb_wireless_port(
+                                initial_errors={"base": exc.code}
+                            )
+                        if exc.code == "adb_auth_required":
+                            errors["base"] = "adb_auth_required"
+                        else:
+                            return await self._return_to_adb_origin(ctx, {"base": exc.code})
+                    except Exception:
+                        fallback_err = "remote_unavailable" if ctx["origin"] == "adb_remote" else "adb_connect_failed"
+                        return await self._return_to_adb_origin(ctx, {"base": fallback_err})
+        schema = vol.Schema(
+            {
+                vol.Required("pairing_port"): vol.All(
+                    vol.Coerce(int), vol.Range(min=1, max=65535)
+                ),
+                vol.Required("pairing_code"): selector.TextSelector(),
+                vol.Optional("adb_tls_port", default=cur_tls_port_text): selector.TextSelector(),
+            }
+        )
+        return self.async_show_form(
+            step_id="adb_pair",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={"host": ctx["host"]},
+        )
+
+    async def async_step_adb_wireless_port(
+        self,
+        user_input=None,
+        *,
+        initial_errors: dict[str, str] | None = None,
+    ):
+        """Enter or retry the Wireless debugging connection port after pairing already succeeded."""
+        ctx = getattr(self, "_adb_pair_ctx", None)
+        if not isinstance(ctx, dict) or not ctx.get("tls_guid"):
+            return await self.async_step_tv_settings()
+        if self._live_entry_for_host(ctx["host"]) is None:
+            return await self._return_to_adb_origin(ctx, {"base": "adb_connect_failed"})
+        errors: dict[str, str] = dict(initial_errors or {})
+        cur_tls_port_text = str(ctx["tls_port"]) if ctx.get("tls_port") is not None else ""
+        if user_input is not None:
+            cur_tls_port_text = str(user_input.get("adb_tls_port") or "").strip()
+            tls_port, port_err = self._parse_optional_wireless_port(cur_tls_port_text)
+            if port_err:
+                errors["base"] = port_err
+            else:
+                ctx["tls_port"] = tls_port
+                try:
+                    return await self._complete_wireless_setup(ctx, retry_after_pair=False)
+                except adb_updater.AdbUpdateError as exc:
+                    if exc.code in ("adb_wireless_not_found", "adb_connect_failed"):
+                        errors["base"] = exc.code
+                    elif exc.code == "adb_auth_required":
+                        return await self.async_step_adb_pair(
+                            initial_errors={"base": "adb_auth_required"}
+                        )
+                    else:
+                        return await self._return_to_adb_origin(ctx, {"base": exc.code})
+                except Exception:
+                    fallback_err = "remote_unavailable" if ctx["origin"] == "adb_remote" else "adb_connect_failed"
+                    return await self._return_to_adb_origin(ctx, {"base": fallback_err})
+        schema = vol.Schema(
+            {
+                vol.Optional("adb_tls_port", default=cur_tls_port_text): selector.TextSelector(),
+            }
+        )
+        return self.async_show_form(
+            step_id="adb_wireless_port",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={"host": ctx["host"]},
+        )
+
+    async def async_step_adb_updates(
+        self,
+        user_input=None,
+        *,
+        initial_errors: dict[str, str] | None = None,
+    ):
         old = self.config_entry.options or {}
         box = getattr(self.config_entry, "runtime_data", None)
         tv_edition = (box.data or {}).get("edition") if box is not None and isinstance(box.data, dict) else None
-        errors: dict[str, str] = {}
+        errors: dict[str, str] = dict(initial_errors or {})
         fingerprint = "generated automatically when enabled"
         try:
             existing_fp = await adb_updater.read_existing_key_fingerprint(
@@ -2362,35 +2828,84 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
             except adb_updater.AdbUpdateError as exc:
                 errors["base"] = exc.code
 
+        old_mode = adb_updater.normalize_adb_mode(old.get("adb_connection_mode"))
+        old_tls_port = adb_updater.parse_optional_port(old.get("adb_tls_port"))
+
         if user_input is not None:
             enabled = bool(user_input.get("adb_update_enabled", False))
             automatic = user_input.get("adb_auto_update_enabled", old.get("adb_auto_update_enabled", True)) is True
             restart = bool(user_input.get("adb_restart_enabled", old.get("adb_restart_enabled", True)))
+            mode = adb_updater.normalize_adb_mode(user_input.get("adb_connection_mode", old_mode))
             port = int(user_input.get("adb_port", old.get("adb_port", 5555)))
+            raw_tls_port = (
+                user_input.get("adb_tls_port")
+                if "adb_tls_port" in user_input
+                else old_tls_port
+            )
+            tls_port, port_err = self._parse_optional_wireless_port(raw_tls_port)
+            pair_now = bool(user_input.get("adb_pair_wireless", False))
             edition_choice = str(user_input.get("adb_edition", old.get("adb_edition", "auto"))).strip() or "auto"
             key_path_input = str(user_input.get("adb_key_path", old.get("adb_key_path") or "")).strip()
+            old_key_input = (old.get("adb_key_path") or "").strip()
             disabling_only = (
                 old.get("adb_update_enabled") is True and not automatic
                 and old.get("adb_auto_update_enabled", True) is True
+                and mode == old_mode and tls_port == old_tls_port and not pair_now
                 and port == int(old.get("adb_port", 5555)) and edition_choice == old.get("adb_edition", "auto")
-                and key_path_input == (old.get("adb_key_path") or "")
+                and key_path_input == old_key_input
                 and restart == old.get("adb_restart_enabled", True)
             )
-            if enabled and not disabling_only:
-                try:
-                    adb_updater.resolve_edition(edition_choice, tv_edition)
-                    key_path, fingerprint = await adb_updater.ensure_adb_key(
-                        self.hass, key_path_input or None
-                    )
-                    host = (self.config_entry.data or {}).get("host", "")
-                    async with adb_remote.paused(box):
-                        await adb_updater.test_adb_connection(self.hass, host, port, key_path)
-                except adb_updater.AdbUpdateError as exc:
-                    errors["base"] = exc.code
+            saved_guid = (old.get("adb_tls_guid") or "").strip() or None
+            if not enabled and pair_now:
+                errors["base"] = "adb_enable_first"
+            elif enabled and not disabling_only:
+                if mode == adb_updater.ADB_MODE_WIRELESS and port_err:
+                    errors["base"] = port_err
+                else:
+                    try:
+                        adb_updater.resolve_edition(edition_choice, tv_edition)
+                        key_kwargs = {"require_pub": False} if mode == adb_updater.ADB_MODE_WIRELESS else {}
+                        key_path, fingerprint = await adb_updater.ensure_adb_key(
+                            self.hass, key_path_input or None, **key_kwargs
+                        )
+                        host = (self.config_entry.data or {}).get("host", "")
+                        if mode == adb_updater.ADB_MODE_WIRELESS:
+                            key_changed = key_path_input != old_key_input
+                            if pair_now or not saved_guid or key_changed:
+                                self._adb_pair_ctx = {
+                                    "origin": "adb_updates",
+                                    "host": host,
+                                    "key_path": key_path,
+                                    "tls_port": tls_port,
+                                    "tls_guid": None if key_changed else saved_guid,
+                                    "options_patch": {
+                                        "adb_update_enabled": enabled,
+                                        "adb_auto_update_enabled": automatic,
+                                        "adb_restart_enabled": restart,
+                                        "adb_port": port,
+                                        "adb_edition": edition_choice,
+                                        "adb_key_path": key_path_input,
+                                    },
+                                }
+                                return await self.async_step_adb_pair()
+                            async with adb_remote.paused(box):
+                                await adb_updater.test_adb_connection(
+                                    self.hass,
+                                    host,
+                                    port,
+                                    key_path,
+                                    mode=adb_updater.ADB_MODE_WIRELESS,
+                                    tls_port=tls_port,
+                                    tls_guid=saved_guid,
+                                )
+                        else:
+                            async with adb_remote.paused(box):
+                                await adb_updater.test_adb_connection(self.hass, host, port, key_path)
+                    except adb_updater.AdbUpdateError as exc:
+                        errors["base"] = exc.code
             if not errors:
-                return self.async_create_entry(
-                    title="",
-                    data=self._merge_options(
+                merged = self._merge_wireless_options(
+                    self._merge_options(
                         {
                             "adb_update_enabled": enabled,
                             "adb_auto_update_enabled": automatic,
@@ -2400,12 +2915,23 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
                             "adb_key_path": key_path_input,
                         }
                     ),
+                    mode=mode,
+                    tls_port=tls_port,
+                    tls_guid=saved_guid,
                 )
+                return self.async_create_entry(title="", data=merged)
 
         cur_enabled = bool((user_input or old).get("adb_update_enabled", False))
         cur_automatic = (user_input or old).get("adb_auto_update_enabled", True) is True
         cur_restart = bool((user_input or old).get("adb_restart_enabled", True))
+        cur_mode = adb_updater.normalize_adb_mode((user_input or old).get("adb_connection_mode"))
         cur_port = int((user_input or old).get("adb_port", 5555))
+        cur_tls_raw = (
+            user_input.get("adb_tls_port")
+            if user_input is not None and "adb_tls_port" in user_input
+            else (str(old_tls_port) if old_tls_port is not None else "")
+        )
+        cur_tls_port_text = str(cur_tls_raw or "").strip()
         cur_edition = str((user_input or old).get("adb_edition", "auto"))
         cur_key = str((user_input or old).get("adb_key_path", ""))
         schema = vol.Schema(
@@ -2413,9 +2939,12 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
                 vol.Optional("adb_update_enabled", default=cur_enabled): selector.BooleanSelector(),
                 vol.Optional("adb_auto_update_enabled", default=cur_automatic): selector.BooleanSelector(),
                 vol.Optional("adb_restart_enabled", default=cur_restart): selector.BooleanSelector(),
+                vol.Optional("adb_connection_mode", default=cur_mode): self._adb_connection_mode_selector(),
                 vol.Optional("adb_port", default=cur_port): vol.All(
                     vol.Coerce(int), vol.Range(min=1, max=65535)
                 ),
+                vol.Optional("adb_tls_port", default=cur_tls_port_text): selector.TextSelector(),
+                vol.Optional("adb_pair_wireless", default=False): selector.BooleanSelector(),
                 vol.Optional("adb_edition", default=cur_edition): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=[
@@ -2445,10 +2974,15 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
             },
         )
 
-    async def async_step_adb_recovery(self, user_input=None):
+    async def async_step_adb_recovery(
+        self,
+        user_input=None,
+        *,
+        initial_errors: dict[str, str] | None = None,
+    ):
         """Repair-only ADB on Play TVs with Herald Remote Keys: turns the remote shortcut back on, never installs an APK."""
         old = self.config_entry.options or {}
-        errors: dict[str, str] = {}
+        errors: dict[str, str] = dict(initial_errors or {})
         fingerprint = "generated automatically when enabled"
         try:
             existing_fp = await adb_updater.read_existing_key_fingerprint(
@@ -2459,41 +2993,100 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
         except adb_updater.AdbUpdateError:
             fingerprint = "invalid key path"
 
+        old_mode = adb_updater.normalize_adb_mode(old.get("adb_connection_mode"))
+        old_tls_port = adb_updater.parse_optional_port(old.get("adb_tls_port"))
+
         if user_input is not None:
             enabled = bool(user_input.get("adb_recovery_enabled", False))
+            mode = adb_updater.normalize_adb_mode(user_input.get("adb_connection_mode", old_mode))
             port = int(user_input.get("adb_port", old.get("adb_port", 5555)))
-            key_path_input = str(user_input.get("adb_key_path", "")).strip()
-            if enabled:
-                try:
-                    key_path, fingerprint = await adb_updater.ensure_adb_key(
-                        self.hass, key_path_input or None
-                    )
-                    host = (self.config_entry.data or {}).get("host", "")
-                    async with adb_remote.paused(getattr(self.config_entry, "runtime_data", None)):
-                        await adb_updater.test_adb_connection(self.hass, host, port, key_path)
-                except adb_updater.AdbUpdateError as exc:
-                    errors["base"] = exc.code
+            raw_tls_port = (
+                user_input.get("adb_tls_port")
+                if "adb_tls_port" in user_input
+                else old_tls_port
+            )
+            tls_port, port_err = self._parse_optional_wireless_port(raw_tls_port)
+            pair_now = bool(user_input.get("adb_pair_wireless", False))
+            key_path_input = str(user_input.get("adb_key_path", old.get("adb_key_path") or "")).strip()
+            old_key_input = (old.get("adb_key_path") or "").strip()
+            saved_guid = (old.get("adb_tls_guid") or "").strip() or None
+            if not enabled and pair_now:
+                errors["base"] = "adb_enable_first"
+            elif enabled:
+                if mode == adb_updater.ADB_MODE_WIRELESS and port_err:
+                    errors["base"] = port_err
+                else:
+                    try:
+                        key_kwargs = {"require_pub": False} if mode == adb_updater.ADB_MODE_WIRELESS else {}
+                        key_path, fingerprint = await adb_updater.ensure_adb_key(
+                            self.hass, key_path_input or None, **key_kwargs
+                        )
+                        host = (self.config_entry.data or {}).get("host", "")
+                        if mode == adb_updater.ADB_MODE_WIRELESS:
+                            key_changed = key_path_input != old_key_input
+                            if pair_now or not saved_guid or key_changed:
+                                self._adb_pair_ctx = {
+                                    "origin": "adb_recovery",
+                                    "host": host,
+                                    "key_path": key_path,
+                                    "tls_port": tls_port,
+                                    "tls_guid": None if key_changed else saved_guid,
+                                    "options_patch": {
+                                        "adb_recovery_enabled": enabled,
+                                        "adb_port": port,
+                                        "adb_key_path": key_path_input,
+                                    },
+                                }
+                                return await self.async_step_adb_pair()
+                            async with adb_remote.paused(getattr(self.config_entry, "runtime_data", None)):
+                                await adb_updater.test_adb_connection(
+                                    self.hass,
+                                    host,
+                                    port,
+                                    key_path,
+                                    mode=adb_updater.ADB_MODE_WIRELESS,
+                                    tls_port=tls_port,
+                                    tls_guid=saved_guid,
+                                )
+                        else:
+                            async with adb_remote.paused(getattr(self.config_entry, "runtime_data", None)):
+                                await adb_updater.test_adb_connection(self.hass, host, port, key_path)
+                    except adb_updater.AdbUpdateError as exc:
+                        errors["base"] = exc.code
             if not errors:
-                return self.async_create_entry(
-                    title="",
-                    data=self._merge_options(
+                merged = self._merge_wireless_options(
+                    self._merge_options(
                         {
                             "adb_recovery_enabled": enabled,
                             "adb_port": port,
                             "adb_key_path": key_path_input,
                         }
                     ),
+                    mode=mode,
+                    tls_port=tls_port,
+                    tls_guid=saved_guid,
                 )
+                return self.async_create_entry(title="", data=merged)
 
         cur_enabled = bool((user_input or old).get("adb_recovery_enabled", False))
+        cur_mode = adb_updater.normalize_adb_mode((user_input or old).get("adb_connection_mode"))
         cur_port = int((user_input or old).get("adb_port", 5555))
+        cur_tls_raw = (
+            user_input.get("adb_tls_port")
+            if user_input is not None and "adb_tls_port" in user_input
+            else (str(old_tls_port) if old_tls_port is not None else "")
+        )
+        cur_tls_port_text = str(cur_tls_raw or "").strip()
         cur_key = str((user_input or old).get("adb_key_path", ""))
         schema = vol.Schema(
             {
                 vol.Optional("adb_recovery_enabled", default=cur_enabled): selector.BooleanSelector(),
+                vol.Optional("adb_connection_mode", default=cur_mode): self._adb_connection_mode_selector(),
                 vol.Optional("adb_port", default=cur_port): vol.All(
                     vol.Coerce(int), vol.Range(min=1, max=65535)
                 ),
+                vol.Optional("adb_tls_port", default=cur_tls_port_text): selector.TextSelector(),
+                vol.Optional("adb_pair_wireless", default=False): selector.BooleanSelector(),
                 vol.Optional("adb_key_path", default=cur_key): selector.TextSelector(),
             }
         )

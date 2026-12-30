@@ -752,6 +752,44 @@ public final class PureTest {
         eq(-1, new ShowcasePolicy.Launch(true).take(p, feb + 93 * day, () -> true), "disk failure");
         store.raw = "{}";
         check(!new ShowcasePolicy(store, utc, true).reminders(), "corrupt state");
+        // showcase-v1.json as Herald 0.14.2 wrote it, byte for byte: printed by that version's code on this
+        // timeline (PLAN-20261227-reminder-limits-reviews T04). A TV that updates reads its own record. One that
+        // fails to load is never replaced, so reminders on that TV would end for good.
+        String qualified = "{\"first_use_s\":1766664000,\"last_day\":\"2025-12-27\",\"days\":3,\"last_prompt_s\":0,"
+                + "\"last_month\":\"\",\"dismiss_forever\":false,\"demo_index\":0}";
+        String reminded = "{\"first_use_s\":1766664000,\"last_day\":\"2025-12-27\",\"days\":3,\"last_prompt_s\":1767268800,"
+                + "\"last_month\":\"2026-01\",\"dismiss_forever\":false,\"demo_index\":1}";
+        Store old = new Store();
+        old.raw = "{\"first_use_s\":1766664000,\"last_day\":\"2025-12-25\",\"days\":1,\"last_prompt_s\":0,"
+                + "\"last_month\":\"\",\"dismiss_forever\":false,\"demo_index\":0}";
+        ShowcasePolicy updated = new ShowcasePolicy(old, utc, true);
+        check(updated.reminders(), "a 0.14.2 record after one day of cards loads");
+        updated.rendered(start + day);
+        updated.rendered(start + 2 * day);
+        eq(qualified, old.raw, "the days it counted continue, in the same format");
+        eq(0, new ShowcasePolicy.Launch(true).take(new ShowcasePolicy(old, utc, true), launch, () -> true),
+                "a qualified 0.14.2 record still leads to its reminder");
+        eq(reminded, old.raw, "the reminder is recorded as 0.14.2 recorded it");
+        old.raw = reminded.replace("\"dismiss_forever\":false", "\"dismiss_forever\":true");
+        updated = new ShowcasePolicy(old, utc, true);
+        check(!updated.reminders() && updated.setReminders(true), "a 0.14.2 opt-out loads and can be turned back");
+        eq(reminded, old.raw, "turned back on in the same format");
+        // A launch can lead to a reminder for one second after its screen was created. The Google Play edition
+        // must hear from Google Play first and may wait three. {Google Play edition, ms since creation, still open}
+        for (Object[] wait : new Object[][]{{false, 0L, true}, {false, 1000L, true}, {false, 1001L, false},
+                {true, 1001L, true}, {true, 3000L, true}, {true, 3001L, false}}) {
+            Store box = new Store();
+            box.raw = qualified;
+            ShowcasePolicy.Launch opening = new ShowcasePolicy.Launch(true, 50_000L, (boolean) wait[0]);
+            opening.at(50_000L + (long) wait[1]);
+            eq((boolean) wait[2] ? 0 : -1, opening.take(new ShowcasePolicy(box, utc, true), launch, () -> true),
+                    ((boolean) wait[0] ? "Google Play" : "other") + " edition, " + wait[1] + " ms after the screen was created");
+        }
+        ShowcasePolicy.Launch pressed = new ShowcasePolicy.Launch(true, 50_000L, true);
+        pressed.cancel();
+        pressed.at(50_500L);
+        old.raw = qualified;
+        eq(-1, pressed.take(new ShowcasePolicy(old, utc, true), launch, () -> true), "a key press ends the longer wait too");
         for (int[] boundary : new int[][]{{-1, -1}, {0, 0}, {3299, 0}, {3300, 1},
                 {6599, 1}, {6600, 2}, {9999, 2}, {10000, -1}, {18000, -1}})
             eq(boundary[1], ShowcasePolicy.sceneFrame(boundary[0]), "ten-second sample " + boundary[0]);
@@ -1953,6 +1991,7 @@ public final class PureTest {
         apiHeaders();
         pass("api keeps one authorization header and refuses a duplicate");
         CompanionTest.run();
+        AwayTest.run();
         TourTest.run();
         allowanceCases();
         CameraDiscoveryTest.run();
@@ -2718,9 +2757,13 @@ public final class PureTest {
         companionClaim(kp, pubDer);
         licenseReplacement(kp, pubDer);
 
-        // The activation request names the TV and its platform, and Fire TV is told apart from Android TV.
-        eq("{\"device_id\":\"tv-1\",\"platform\":\"fire_tv\"}",
-                ProClient.startBody("tv-1", UsageReporter.detectPlatform(true, "Amazon")), "ProClient start body");
+        // The activation request names the TV, its platform and the screen it started from, and Fire TV is told
+        // apart from Android TV. The website accepts exactly these three words for the screen and counts them.
+        for (String[] screen : new String[][]{{ProClient.SCREEN_PRO_PAGE, "pro_page"},
+                {ProClient.SCREEN_REMINDER, "reminder"}, {ProClient.SCREEN_LIMIT, "limit"}})
+            eq("{\"device_id\":\"tv-1\",\"platform\":\"fire_tv\",\"screen\":\"" + screen[1] + "\"}",
+                    ProClient.startBody("tv-1", UsageReporter.detectPlatform(true, "Amazon"), screen[0]),
+                    "ProClient start body from " + screen[1]);
 
         // Verify ProClient start response validation (origin, poll_token, QR capacity).
         String dummyPoll = "a".repeat(24);
@@ -2731,6 +2774,12 @@ public final class PureTest {
                 "expires_in", 600));
         eq("ABCD-2345", startOk.code, "ProClient start code");
         eq(dummyPoll, startOk.pollToken, "ProClient start poll_token");
+        eq(null, startOk.price, "a server that names no price");
+        for (String price : new String[]{"$7.99", "$12.50", "7.99", "$7.99 off", ""}) {
+            eq(price.matches("\\$[\\d.]+") ? price : null, ProClient.parseStartResult(Json.fields(
+                    "code", "ABCD-2345", "poll_token", dummyPoll,
+                    "url", "https://herald.tbrkr.co/activate?code=ABCD-2345", "price", price)).price, "price " + price);
+        }
         boolean rejectedBadUrl = false;
         try {
             ProClient.parseStartResult(Json.fields(

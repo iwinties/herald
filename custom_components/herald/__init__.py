@@ -9,7 +9,7 @@ from homeassistant.helpers.start import async_at_started
 
 from .client import ApiError, HeraldClient, valid_pin
 from .const import DOMAIN, PLATFORMS, SPEAKERS
-from . import adb_remote, lg_wake, pages, panels, pro, push_stream, remote_actions, usage, webrtc
+from . import adb_remote, lg_wake, pages, panels, pro, push_stream, remote_actions, repairs, usage, webrtc
 from .coordinator import Box, offline_warnings_enabled, remote_keys_signal
 from .preview import PreviewView
 from .quick_controls import QuickControls, owned_store_for
@@ -154,6 +154,8 @@ async def async_unload_entry(hass, entry):
 async def async_remove_entry(hass, entry):
     if entry.unique_id == SPEAKERS:
         return
+    # A repair about a Free limit must not outlive the TVs it could be about.
+    repairs.settle_free_limits(hass, gone=entry.entry_id)
     opt_out_ids = set()
     if getattr(entry, "unique_id", None):
         opt_out_ids.add(entry.unique_id)

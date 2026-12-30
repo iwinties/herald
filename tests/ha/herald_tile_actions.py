@@ -15,6 +15,7 @@ async def exercise(hass, a, b, root):
         ("run_camera_tour:porch-tour", "run_camera_tour", {"tour_id": "porch-tour", "action": "start"}),
         ("set_viewing_mode:cinema", "set_viewing_mode", {"mode": "cinema"}),
         ("focus_monitor", "focus_monitor", {}),
+        ("move_camera:" + "0a" * 16, "move_camera", {"to_device_id": "0a" * 16}),
     ):
         assert ha.parse(value) == (service, data), value
         override = ha.tap_override(box_stub, value, "Go")
@@ -22,11 +23,11 @@ async def exercise(hass, a, b, root):
                             "tap_label": "Go"}, override
         assert ha.value_of(override) == value
     for bad in ("launch_app:", "launch_app:a b", "run_camera_tour:.bad", "set_viewing_mode:party",
-                "select_quick_controls_panel:x", "focus_monitor:x", 42, None, "launch_app:" + "a" * 199):
+                "select_quick_controls_panel:x", "focus_monitor:x", "move_camera", "move_camera:den", 42, None, "launch_app:" + "a" * 199):
         assert ha.parse(bad) is None, bad
     assert ha.value_of({"tap_service": "script.turn_on", "tap_target": "script.x"}) is None
     assert ha.value_of({"tap_service": "herald.set_hud", "tap_data": {"state": "open"}}) is None
-    assert ha.is_pro("launch_app:x") and ha.is_pro("run_camera_tour:t") and not ha.is_pro("focus_monitor")
+    assert ha.is_pro("launch_app:x") and ha.is_pro("run_camera_tour:t") and ha.is_pro("move_camera:" + "0" * 32) and not ha.is_pro("focus_monitor")
     assert ha.is_pro("set_viewing_mode:cinema") and not ha.is_pro("set_viewing_mode:normal")
     print("PASS Herald action values parse, become tile overrides and read back; anything else is refused")
 

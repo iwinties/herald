@@ -242,10 +242,18 @@ def read_power(text):
 @asynccontextmanager
 async def _adb(box):
     options = box.entry.options or {}
-    path, _ = await adb_updater.ensure_adb_key(box.hass, options.get("adb_key_path") or None, create=False)
+    target = adb_updater.adb_target_from_entry(box.entry)
+    key_kwargs = {"require_pub": False} if target.mode == adb_updater.ADB_MODE_WIRELESS else {}
+    path, _ = await adb_updater.ensure_adb_key(
+        box.hass, options.get("adb_key_path") or None, create=False, **key_kwargs
+    )
     async with adb_remote.paused(box):
         dev = await adb_updater._connect_adb(
-            box.hass, box.entry.data["host"], int(options.get("adb_port") or 5555), path
+            box.hass,
+            target.host,
+            target.port,
+            path,
+            **adb_updater.wireless_kwargs(target),
         )
         try:
             yield dev
@@ -709,7 +717,16 @@ async def async_turn_off(box):
             return
         except Exception as exc:
             if not _supports(box.hass, linked, "turn_off"):
-                raise PowerError(str(exc) or "ADB did not answer in time") from None
+                detail = (
+                    exc.message
+                    if isinstance(exc, adb_updater.AdbUpdateError)
+                    else (
+                        "ADB did not answer in time"
+                        if adb_updater.adb_target_from_entry(box.entry).mode == adb_updater.ADB_MODE_WIRELESS
+                        else (str(exc) or "ADB did not answer in time")
+                    )
+                )
+                raise PowerError(detail) from None
     if not _supports(box.hass, linked, "turn_off"):
         raise PowerError(NO_WAY_OFF)
     if not await box.power._command(linked, "turn_off"):

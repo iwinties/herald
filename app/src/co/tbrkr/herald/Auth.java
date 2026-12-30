@@ -30,6 +30,9 @@ final class Auth {
     private final List<Client> clients = new ArrayList<>();
     private final List<String> consumedBootstrapNonces = new ArrayList<>();
     private final List<Invite> invites = new ArrayList<>();
+    private volatile java.util.function.Consumer<String> onRemoved;
+
+    void setOnRemoved(java.util.function.Consumer<String> listener) { this.onRemoved = listener; }
     private String code, boundName;
     private Role boundRole;
     private byte[] bootstrapHash;
@@ -757,5 +760,7 @@ final class Auth {
             inviteExpired = false;
         }
         events.add("client.removed", Json.fields("client", entry.name));
+        java.util.function.Consumer<String> removed = onRemoved;
+        if (removed != null) removed.accept(entry.opaqueId());
     }
 }

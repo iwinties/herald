@@ -25,6 +25,7 @@ final class CardSpec {
     final Long countdownUntil;
     // Set at the authenticated boundary only, never from a JSON key.
     String owner = "";
+    long showBefore;
     boolean voice, privateOrigin, redacted;
     volatile boolean forceMute;
     final long previewTimestamp;
@@ -380,6 +381,11 @@ final class CardSpec {
 
     private CardSpec(CardSpec source, String id, Style style, String title, Map<String, Object> video,
             List<CardSpec> wall, boolean pill) {
+        this(source, id, style, title, video, wall, pill, source.wake);
+    }
+
+    private CardSpec(CardSpec source, String id, Style style, String title, Map<String, Object> video,
+            List<CardSpec> wall, boolean pill, boolean wake) {
         this.id = id;
         this.style = style;
         this.title = title;
@@ -390,10 +396,11 @@ final class CardSpec {
         idGiven = source.idGiven;
         phoneReply = source.phoneReply;
         owner = source.owner;
+        showBefore = source.showBefore;
         delivery = source.delivery;
         waitSeconds = source.waitSeconds;
         urgent = source.urgent;
-        wake = source.wake;
+        this.wake = wake;
         liveText = source.liveText;
         countdownUntil = source.countdownUntil;
         voice = source.voice;
@@ -432,6 +439,15 @@ final class CardSpec {
     CardSpec preview(Look sample) { return new CardSpec(this, id, style.merge(sample.style, "look")); }
 
     CardSpec silent() { return new CardSpec(this, id, style.merge(Json.fields("sound", "none"), "style")); }
+
+    /** An away card never wakes the screen, never stays sticky, and expires before attachment at showBefore. */
+    CardSpec fromAway(long showBefore) {
+        if (showBefore <= 0) throw new IllegalArgumentException("showBefore");
+        Style nextStyle = sticky() ? style.merge(Json.fields("duration", 120), "style") : style;
+        CardSpec copy = new CardSpec(this, id, nextStyle, title, video, wall, false, false);
+        copy.showBefore = showBefore;
+        return copy;
+    }
 
     /** Muted, silent tour stream/page copy; test samples also disable focus (12s lifetime uses monotonic clock). */
     CardSpec forTour(String cardId, boolean test) {

@@ -224,7 +224,7 @@ async def connect(hass, adb_updater, factory, peer, key_path):
     assert isinstance(out, adb_updater.AdbUpdateError) and out.code == "adb_connect_failed", repr(out)
     cause = out.__cause__
     assert isinstance(cause, adb_updater.AdbConnectionClosed), f"_connect_adb, closed handshake: {cause!r}"
-    assert out.message.endswith(": ADB connection closed") and gap < GAP_LIMIT_S, (out.message, gap)
+    assert ": ADB connection closed" in out.message and gap < GAP_LIMIT_S, (out.message, gap)
     assert adb_updater.closed_by_peer(out)
     print("PASS _connect_adb reports a closed handshake as adb_connect_failed")
 

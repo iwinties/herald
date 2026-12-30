@@ -157,9 +157,14 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/herald-emu.XXXXXX")
 if [[ $cmd == checks ]]; then name=herald-emu-${tmp##*.}; fi
 network=
 cid=
+relay_pid=
 cleanup() {
     local rc=$?
     trap - EXIT HUP INT TERM
+    if [[ -n $relay_pid ]]; then
+        kill "$relay_pid" 2>/dev/null || true
+        wait "$relay_pid" 2>/dev/null || true
+    fi
     if [[ -n $cid ]] && d container inspect "$cid" >/dev/null 2>&1; then
         d rm -f "$cid" >/dev/null || rc=1
     fi
@@ -189,7 +194,7 @@ if [[ $cmd == checks ]]; then
     printf '## Readings\n\n' >> "$evidence"
 fi
 pro=
-if [[ $cmd == checks ]] && ((${#scenes[@]} == 0)) || [[ " ${scenes[*]-} " == *' E32 '* ]]; then
+if [[ $cmd == checks ]] && { ((${#scenes[@]} == 0)) || [[ " ${scenes[*]-} " == *' E32 '* ]] || [[ " ${scenes[*]-} " == *' E35 '* ]]; }; then
     # E32's disposable Pro fixture (PLAN-20261215-remote-keys-addon T07): a temporary copy of this tree whose only
     # change is LicenseToken's public key, replaced by an ephemeral P-256 key that signs one test license. The copy
     # builds with tools/build.sh, so it is release-signed like out/: it updates the installed Herald and keeps the
@@ -220,7 +225,7 @@ PY
         echo 'Pro fixture build failed' >&2
         exit 1
     fi
-    printf 'Pro fixture for E32: a temporary copy with an ephemeral license public key, universal APK SHA-256 %s, ' \
+    printf 'Pro fixture for E32 and E35: a temporary copy with an ephemeral license public key, universal APK SHA-256 %s, ' \
         "$(sha256sum "$pro/src/out/herald-universal.apk" | cut -d' ' -f1)" >> "$evidence"
     printf 'remote-shortcut APK SHA-256 %s.\n\n' \
         "$(sha256sum "$pro/src/out/herald-remote-shortcut.apk" | cut -d' ' -f1)" >> "$evidence"
@@ -230,9 +235,27 @@ if ! d image inspect "$image" >/dev/null 2>&1; then
     d build --force-rm -t "$image" "$root/tools/emulator"
     quiet
 fi
+relay_mount=()
+if [[ $cmd == checks ]] && { ((${#scenes[@]} == 0)) || [[ " ${scenes[*]-} " == *' E35 '* ]]; }; then
+    mkdir -p "$tmp/relay"
+    chmod 755 "$tmp/relay"
+    node "$root/tests/away/stub_relay.mjs" --socket "$tmp/relay/relay.sock" >"$tmp/relay.log" 2>&1 &
+    relay_pid=$!
+    for ((i=0; i<50; i++)); do
+        [[ -S "$tmp/relay/relay.sock" ]] && break
+        sleep 0.1
+    done
+    if [[ ! -S "$tmp/relay/relay.sock" ]]; then
+        cat "$tmp/relay.log" >&2
+        echo 'stub_relay failed to create socket' >&2
+        exit 1
+    fi
+    chmod 666 "$tmp/relay/relay.sock"
+    relay_mount=(-v "$tmp/relay:/relay")
+fi
 network=$(d network create --driver bridge --internal --label "$label=$root" "herald-emu-${tmp##*.}")
 cid=$(d create --init --name "$name" --label "$label=$root" --device /dev/kvm \
-    --cpus 4 --memory 6g --network "$network" -v "$root/out:/apk:ro" "$image" sleep infinity)
+    --cpus 4 --memory 6g --network "$network" -v "$root/out:/apk:ro" "${relay_mount[@]}" "$image" sleep infinity)
 d start "$cid" >/dev/null
 inside() { d exec "$cid" "$@"; }
 inside emulator -accel-check | tee "$tmp/accel"
@@ -243,7 +266,7 @@ tv_revision=$(inside awk -F= '/^Pkg.Revision/{print $2}' /opt/android-sdk/system
 [[ -n $emu_revision && -n $tv_revision ]]
 printf 'Installed emulator %s, TV image %s\n' "$emu_revision" "$tv_revision" >&2
 booted=false
-# swiftshader_indirect crashes emulator 37.3.10 when Herald's Settings opens (E04 and E05): HERALD_EMU_RENDERER=guest
+# swiftshader_indirect crashes emulator 37.3.10 when Herald's Settings opens (E04, E05 and E34): HERALD_EMU_RENDERER=guest
 # runs those scenes. E15 needs swiftshader_indirect.
 for renderer in ${HERALD_EMU_RENDERER:-swiftshader_indirect guest}; do
     inside sh -c 'emulator -avd herald36 -port 5554 -accel on -no-window -no-audio -no-snapshot -wipe-data -memory 2048 -cores 2 -gpu "$1" >/tmp/emulator.log 2>&1 & echo $! >/tmp/emu.pid' sh "$renderer"
@@ -2197,7 +2220,7 @@ def media_gaps():
         saw_green = False
         max_red = 0
         max_green = 0
-        for _ in range(10):
+        for turn in range(16):
             _, shot = screenshot()
             w, h = shot.size
             crop = shot.crop((w // 4, h // 4, 3 * w // 4, 3 * h // 4))
@@ -2212,8 +2235,9 @@ def media_gaps():
                 saw_green = True
             if saw_red and saw_green:
                 break
-            # screencap takes ~0.34 s; a 0.05 s sleep (~0.39 s stride) avoids phase-locking with the 0.50 s GIF period.
-            time.sleep(0.05)
+            # The GIF repeats every 0.50 s. A fixed pause can meet the same frame each time when a loaded host makes
+            # screencap slower, so the pause grows by a tenth of the period.
+            time.sleep(0.05 * (turn % 10 + 1))
         require(saw_red and saw_green, f"animated GIF did not alternate red/green (max red={max_red}, green={max_green})")
         request("cards/e28-gif-card", "DELETE")
         require(request("status").get("ok") is True, "status failed after deleting GIF card")
@@ -2554,6 +2578,155 @@ def play_billing():
         pid = ""
     require(pid != "", "Herald process died after billing setup")
     return f"Play universal APK declares billing; setup result={code}; process alive 20 s"
+
+REMINDER_BUTTONS = ["Continue Free", "Try it", "Activate by phone", "Restore purchase", "Don’t remind me"]
+REMINDER_SCENES = [("Cinema", "Laundry ready"), ("Saved panels", "Shades"), ("Saved camera tours", "Evening")]
+CODE_WAIT = "Getting an activation code from herald.tbrkr.co…"
+CODE_FAILED = "Could not reach herald.tbrkr.co"
+DAY = 86400
+
+def set_clock(seconds):
+    shell("cmd", "alarm", "set-time", str(int(seconds) * 1000))
+    require(abs(int(shell("date", "+%s")) - int(seconds)) < 60, "the guest clock did not follow set-time")
+
+def settings_texts():
+    return [n.get("text") for n in ui().iter("node") if n.get("package") == pkg and n.get("text")]
+
+def close_settings():
+    for _ in range(6):
+        if not resumed():
+            return
+        key("BACK")
+    require(not resumed(), "Back did not close Herald settings")
+
+def launcher_start():
+    # What a TV launcher sends: MAIN, LEANBACK_LAUNCHER, a new task, to a settings screen that is not open.
+    # Herald considers its reminder on no other start.
+    close_settings()
+    out = shell("am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LEANBACK_LAUNCHER",
+                "-f", "0x10200000", "-n", activity)
+    require("Status: ok" in out and resumed(), "the launcher start did not open Herald settings")
+
+def open_reminder(now, scene):
+    """Opens settings from the launcher at that time and reads the reminder panel: its texts and the starts it took."""
+    set_clock(now)
+    for attempt in range(1, 6):
+        launcher_start()
+        texts = settings_texts()
+        if REMINDER_BUTTONS[0] in texts:
+            break
+        # Herald decides within a second of creating the screen. A start this guest drew too slowly shows
+        # nothing and uses nothing up, so the next start may still remind.
+    else:
+        raise ReadingError(f"no reminder in five launcher starts ({scene[0]})")
+    require([t for t in texts if t in REMINDER_BUTTONS] == REMINDER_BUTTONS, f"reminder buttons {texts}")
+    require(scene[0] in texts and "One purchase covers every TV in your home." in texts,
+            f"reminder for {scene[0]} lacks its heading or the line that says what Pro is: {texts}")
+    # No price, no code and no address on the panel: the page behind the activation code names the price.
+    require(not any(re.search(r"[$€£]|\d[.,]\d\d|https?:|tbrkr", t) for t in texts), f"reminder names a price or an address: {texts}")
+    found = focused()
+    require(found == REMINDER_BUTTONS[0], f"the reminder opened with {found!r} focused")
+    return attempt
+
+def no_reminder(now, label):
+    set_clock(now)
+    launcher_start()
+    time.sleep(1.5)  # Herald decides within one second of creating the screen: read once that second is over.
+    texts = settings_texts()
+    require(REMINDER_BUTTONS[0] not in texts and focused() == "Setup", f"{label}: {texts}")
+
+def code_requested(label):
+    """After a press on one of the reminder's two code buttons: the Pro page has asked for a code, with no press between."""
+    state = until(lambda: next((t for t in settings_texts() if t == CODE_WAIT or t.startswith(CODE_FAILED)), None),
+                  30, f"{label}: no activation code request on screen")
+    # This network is closed on purpose: a code that arrived here would be a real one on the live website.
+    until(lambda: any(t.startswith(CODE_FAILED) for t in settings_texts()), 30, f"{label}: the request did not end")
+    return ("waiting line seen, then " if state == CODE_WAIT else "") + f"no network, focus on {focused()!r}"
+
+def reminder():
+    # The TV image is a user build and Herald is not debuggable: no root and no run-as, so nothing outside the
+    # app can write its showcase-v1.json. The shell may set the clock, so Herald earns the record the way a
+    # household does: real cards on three dates, then seven days. Each later reminder needs a later month.
+    start = int(shell("date", "+%s"))
+    auto_time = shell("settings", "get", "global", "auto_time")
+    notes = []
+    try:
+        shell("settings", "put", "global", "auto_time", "0")
+        key("WAKEUP")
+        close_settings()
+        key("HOME")
+        request("cards/clear", "POST", {"all": True})
+        for number in range(3):
+            set_clock(start + number * DAY)
+            ident = f"reminder-day-{number + 1}"
+            cursor = request("status")["event_seq"]
+            request("cards", "POST", {"id": ident, "title": f"Day {number + 1}", "style": {"duration": 0}})
+            require(wait_event(cursor, lambda e: e.get("id") == ident and e["type"] == "card.shown", 10),
+                    f"card {number + 1} of 3 was not shown")
+            request("cards/clear", "POST", {"all": True})
+            require(wait_event(cursor, lambda e: e.get("id") == ident and e["type"] == "card.ended", 10),
+                    f"card {number + 1} of 3 did not end")
+        no_reminder(start + 6 * DAY, "a reminder before seven days had passed")
+
+        first = start + 8 * DAY
+        starts = open_reminder(first, REMINDER_SCENES[0])
+        notes.append(f"three cards on three dates and eight days: reminder 1 of 3 ({REMINDER_SCENES[0][0]}) on launcher "
+                     f"start {starts}, Continue Free focused, buttons {', '.join(REMINDER_BUTTONS)}, the line "
+                     "'One purchase covers every TV in your home.', no price")
+        key("DPAD_DOWN")
+        key("DPAD_DOWN")
+        found = focused()
+        require(found == REMINDER_BUTTONS[2], f"two presses down reached {found!r}")
+        key("DPAD_CENTER")
+        notes.append("Activate by phone (third button, three presses from the panel) asked for a code at once: "
+                     + code_requested("Activate by phone"))
+        no_reminder(first + 600, "a second reminder on the same day")
+        no_reminder(first + 29 * DAY, "a second reminder within 30 days")
+
+        open_reminder(first + 31 * DAY, REMINDER_SCENES[1])
+        key("DPAD_CENTER")
+        until(lambda: REMINDER_BUTTONS[0] not in settings_texts(), 5, "Continue Free did not close the reminder")
+        notes.append(f"next month, reminder 2 of 3 ({REMINDER_SCENES[1][0]}): Continue Free closed it, focus on {focused()!r}")
+
+        open_reminder(first + 62 * DAY, REMINDER_SCENES[2])
+        for _ in range(3):
+            key("DPAD_DOWN")
+        found = focused()
+        require(found == REMINDER_BUTTONS[3], f"three presses down reached {found!r}")
+        key("DPAD_CENTER")
+        notes.append(f"reminder 3 of 3 ({REMINDER_SCENES[2][0]}): Restore purchase asked for a code at once: "
+                     + code_requested("Restore purchase"))
+
+        open_reminder(first + 93 * DAY, REMINDER_SCENES[0])
+        key("DPAD_DOWN")
+        key("DPAD_CENTER")
+        until(lambda: any(REMINDER_SCENES[0][1] in t for t in settings_texts()), 8, "Try it showed no sample frame")
+        found = focused()
+        require(found == REMINDER_BUTTONS[1], f"Try it left {found!r} focused")
+        for _ in range(3):
+            key("DPAD_DOWN")
+        found = focused()
+        require(found == REMINDER_BUTTONS[4], f"three presses down from Try it reached {found!r}")
+        key("DPAD_CENTER")
+        until(lambda: REMINDER_BUTTONS[0] not in settings_texts(), 5, "Don’t remind me did not close the reminder")
+        notes.append(f"the first scene again: Try it played its sample in place and kept focus; Don’t remind me closed "
+                     f"the panel, focus on {focused()!r}")
+        no_reminder(first + 124 * DAY, "a reminder after Don’t remind me")
+        goto_section("Herald Pro")
+        key("DPAD_RIGHT")
+        found = focused()
+        require(found == "Turn on Pro reminders", f"Herald Pro opened on {found!r} after Don’t remind me")
+        notes.append("no reminder the month after; Herald Pro offers Turn on Pro reminders")
+    finally:
+        # The container's clock is the host's. Leave the guest on it for the scenes that follow.
+        set_clock(time.time())
+        shell("settings", "put", "global", "auto_time", auto_time if auto_time in ("0", "1") else "1")
+        try:
+            request("cards/clear", "POST", {"all": True})
+            close_settings()
+        except Exception:
+            pass
+    return "; ".join(notes)
 
 def tv_state_control():
     st = request("status")
@@ -3706,6 +3879,275 @@ def play_builtin():
         accessibility_restore(saved)
         uninstall(ADDON)
 
+def away():
+    def b64url(raw):
+        return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+    def screen_is_on():
+        dump = shell("dumpsys", "power")
+        return "mWakefulness=Awake" in dump
+
+    def wait_for(pred, timeout_s, message):
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            val = pred()
+            if val:
+                return val
+            time.sleep(0.25)
+        raise ReadingError(message)
+
+    address = socket.gethostbyname(socket.gethostname())
+    try:
+        probe_unix = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        probe_unix.connect("/relay/relay.sock")
+        probe_unix.close()
+    except OSError as exc:
+        raise ReadingError(f"relay unix socket unavailable: {exc}")
+
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind((address, 0))
+    srv.listen(32)
+    relay_port = srv.getsockname()[1]
+    bridge_stop = threading.Event()
+    bridge_conns = []
+    bridge_lock = threading.Lock()
+
+    def pipe(src, dst):
+        try:
+            while True:
+                chunk = src.recv(65536)
+                if not chunk:
+                    break
+                dst.sendall(chunk)
+        except OSError:
+            pass
+        finally:
+            try:
+                dst.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
+
+    def accept_bridge():
+        srv.settimeout(0.5)
+        while not bridge_stop.is_set():
+            try:
+                client, _ = srv.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            try:
+                upstream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                upstream.connect("/relay/relay.sock")
+            except OSError:
+                client.close()
+                continue
+            with bridge_lock:
+                bridge_conns.append(client)
+                bridge_conns.append(upstream)
+            threading.Thread(target=pipe, args=(client, upstream), daemon=True).start()
+            threading.Thread(target=pipe, args=(upstream, client), daemon=True).start()
+
+    bridge_thread = threading.Thread(target=accept_bridge, daemon=True)
+    bridge_thread.start()
+    edge_client_id = None
+
+    def stub(path, method="GET", body=None):
+        conn = http.client.HTTPConnection(address, relay_port, timeout=10)
+        try:
+            headers = {"Content-Type": "application/json"} if body is not None else {}
+            conn.request(method, path, json.dumps(body) if body is not None else None, headers)
+            resp = conn.getresponse()
+            data = json.loads(resp.read())
+            require(resp.status == 200, f"stub {path} HTTP {resp.status}: {data}")
+            return data
+        except (OSError, http.client.HTTPException) as exc:
+            raise ReadingError(f"stub {path} failed: {type(exc).__name__}: {exc}")
+        finally:
+            conn.close()
+
+    step = "init"
+    try:
+        step = "stub_init"
+        wait_for(lambda: stub("/_stub/status").get("ok") is True, 10, "stub relay bridge did not answer")
+        stub("/_stub/reset", "POST", {})
+
+        # Ensure Pro is active so the edge-glow-only look (ambient-glow) is allowed without changing Free limits.
+        step = "pro_install"
+        if request("status").get("pro") is not True:
+            install_apk(PRO_UNIVERSAL, "-r", "-g")
+            wait_info()
+            token = PRO_TOKEN.read_text().strip()
+            lic = request("license", "POST", {"token": token})
+            require(lic.get("pro") is True or request("status").get("pro") is True, "Pro fixture license not active")
+
+        step = "setup_away"
+        comp0 = request("companion")
+        require(comp0.get("away_v1", {}).get("state") == "off", f"expected dormant away_v1 off, got {comp0.get('away_v1')}")
+
+        relay_url = f"http://{address}:{relay_port}"
+        request("settings", "PUT", {"away": {"server": relay_url}})
+        now_s = int(time.time())
+        pass_payload = json.dumps({
+            "v": 1, "env": "test", "sub": "0123456789abcdef0123456789abcdef",
+            "plan": "monthly", "paid": now_s + 86400, "iat": now_s - 60, "exp": now_s + 86400,
+        }, separators=(",", ":")).encode("utf-8")
+        pass_str = f"HRAP1.{b64url(pass_payload)}.{b64url(bytes([0x30] * 64))}"
+        ticket_str = f"HRAH1.{b64url(bytes([0x5a] * 48))}"
+        request("companion/away/pass", "POST", {"pass": pass_str, "ticket": ticket_str})
+        on_res = request("companion/away", "POST", {"enabled": True})
+        require(on_res.get("state") == "on", f"expected away on, got {on_res}")
+        wait_for(lambda: stub("/_stub/status").get("tv_online") is True, 15, "TV did not connect to stub relay")
+
+        step = "link_create"
+        link_res = request("companion/away/link", "POST", {})
+        box = link_res["box"]
+        link = link_res["link"]
+        secret = link_res["secret"]
+        link_key = link_res["key"]
+
+        def answers_for(ref_id):
+            rows = stub("/_stub/answers", "POST", {"box": box, "link": link, "key": link_key})["answers"]
+            return [a for a in rows if a.get("ref") == ref_id]
+
+        key("HOME")
+        request("cards/clear", "POST", {"all": True})
+
+        # 1. Screen off -> card arrives -> waiting -> stub drops ack & reconnects -> screen on -> exactly 1 card & shown.
+        step = "case1_dropped_ack"
+        key("SLEEP")
+        wait_for(lambda: not screen_is_on(), 10, "screen did not turn off for case 1")
+        stub("/_stub/fault", "POST", {"drop_next_ack": 1})
+        m1 = "11111111111111111111111111111101"
+        stub("/_stub/send", "POST", {
+            "box": box, "link": link, "secret": secret, "key": link_key, "id": m1, "seq": 1,
+            "body": {"title": "Away One", "message": "Dropped ack card", "duration": 30},
+        })
+        wait_for(lambda: any(a.get("state") == "waiting" for a in answers_for(m1)), 12, "m1 waiting answer missing")
+        wait_for(lambda: any(a.get("id") == m1 for a in stub("/_stub/status")["dropped_acks"]), 10, "m1 ack not dropped")
+        connects1 = stub("/_stub/status")["connects"]
+        stub("/_stub/close", "POST", {"box": box, "retry_now": True})
+        wait_for(lambda: stub("/_stub/status")["connects"] > connects1 and any(a.get("id") == m1 for a in stub("/_stub/status")["acks"]),
+                 15, "TV did not reconnect and ack replayed m1")
+        key("WAKEUP")
+        wait_for(screen_is_on, 10, "screen did not wake for case 1")
+        wait_for(lambda: any(a.get("state") == "shown" for a in answers_for(m1)), 12, "m1 shown answer missing")
+        st1 = request("status")
+        require(st1["cards_visible"] == 1 and st1["cards_queued"] == 0, f"expected 1 card on screen, got {st1}")
+        shown_count = sum(1 for a in answers_for(m1) if a.get("state") == "shown")
+        require(shown_count == 1, f"expected 1 shown answer for m1, got {shown_count}")
+        request("cards/clear", "POST", {"all": True})
+
+        # 2. Same with cancel after lost ack -> no card on screen & taken_back.
+        step = "case2_cancel_after_dropped_ack"
+        key("SLEEP")
+        wait_for(lambda: not screen_is_on(), 10, "screen did not turn off for case 2")
+        stub("/_stub/fault", "POST", {"drop_next_ack": 1})
+        m2 = "22222222222222222222222222222202"
+        c2 = "22222222222222222222222222222299"
+        stub("/_stub/send", "POST", {
+            "box": box, "link": link, "secret": secret, "key": link_key, "id": m2, "seq": 2,
+            "body": {"title": "Away Two", "message": "Cancel after dropped ack", "duration": 30},
+        })
+        wait_for(lambda: any(a.get("state") == "waiting" for a in answers_for(m2)), 12, "m2 waiting answer missing")
+        wait_for(lambda: any(a.get("id") == m2 for a in stub("/_stub/status")["dropped_acks"]), 10, "m2 ack not dropped")
+        stub("/_stub/cancel", "POST", {
+            "box": box, "link": link, "secret": secret, "key": link_key,
+            "id": c2, "target_id": m2, "target_seq": 2,
+        })
+        connects2 = stub("/_stub/status")["connects"]
+        stub("/_stub/close", "POST", {"box": box, "retry_now": True})
+        wait_for(lambda: stub("/_stub/status")["connects"] > connects2
+                 and any(a.get("id") == m2 for a in stub("/_stub/status")["acks"])
+                 and any(a.get("state") == "taken_back" for a in answers_for(m2)),
+                 15, "m2 taken_back or replay ack missing after cancel and reconnect")
+        key("WAKEUP")
+        wait_for(screen_is_on, 10, "screen did not wake for case 2")
+        time.sleep(1.5)
+        st2 = request("status")
+        require(st2["cards_visible"] == 0 and st2["cards_queued"] == 0, f"cancelled card appeared on screen: {st2}")
+        require(not any(a.get("state") == "shown" for a in answers_for(m2)), "cancelled card was answered shown")
+
+        # 3. Edge-glow-only card (ambient-glow) while pairing screen is open -> waiting and NOT shown, then shown once pairing closes.
+        step = "case3_open_pairing"
+        key("HOME")
+        time.sleep(1)
+        _, before_pair = screenshot()
+        p_code, _ = call("pair/start", "POST", {"client": "AwayEdge"})
+        require(p_code == 200, f"pair/start failed HTTP {p_code}")
+        pair_digits = wait_for(lambda: read_code(before_pair, screenshot()[1]), 15, "pairing screen did not appear")
+        step = "case3_edge_glow_waiting"
+        m3 = "33333333333333333333333333333303"
+        stub("/_stub/send", "POST", {
+            "box": box, "link": link, "secret": secret, "key": link_key, "id": m3, "seq": 3,
+            "body": {"title": "Glow", "message": "Edge only", "look": "ambient-glow", "duration": 60},
+        })
+        wait_for(lambda: any(a.get("state") == "waiting" for a in answers_for(m3)), 12, "m3 waiting answer missing")
+        time.sleep(2.0)
+        require(not any(a.get("state") == "shown" for a in answers_for(m3)),
+                f"edge-glow card was shown while pairing was open: {answers_for(m3)}")
+        step = "case3_finish_pairing"
+        f_code, _ = call("pair/finish", "POST", {"client": "AwayEdge", "code": pair_digits})
+        require(f_code == 200, f"pair/finish failed HTTP {f_code}")
+        # Track the temporary client id for cleanup.
+        for c in request("companion/clients")["clients"]:
+            if c.get("client") == "AwayEdge":
+                edge_client_id = c.get("id")
+        # PairingWindow shows paired banner for 5 s, then removes itself and triggers overlay redraw -> edge glow attaches.
+        step = "case3_edge_glow_shown"
+        wait_for(lambda: any(a.get("state") == "shown" for a in answers_for(m3)), 15,
+                 f"edge-glow card not shown after pairing closed: {answers_for(m3)}")
+        request("cards/clear", "POST", {"all": True})
+
+        # 4. `left` from stub while card is waiting -> screen turns on -> card does NOT come up, and unlink arrives.
+        step = "case4_left"
+        key("SLEEP")
+        wait_for(lambda: not screen_is_on(), 10, "screen did not turn off for case 4")
+        m4 = "44444444444444444444444444444404"
+        stub("/_stub/send", "POST", {
+            "box": box, "link": link, "secret": secret, "key": link_key, "id": m4, "seq": 4,
+            "body": {"title": "Away Four", "message": "Dropped by left", "duration": 30},
+        })
+        wait_for(lambda: any(a.get("state") == "waiting" for a in answers_for(m4)), 12, "m4 waiting answer missing")
+        stub("/_stub/left", "POST", {"box": box, "link": link})
+        wait_for(lambda: any(u.get("link") == link for u in stub("/_stub/status")["unlinks"]), 12, "unlink did not arrive after left")
+        key("WAKEUP")
+        wait_for(screen_is_on, 10, "screen did not wake for case 4")
+        time.sleep(1.5)
+        st4 = request("status")
+        require(st4["cards_visible"] == 0 and st4["cards_queued"] == 0, f"card after left appeared on screen: {st4}")
+        require(not any(a.get("state") == "shown" for a in answers_for(m4)), "card after left was answered shown")
+
+        return "dropped-ack replay showed 1 card, cancel after dropped ack showed 0, edge-glow waited for pairing then showed, left dropped card and sent unlink"
+    except ReadingError as exc:
+        raise ReadingError(f"{step}: {exc}")
+    finally:
+        try:
+            key("WAKEUP")
+        except Exception:
+            pass
+        try:
+            call("companion/away", "POST", {"enabled": False})
+            call("settings", "PUT", {"away": {"server": "https://anywhere.tbrkr.co"}})
+            call("cards/clear", "POST", {"all": True})
+            if edge_client_id:
+                call(f"companion/clients/{edge_client_id}", "DELETE")
+        except Exception:
+            pass
+        bridge_stop.set()
+        try:
+            srv.close()
+        except OSError:
+            pass
+        with bridge_lock:
+            for s in bridge_conns:
+                try:
+                    s.close()
+                except OSError:
+                    pass
+        bridge_thread.join(timeout=2)
+
 failures = []
 def check(k, fn):
     try:
@@ -3753,6 +4195,7 @@ SCENES = [
     ("E13", "E08", chip_hud),
     ("E14", "E08", chip_tooltips),
     ("E15", "E08", chip_motion),
+    ("E34", "E08", reminder),  # Moves the guest clock and sets it back; E09 then clears what Herald stored meanwhile
     ("E09", "E08", fresh_state),
     ("E10", "E09", boot_checks),
     ("E11", "E10", ntfy),
@@ -3761,6 +4204,7 @@ SCENES = [
     ("E31", "E08", addon_free),
     ("E32", "E31", addon_pro),
     ("E33", "E08", play_builtin),  # Installs its own Herald and add-on
+    ("E35", "E08", away),
 ]
 needs = {k: ready for k, ready, _ in SCENES}
 chosen = set()

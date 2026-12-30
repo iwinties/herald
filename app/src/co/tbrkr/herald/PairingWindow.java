@@ -35,7 +35,9 @@ final class PairingWindow {
     private final HandlerThread thread = new HandlerThread("herald-pairing-window");
     private final Handler handler;
     private volatile Panel view;
+    private volatile Runnable onChanged;
     boolean visible() { return view != null; }
+    void setOnChanged(Runnable onChanged) { this.onChanged = onChanged; }
     private static final int BLUE = 0xff3ba3e0;
     private final Runnable clear = this::remove;
 
@@ -257,6 +259,8 @@ final class PairingWindow {
             panel.end = SystemClock.uptimeMillis() + seconds * 1000L;
             panel.run();
             handler.postAtTime(clear, panel.end);
+            Runnable cb = onChanged;
+            if (cb != null) cb.run();
             return true;
         });
         if (!handler.post(task)) return false;
@@ -279,6 +283,8 @@ final class PairingWindow {
             handler.removeCallbacks(view);
             windows.removeViewImmediate(view);
             view = null;
+            Runnable cb = onChanged;
+            if (cb != null) cb.run();
         }
     }
 

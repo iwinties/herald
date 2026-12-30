@@ -23,6 +23,14 @@ class Locked(ValueError):
 
 
 @dataclass(frozen=True, slots=True)
+class Cut:
+    """What a TV's limits left out of one request: `kept` of the `sent` items stayed, the first ones."""
+    kind: str
+    sent: int
+    kept: int
+
+
+@dataclass(frozen=True, slots=True)
 class Limits:
     baseline: str
     status_chips: int
@@ -135,6 +143,32 @@ def check_monitor(request, limits):
         raise Locked("preloading all cameras")
 
 
+def fit_monitor(request, limits):
+    """The monitor these limits allow, and what that left out. A request inside the limits comes back as it is.
+
+    Without rotation the first camera stays, as a single monitor. A wall without timed pages is turned by
+    hand, and one with too many cameras at once shows as many as fit on a page. Preloading every camera has
+    no fallback and stays an error in check_monitor.
+    """
+    request, cuts = dict(request), []
+    if not limits.advertised:
+        return request, cuts
+    mode, count = request.get("mode", "single"), len(request.get("streams", []))
+    if mode == "rotate" and not limits.rotation:
+        request["mode"] = "single"
+        request.pop("interval", None)
+        cuts.append(Cut("rotation", count, 1))
+    if mode == "wall":
+        if "interval" in request and not limits.timed_pages:
+            del request["interval"]
+            cuts.append(Cut("timed_pages", count, count))
+        asked = min(request.get("max", 4), count)
+        if asked > limits.wall_cells:
+            request["max"] = limits.wall_cells
+            cuts.append(Cut("wall_cameras", asked, limits.wall_cells))
+    return request, cuts
+
+
 def shared_chip_budget(status):
     """Before 0.7.4 Android counted all chips against the same twelve slots."""
     if "allowances_v1" in status or status.get("edition") in ("tizen", "webos"):
@@ -151,7 +185,11 @@ def check_look(rows, ident, limits):
         raise ValueError("This TV has no remaining custom Look slots")
 
 
-def check_chip(rows, proposed, limits, *, shared=False):
+def _chip_limit(rows, proposed, limits, shared):
+    """The limit this chip would pass: which count, its cap, and the count it would reach. None when it fits.
+
+    A cap that is the TV's own maximum is no Free limit: that chip has no slot, whatever the license.
+    """
     def counts(items):
         quick = sum(r.get("source") == "quick_controls" for r in items)
         return len(items) if shared else len(items) - quick, quick, sum(r.get("kind") == "control" for r in items)
@@ -168,4 +206,20 @@ def check_chip(rows, proposed, limits, *, shared=False):
             continue
         if (n == 0 and (shared or cap == 12)) or (n > 0 and cap == 10):
             raise ValueError("This TV has no remaining chip slots")
-        raise Locked(f"more than {cap} " + ("Quick Controls" if n else "status chips"))
+        return n, cap, after[n]
+    return None
+
+
+def check_chip(rows, proposed, limits, *, shared=False):
+    over = _chip_limit(rows, proposed, limits, shared)
+    if over:
+        raise Locked(f"more than {over[1]} " + ("Quick Controls" if over[0] else "status chips"))
+
+
+def fit_chip(rows, proposed, limits, *, shared=False):
+    """What a limit leaves out when this chip is one too many: the chips the TV has stay, this one is not added.
+
+    None when the chip fits.
+    """
+    over = _chip_limit(rows, proposed, limits, shared)
+    return Cut("quick_controls" if over[0] else "chips", over[2], over[1]) if over else None

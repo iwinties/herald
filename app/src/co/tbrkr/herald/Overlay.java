@@ -1919,6 +1919,17 @@ final class Overlay implements CardBoard.Display {
                 renderChips(size, chipRows, clock);
                 placeSafely(visible, size);
             }
+            for (java.util.Iterator<CardBoard.Entry> it = visible.iterator(); it.hasNext(); ) {
+                CardBoard.Entry e = it.next();
+                if (cards.mayPresent(e.spec)) continue;
+                it.remove();
+                Window removed = windows.remove(e.spec.id);
+                if (removed != null) {
+                    removed.cancelMotion();
+                    removed.release();
+                    remove(removed);
+                }
+            }
             List<Window> passive = new ArrayList<>();
             List<int[]> faces = new ArrayList<>();
             for (Window w : windows.values()) {
@@ -1926,14 +1937,37 @@ final class Overlay implements CardBoard.Display {
                 passive.add(w);
                 faces.add(bounds(w.nextFrame, w.nextFrame));
             }
-            edgeGlow.prepare(visible, enabled, service.pairingVisible(), size, faces);
+            EdgeGlowOverlay.Result glow = edgeGlow.prepare(visible, enabled, service.pairingVisible(), size, faces);
             ambient.prepare(display, visible, enabled, !chipRows.isEmpty() || clock || !retiring.isEmpty()
                     || !windows.isEmpty(), service.pairingVisible(), edgeGlow.windowAlpha());
             shareOpacity(passive, faces);
             for (CardBoard.Entry e : visible) {
                 Window w = windows.get(e.spec.id);
+                if (w == null || !w.view.edgeGlowOnly || e.spec.showBefore == 0) continue;
+                if (glow.up == e.spec) {
+                    if (!e.attached && cards.comesUp(e, w.view.bound)) cards.attached(e.spec, System.currentTimeMillis());
+                } else if (glow.failed == e.spec) {
+                    w.cancelMotion();
+                    w.release();
+                    remove(w);
+                    windows.remove(e.spec.id);
+                    cards.failed(e.spec);
+                }
+            }
+            for (CardBoard.Entry e : visible) {
+                Window w = windows.get(e.spec.id);
+                if (w == null) continue;
                 if (w.view.edgeGlowOnly) {
-                    if (!e.attached) cards.attached(e.spec, System.currentTimeMillis());
+                    if (e.spec.showBefore == 0 && !e.attached && cards.comesUp(e, w.view.bound)) {
+                        cards.attached(e.spec, System.currentTimeMillis());
+                    }
+                    continue;
+                }
+                if (!cards.comesUp(e, w.view.bound)) {
+                    w.cancelMotion();
+                    w.release();
+                    remove(w);
+                    windows.remove(e.spec.id);
                     continue;
                 }
                 try {
@@ -1944,7 +1978,16 @@ final class Overlay implements CardBoard.Display {
                         w.requestFocus();
                     }
                     if (w.perf != null) w.perf.attach();
-                    if (fresh || !e.attached || e.retryAt > 0) cards.attached(e.spec, System.currentTimeMillis());
+                    if (fresh || !e.attached || e.retryAt > 0) {
+                        if (!cards.comesUp(e, w.view.bound)) {
+                            w.cancelMotion();
+                            w.release();
+                            remove(w);
+                            windows.remove(e.spec.id);
+                            continue;
+                        }
+                        cards.attached(e.spec, System.currentTimeMillis());
+                    }
                     if (w.view.pill || !cards.owns(e.spec) || !"showing".equals(e.state)) continue;
                     if (e.spec.video != null && w.video == null) {
                         MonitorPreload pool = w.preload;

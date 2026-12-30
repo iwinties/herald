@@ -3,11 +3,14 @@ claim_reply:
   description: Before replying on behalf of several TVs, check the first press. Use only with One reply across TVs. Continue only if accepted is true. The doorbell blueprints do this for you.
   fields:
     device_id:
-      name: TV
+      name: TV or phone
+      description: Use device_id from the same card.button event.
       required: true
       selector:
         device:
-          integration: herald
+          filter:
+          - integration: herald
+          - integration: mobile_app
     id:
       name: Card or monitor ID
       required: true
@@ -30,11 +33,14 @@ confirm_button:
   description: Show a check after the steps for a kept TV button. Use the device and receipt from the same Herald event within 15 seconds.
   fields:
     device_id:
-      name: TV
+      name: TV or phone
+      description: Use device_id from the same card.button event.
       required: true
       selector:
         device:
-          integration: herald
+          filter:
+          - integration: herald
+          - integration: mobile_app
     receipt:
       name: Button receipt
       description: Use button_receipt from the card.button event.
@@ -174,7 +180,7 @@ show_card:
         text: {}
     id:
       name: Card ID
-      description: Reuse this ID to update or clear the card. A camera toggle needs its own ID.
+      description: Reuse this ID to update, toggle or clear the card. A toggle needs its own ID.
       selector:
         text: {}
     media_content:
@@ -209,7 +215,7 @@ show_card:
             object: {}
         camera_toggle:
           name: Toggle this camera
-          description: Select one TV and a dedicated card ID. Call again to close just this view.
+          description: Camera-only alias for toggle. Select one TV and a dedicated card ID. Call again to close just this view.
           selector:
             boolean: {}
         webos_playback:
@@ -232,7 +238,24 @@ show_card:
             object: {}
         first_reply: &herald_first_reply
           name: One reply across TVs (Pro)
-          description: Select at least two Herald Pro TVs (Android/Fire TV 0.8.0+, Samsung Tizen 0.3+, or LG webOS 0.1+). Use a dedicated ID and Camera controls. Your automation must claim the first reply before acting and confirm it afterward. The view closes after a reply or 90 seconds at most.
+          description: Select at least two Herald Pro TVs (Android/Fire TV 0.8.0+, Samsung Tizen 0.3+, or LG webOS 0.1+), or one and a phone below. Use a dedicated ID and Camera controls. Your automation must claim the first reply before acting and confirm it afterward. The view closes after a reply or 90 seconds at most.
+          selector:
+            boolean: {}
+        reply_phones: &herald_reply_phones
+          name: Phones that can answer (Pro)
+          description: Needs One reply across TVs. These phones ring through the Home Assistant app and show the camera and your replies. An Android phone has room for the first three.
+          selector:
+            device:
+              integration: mobile_app
+              multiple: true
+        phone_message: &herald_phone_message
+          name: Message on the phones
+          description: Leave empty for “Someone is at the door.”
+          selector:
+            text: {}
+        phone_unlock: &herald_phone_unlock
+          name: Unlock the phone to answer
+          description: Off lets you reply from the lock screen. On needs an iPhone or Android 12 or later.
           selector:
             boolean: {}
         camera_navigation_first: &herald_camera_navigation_first
@@ -698,6 +721,10 @@ show_card:
         turn_off_after:
           name: Turn the TV off afterwards
           description: Needs Turn the TV on and a card that closes by itself. The TV turns off only if this action turned it on and nobody used it since. If Herald can’t be sure, the TV stays on. Android TVs need the Remote shortcut edition and ADB, set up under TV app updates. On Samsung and LG, Herald can’t see every press of the TV’s remote. LG turns off only from its Home screen, and Samsung stays on.
+          selector: {boolean: {}}
+        toggle:
+          name: Toggle this card
+          description: Select one TV and a dedicated card ID. Call again to close just this card.
           selector: {boolean: {}}
         category:
           name: Category
@@ -1963,6 +1990,9 @@ show_monitor:
       fields:
         camera_controls: *herald_camera_controls
         first_reply: *herald_first_reply
+        reply_phones: *herald_reply_phones
+        phone_message: *herald_phone_message
+        phone_unlock: *herald_phone_unlock
         camera_navigation_first: *herald_camera_navigation_first
         buttons:
           name: Buttons
@@ -2003,6 +2033,23 @@ show_monitor:
               - reminder
               - system
               custom_value: true
+
+move_camera:
+  name: Move camera to another TV
+  description: With Herald Pro, show the camera that is open on one TV on another TV and close it on the first one. It works for a camera that Home Assistant opened. The other TV gets Expand and Dismiss, without the replies. If it is off, Herald turns it on where Home Assistant can.
+  fields:
+    device_id:
+      name: From
+      required: true
+      selector:
+        device:
+          integration: herald
+    to_device_id:
+      name: To
+      required: true
+      selector:
+        device:
+          integration: herald
 
 focus_monitor:
   name: Focus camera monitor

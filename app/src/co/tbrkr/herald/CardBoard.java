@@ -14,6 +14,12 @@ final class CardBoard {
     static final long MAX_AUDIO_HOLD_MS = 65000L;
     static final long AUDIO_HOLD_GRACE_MS = 3000L;
 
+    interface Away {
+        boolean active(String cardId);
+        void shown(String cardId);
+        void ended(String cardId, String reason, String button);
+    }
+
     interface Display {
         void changed();
         void loadImage(CardSpec spec);
@@ -162,6 +168,8 @@ final class CardBoard {
     private ViewingPolicy viewing;
     private CameraTours tours;
     private Auth clients;
+    private Away away;
+    synchronized void setAway(Away away) { this.away = away; }
     private String activeMode = "normal";
     private boolean activeDnd;
     private boolean modeChoices, tourChoices, suppressingTourFinish;
@@ -230,6 +238,7 @@ final class CardBoard {
                         "size", "small", "placement", "top_right")), settings, spec.phoneReply);
         copy.redacted = true;
         copy.owner = spec.owner;
+        copy.showBefore = spec.showBefore;
         return copy;
     }
 
@@ -772,6 +781,9 @@ final class CardBoard {
         if (tours != null && !suppressingTourFinish && e.monitor != null && e.monitor.isTour()) {
             tours.onTourCardFinished(e.spec.id, reason);
         }
+        if (e.spec.showBefore > 0 && away != null) {
+            away.ended(e.spec.id, reason, "button".equals(reason) ? e.button : null);
+        }
         event(e, state, Json.fields("reason", reason));
         changed();
     }
@@ -807,6 +819,37 @@ final class CardBoard {
     synchronized boolean owns(CardSpec spec) {
         Entry e = active.get(spec.id);
         return e != null && e.spec == spec;
+    }
+
+    /** True when the entry is still active, showing, and bound to the exact spec built for its window. */
+    synchronized boolean comesUp(Entry e, CardSpec spec) {
+        return e != null && spec != null && e.spec == spec
+                && active.get(spec.id) == e && "showing".equals(e.state);
+    }
+
+    /** Final pre-presentation check for unattached away cards (expiry, link/pairing still active, board holds). */
+    synchronized boolean mayPresent(CardSpec spec) {
+        if (spec == null || spec.showBefore == 0) return true;
+        Entry e = active.get(spec.id);
+        if (e == null || e.spec != spec) return false;
+        if (e.attached) return true;
+        if (!"showing".equals(e.state)) return false;
+        if (expiredHold(e)) {
+            promote();
+            reconcileHud();
+            return false;
+        }
+        return owns(spec) && "showing".equals(e.state);
+    }
+
+    /** Drops an away card from the board; used for cancels, expired waits, ended plans, and ended links. */
+    synchronized void dropAway(String id, boolean evenIfShown) {
+        Entry e = active.get(id);
+        if (e == null || e.spec.showBefore == 0) return;
+        if (!evenIfShown && e.attached) return;
+        finish(e, "ended", "cleared");
+        promote();
+        reconcileHud();
     }
 
     static final class Transition {
@@ -1092,7 +1135,7 @@ final class CardBoard {
         e.reason = null;
         e.retryAt = 0;
         if (e.waitUntil > 0 || e.spaceUntil > 0) {
-            if (expiredHold(e)) return;
+            if (spec.showBefore == 0 && expiredHold(e)) return;
             e.spaceUntil = 0;
             e.waitUntil = 0;
             if (!spec.sticky()) e.deadline = clock.getAsLong() + duration(e);
@@ -1101,8 +1144,11 @@ final class CardBoard {
                 int cap = override instanceof Integer ? (int)override : setting("sticky_cap");
                 if (cap > 0) e.deadline = clock.getAsLong() + cap * 1000L;
             }
+        } else if (spec.showBefore > 0 && !spec.sticky()) {
+            e.deadline = clock.getAsLong() + duration(e);
         }
         e.attached = true;
+        if (spec.showBefore > 0 && away != null) away.shown(spec.id);
         if (!guest() && ShowcasePolicy.realCard(spec.id)) display.realCardRendered();
         changed();
         long ms = Math.max(0, addedAt - e.accepted);
@@ -2059,7 +2105,7 @@ final class CardBoard {
                     if ("showing".equals(e.state)) withdraw(e);
                     continue;
                 }
-                if (!e.spec.sticky()) finish(e, "ended", "expired");
+                if (!e.spec.sticky()) finish(e, "ended", e.spec.showBefore > 0 ? "screen_off" : "expired");
                 else {
                     e.state = "waiting";
                     if (cameraOrder == e.order) camera.put("state", "waiting");
@@ -2082,6 +2128,17 @@ final class CardBoard {
     }
 
     private boolean expiredHold(Entry e) {
+        if (e.spec.showBefore > 0 && !e.attached) {
+            if (clock.getAsLong() / 1000L >= e.spec.showBefore) {
+                finish(e, "skipped", "message_expired");
+                return true;
+            }
+            if ((away != null && !away.active(e.spec.id))
+                    || (clients != null && !e.spec.owner.isEmpty() && !ownerActive(e.spec.owner))) {
+                finish(e, "skipped", "owner_removed");
+                return true;
+            }
+        }
         if (e.waitUntil == 0 && e.spaceUntil == 0) return false;
         String reason = e.waitUntil > 0 && viewing.elapsed() >= e.waitUntil ? "wait_expired"
                 : e.spaceUntil > 0 && viewing.elapsed() >= e.spaceUntil ? (e.reason == null ? "wait_expired" : e.reason)

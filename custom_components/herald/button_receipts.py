@@ -61,11 +61,12 @@ class ButtonReceipts:
 
 def register(hass):
     async def confirm(call):
+        # A shared reply can come from a phone, which is no Herald TV.
+        if await hass.data[DOMAIN]["shared_replies"].confirm(call.data):
+            return
         # Never use ordinary all-TV targeting, even when the source TV has unloaded.
         box = hass.data[DOMAIN]["boxes"].get(call.data["device_id"])
         if box is None:
-            return
-        if await hass.data[DOMAIN]["shared_replies"].confirm(call.data):
             return
         receipt = call.data["receipt"]
         remaining = box.button_receipts.take(receipt)

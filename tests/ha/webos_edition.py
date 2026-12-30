@@ -958,11 +958,12 @@ def test_webos_edition():
                 )
                 assert free_ok[box.device_id]["ok"] is True, free_ok
                 assert "push" in east.seen("POST", "cards")[-1]["video"]
-                free_locked = await action(
+                # Over the Free button limit the card is cut, not refused (free_limits.py). Protect still applies.
+                free_cut = await action(
                     hass,
                     "show_card",
                     device_id=box.device_id,
-                    id="wp-free-locked",
+                    id="wp-free-cut",
                     webos_playback="protect",
                     video={"camera": cam_front},
                     buttons=[
@@ -970,8 +971,10 @@ def test_webos_edition():
                         for i in range(3)
                     ],
                 )
-                assert free_locked[box.device_id]["ok"] is False
-                assert free_locked[box.device_id]["status"] == 402, free_locked
+                assert free_cut[box.device_id]["ok"] is True, free_cut
+                assert free_cut[box.device_id]["trimmed"] == [{"kind": "buttons", "left_out": 1}], free_cut
+                sent = east.seen("POST", "cards")[-1]
+                assert [button["id"] for button in sent["buttons"]] == ["b0", "b1"] and "push" in sent["video"], sent
         finally:
             east.flags.pop("allowances_v1", None)
             east.flags.update(saved_pro_flags)

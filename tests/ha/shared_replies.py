@@ -73,6 +73,7 @@ async def exercise(hass, a, b, root):
     await refused(dict(data, device_id=[x.device_id, x.device_id]))
     await refused(dict(data, camera_controls=[]))
     await refused(dict(data, camera_toggle=True))
+    await refused(dict(data, toggle=True))
     for key in ("pro", "shared_replies_v1", "button_receipts_v1"):
         with patch.dict(y.data, {key: False}):
             await refused(data)

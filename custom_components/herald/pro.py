@@ -647,7 +647,7 @@ async def async_sync_license_to_all_boxes(hass, token: str, *, skip_device_id: s
         if not await _async_box_needs_license(box, claims):
             continue
         # "Remove stored household license" or per-TV opt-out can arrive while the destination GET was awaited.
-        if await _async_household_token(hass) != token.strip():
+        if await async_household_token(hass) != token.strip():
             return pushed
         if _is_device_opted_out(hass, dev_id) or box.data.get("pro_deactivated") is True:
             continue
@@ -656,7 +656,7 @@ async def async_sync_license_to_all_boxes(hass, token: str, *, skip_device_id: s
     return pushed
 
 
-async def _async_household_token(hass) -> str | None:
+async def async_household_token(hass) -> str | None:
     """The household license as it is now. "Remove stored household license" can happen during any TV request."""
     token = await async_stored_token(hass)
     if token is None or (hass.data.get(DOMAIN) or {}).get("pro_household_opt_out"):
@@ -684,7 +684,7 @@ async def async_reconcile_box(hass, box) -> bool:
             needs = await _async_box_needs_license(box, verify_license_token(saved))
             if not needs:
                 return needs is None
-            if await _async_household_token(hass) != saved:
+            if await async_household_token(hass) != saved:
                 return False
             if _is_device_opted_out(hass, box.device_id) or box.data.get("pro_deactivated") is True:
                 return False
@@ -704,7 +704,7 @@ async def async_reconcile_box(hass, box) -> bool:
             if isinstance(tok, str) and verify_license_token(tok) is not None:
                 # A save after "Remove stored household license" during the export is refused, and nothing is sent.
                 if await async_save_stored_token(hass, tok, clear_opt_outs=False, automatic=True):
-                    saved = await _async_household_token(hass)
+                    saved = await async_household_token(hass)
                     if saved is not None:
                         await async_sync_license_to_all_boxes(
                             hass, saved, skip_device_id=box.device_id if saved == tok.strip() else None
@@ -723,24 +723,24 @@ async def async_reconcile_box(hass, box) -> bool:
                 tok = exported.get("token") if isinstance(exported, dict) else None
                 claims = verify_license_token(tok) if isinstance(tok, str) else None
                 if claims is not None and _strictly_better(claims, saved_claims):
-                    if await _async_household_token(hass) is None:
+                    if await async_household_token(hass) is None:
                         return False
                     await async_save_stored_token(hass, tok, clear_opt_outs=False, automatic=True)
                     # Removing the household license while the export was in flight stops here.
-                    saved = await _async_household_token(hass)
+                    saved = await async_household_token(hass)
                     if saved is None:
                         return False
                     await async_sync_license_to_all_boxes(hass, saved, skip_device_id=box.device_id)
                     return False
-            if await _async_household_token(hass) != saved:
+            if await async_household_token(hass) != saved:
                 return False
             # A TV that still has Pro can be on an older subscription or a license without Companion Pro.
             res = "ok"
             if await _async_box_needs_license(box, saved_claims, reported):
-                if await _async_household_token(hass) != saved:
+                if await async_household_token(hass) != saved:
                     return False
                 res = await async_push_license(box, saved)
-            if await _async_household_token(hass) != saved:
+            if await async_household_token(hass) != saved:
                 return res == "unreachable"
             await async_sync_license_to_all_boxes(hass, saved, skip_device_id=box.device_id)
             return res == "unreachable"
@@ -786,7 +786,7 @@ async def async_on_license_changed(hass, box, event: dict) -> None:
                 if not removed and isinstance(tok, str) and verify_license_token(tok) is not None:
                     await async_save_stored_token(hass, tok, clear_opt_outs=False, automatic=True)
                     # When the household already has a better license, this TV needs that one too.
-                    saved = await _async_household_token(hass)
+                    saved = await async_household_token(hass)
                     if saved is not None:
                         await async_sync_license_to_all_boxes(
                             hass, saved, skip_device_id=box.device_id if saved == tok.strip() else None

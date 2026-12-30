@@ -1,5 +1,13 @@
 {
   "title": "Herald",
+  "selector": {
+    "adb_connection_mode": {
+      "options": {
+        "classic": "Débogage réseau classique (port TCP 5555)",
+        "wireless": "Débogage sans fil (Android 11+, code d’association et TLS)"
+      }
+    }
+  },
   "entity": {
     "number": {
       "announcement_volume": {
@@ -200,9 +208,25 @@
           "name": "Éteindre la télé ensuite",
           "description": "Nécessite Allumer la télé et une carte qui se ferme seule. La télé ne s’éteint que si cette action l’a allumée et que personne ne l’a utilisée depuis. Si Herald n’en est pas sûr, elle reste allumée. Les télés Android ont besoin de l’édition Remote shortcut et d’ADB, à configurer dans les mises à jour de l’appli TV. Sur Samsung et LG, Herald ne voit pas chaque appui sur la télécommande. LG ne s’éteint que depuis son écran d’accueil et Samsung reste allumée."
         },
+        "reply_phones": {
+          "name": "Téléphones qui peuvent répondre (Pro)",
+          "description": "Nécessite One reply across TVs. Ces téléphones sonnent avec l’appli Home Assistant et montrent la caméra et vos réponses. Un téléphone Android affiche les trois premières."
+        },
+        "phone_message": {
+          "name": "Message sur les téléphones",
+          "description": "Laissez vide pour « Quelqu’un est à la porte. »"
+        },
+        "phone_unlock": {
+          "name": "Déverrouiller le téléphone pour répondre",
+          "description": "Désactivé, vous répondez depuis l’écran verrouillé. Activé, il faut un iPhone ou Android 12 ou plus récent."
+        },
         "webos_playback": {
           "name": "Mode de lecture webOS",
           "description": "Remplace la préférence de lecture enregistrée uniquement sur les télés LG webOS. Ignoré sur les autres télés."
+        },
+        "toggle": {
+          "name": "Afficher ou masquer cette carte",
+          "description": "Choisissez un téléviseur et un identifiant dédié. Relancez l’action pour fermer uniquement cette carte."
         }
       }
     },
@@ -309,6 +333,10 @@
     }
   },
   "common": {
+    "phone_someone": "Quelqu’un est à la porte.",
+    "phone_answered": "Réponse de {name} : {reply}",
+    "phone_unconfirmed": "Réponse de {name} : {reply}. Home Assistant ne l’a pas confirmée.",
+    "phone_unanswered": "Personne n’a répondu.",
     "pro_all": "Herald Pro est actif sur toutes les télés compatibles ({count}).",
     "pro_some": "Herald Pro est actif sur {count} des {total} télés compatibles.",
     "pro_free": "Toutes les télés compatibles utilisent la version gratuite ({total}).",
@@ -316,7 +344,7 @@
     "pro_saved": "Licence du foyer enregistrée. Elle sera synchronisée dès que vous associerez une télé.",
     "pro_empty": "Aucune télé associée pour le moment.",
     "pro_play": "Sur votre télé, ouvrez Herald et sélectionnez Herald Pro pour acheter ou restaurer l’achat via Google Play. Home Assistant partage la licence hors ligne de votre foyer avec les télés associées.",
-    "pro_purchase": "[Acheter Herald Supporter (19,99 $ US, Herald Complete sur mobile inclus) ou TV Pro (5,99 $ US) en un seul paiement]({url})",
+    "pro_purchase": "[Acheter Herald Supporter (Herald Complete sur mobile inclus) ou TV Pro en un seul paiement]({url})",
     "pro_web": "{purchase}, puis collez ci-dessous la licence du foyer (HRLD1). Avec la version GitHub, vous pouvez aussi choisir « Herald Pro → Activer par téléphone » sur la télé. Home Assistant partage la licence avec les télés associées. Elle fonctionne hors ligne.",
     "pro_import_play": "Activez Herald Pro sur la télé, puis choisissez **Revérifier cette télé**.",
     "pro_import_web": "{purchase}, puis choisissez **Herald Pro** ci-dessous pour coller la licence du foyer (HRLD1).",
@@ -858,13 +886,20 @@
           "adb_update_enabled": "Autoriser Home Assistant à mettre à jour ce téléviseur via ADB",
           "adb_auto_update_enabled": "Mettre Herald à jour chaque jour, préversions comprises",
           "adb_restart_enabled": "Redémarrer Herald via ADB s’il ne répond plus",
+          "adb_connection_mode": "Mode de connexion ADB",
           "adb_port": "Port TCP ADB",
+          "adb_tls_port": "Port de débogage sans fil (facultatif)",
+          "adb_pair_wireless": "Associer avec un code de débogage sans fil à 6 chiffres",
           "adb_edition": "Édition de l’APK pour les installations manuelles",
           "adb_key_path": "Chemin de la clé privée ADB (laisser vide pour créer /config/.storage/herald_adbkey)"
         },
         "data_description": {
           "adb_auto_update_enabled": "Nécessite les mises à jour via ADB. Home Assistant vérifie les versions officielles sur GitHub et conserve l’édition installée. Une mise à jour peut redémarrer Herald. Désactivez cette option pour les mises à jour manuelles uniquement.",
-          "adb_restart_enabled": "Nécessite les mises à jour ADB. Après 2 minutes sans réponse, Home Assistant demande à Herald de redémarrer, au maximum une fois toutes les 15 minutes."
+          "adb_restart_enabled": "Nécessite les mises à jour ADB. Après 2 minutes sans réponse, Home Assistant demande à Herald de redémarrer, au maximum une fois toutes les 15 minutes.",
+          "adb_connection_mode": "Utilisez le débogage réseau classique pour le port 5555, ou le débogage sans fil pour les téléviseurs Android 11+ en Wi-Fi qui n’offrent qu’un code d’association et un port dynamique. Indisponible en Ethernet ; Android peut le désactiver après un redémarrage du téléviseur ou un changement de Wi-Fi.",
+          "adb_port": "Utilisé uniquement avec le débogage réseau classique (généralement 5555). Ignoré en mode Débogage sans fil.",
+          "adb_tls_port": "Laissez vide pour trouver automatiquement le port de débogage sans fil via mDNS. Indiquez le port affiché sur le téléviseur si Home Assistant ne reçoit pas mDNS (par exemple dans un conteneur sans réseau hôte ou sur un autre sous-réseau).",
+          "adb_pair_wireless": "Activez cette option pour associer ou réassocier ce téléviseur avec un code de débogage sans fil à 6 chiffres."
         }
       },
       "adb_recovery": {
@@ -873,12 +908,45 @@
         "description": "Android peut désactiver les touches de la télécommande de Herald après une mise à jour. Cette option permet à la réparation du raccourci de les réactiver par ADB local. Home Assistant n’installe ni ne met à jour d’applis sur cette télé. Google Play met Herald à jour.\n\nEmpreinte de la clé ADB (MD5) · {fingerprint}",
         "data": {
           "adb_recovery_enabled": "Autoriser Home Assistant à réactiver le raccourci via ADB",
+          "adb_connection_mode": "Mode de connexion ADB",
           "adb_port": "Port TCP ADB",
+          "adb_tls_port": "Port de débogage sans fil (facultatif)",
+          "adb_pair_wireless": "Associer avec un code de débogage sans fil à 6 chiffres",
           "adb_key_path": "Chemin de la clé privée ADB (laisser vide pour créer /config/.storage/herald_adbkey)"
         },
         "data_description": {
-          "adb_recovery_enabled": "Activez d’abord le débogage réseau sur la télé. Home Assistant n’utilise ADB que pendant la réparation."
+          "adb_recovery_enabled": "Activez d’abord le débogage réseau ou le débogage sans fil sur le téléviseur. Home Assistant n’utilise ADB que lorsque vous lancez la réparation.",
+          "adb_connection_mode": "Utilisez le débogage réseau classique pour le port 5555, ou le débogage sans fil sur les téléviseurs Android 11+ en Wi-Fi. Indisponible en Ethernet ; Android peut le désactiver après un redémarrage du téléviseur ou un changement de Wi-Fi.",
+          "adb_port": "Utilisé uniquement avec le débogage réseau classique (généralement 5555). Ignoré en mode Débogage sans fil.",
+          "adb_tls_port": "Laissez vide pour détecter automatiquement le port de débogage sans fil via mDNS, ou saisissez le port affiché sur le téléviseur si mDNS ne l’atteint pas.",
+          "adb_pair_wireless": "Activez cette option pour associer ou réassocier ce téléviseur avec un code de débogage sans fil à 6 chiffres."
         }
+      },
+      "adb_pair": {
+        "title": "Associer le débogage sans fil (ADB)",
+        "description": "Sur le téléviseur ({host}), connectez-le au Wi-Fi et ouvrez Paramètres → Système → Options pour les développeurs → Débogage sans fil → Associer un appareil avec un code d’association. Saisissez le port d’association et le code à 6 chiffres affichés ; le code est utilisé une fois et n’est jamais enregistré. Android révoque les clés ADB inutilisées après 7 jours sauf si vous activez « Désactiver le délai d’expiration de l’autorisation ADB » dans les Options pour les développeurs, et peut désactiver le débogage sans fil après un redémarrage ou un changement de Wi-Fi (avec un nouveau port à la réactivation).",
+        "data": {
+          "pairing_port": "Port d’association",
+          "pairing_code": "Code d’association à 6 chiffres",
+          "adb_tls_port": "Port de connexion (facultatif)"
+        },
+        "data_description": {
+          "pairing_port": "Le port indiqué à côté de l’adresse IP dans « Associer un appareil avec un code d’association » sur le téléviseur.",
+          "pairing_code": "Le code d’association Wi-Fi à 6 chiffres affiché sur le téléviseur. Utilisé une fois et jamais stocké.",
+          "adb_tls_port": "Laissez vide pour trouver automatiquement le port via mDNS. Si mDNS n’atteint pas le téléviseur, indiquez le port affiché sous « Adresse IP et port » sur l’écran principal de Débogage sans fil."
+        },
+        "submit": "Associer et connecter"
+      },
+      "adb_wireless_port": {
+        "title": "Port de débogage sans fil (ADB)",
+        "description": "L’association avec {host} a réussi ; il est inutile de saisir un nouveau code. Home Assistant n’a pas pu se connecter via la découverte mDNS automatique. Vérifiez que le débogage sans fil est activé puis indiquez le port affiché sous « Adresse IP et port » (ou laissez vide pour réessayer mDNS).",
+        "data": {
+          "adb_tls_port": "Port de débogage sans fil (facultatif)"
+        },
+        "data_description": {
+          "adb_tls_port": "Le port affiché sous « Adresse IP et port » dans l’écran Débogage sans fil du téléviseur, ou vide pour mDNS automatique."
+        },
+        "submit": "Connecter"
       },
       "pro": {
         "title": "Herald Pro",
@@ -1398,18 +1466,36 @@
       },
       "adb_remote": {
         "title": "Touches de la télécommande (ADB)",
-        "description": "À utiliser sur un réseau de confiance uniquement. ADB donne accès au shell et peut transmettre des données en clair. Chaque touche détectée reçoit une entité d’événement pour vos automatisations. Avec Herald Pro, elle peut aussi activer une tuile Quick Controls ou lancer une action dans **Actions des touches**. Android continue d’exécuter l’action habituelle de chaque touche. Désactivez cette option pour arrêter.\n\nADB · MD5 · {fingerprint}",
+        "description": "À utiliser uniquement sur un réseau de confiance. ADB accorde un accès shell ; le débogage réseau classique n’est pas chiffré, tandis que le débogage sans fil utilise TLS. Chaque bouton détecté crée une entité d’événement pour vos automatisations. Avec Herald Pro, **Actions de bouton** peut aussi activer une tuile de Contrôles rapides ou lancer une action. Android exécute toujours l’action normale de chaque bouton. Désactivez pour arrêter.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Autoriser la détection des touches via ADB",
-          "port": "Port TCP ADB"
+          "adb_connection_mode": "Mode de connexion ADB",
+          "port": "Port TCP ADB",
+          "adb_tls_port": "Port de débogage sans fil (facultatif)",
+          "adb_pair_wireless": "Associer avec un code de débogage sans fil à 6 chiffres"
+        },
+        "data_description": {
+          "adb_connection_mode": "Utilisez le débogage réseau classique pour le port 5555, ou le débogage sans fil sur les téléviseurs Android 11+ en Wi-Fi. Indisponible en Ethernet ; Android peut le désactiver après un redémarrage du téléviseur ou un changement de Wi-Fi.",
+          "port": "Utilisé uniquement avec le débogage réseau classique (généralement 5555). Ignoré en mode Débogage sans fil.",
+          "adb_tls_port": "Laissez vide pour détecter automatiquement le port de débogage sans fil via mDNS, ou saisissez le port affiché sur le téléviseur si mDNS ne l’atteint pas.",
+          "adb_pair_wireless": "Activez cette option pour associer ou réassocier ce téléviseur avec un code de débogage sans fil à 6 chiffres."
         }
       },
       "adb_remote_setup": {
         "title": "Touches de la télécommande (ADB)",
-        "description": "À utiliser sur un réseau de confiance uniquement. ADB donne accès au shell et peut transmettre des données en clair. Chaque touche détectée reçoit une entité d’événement pour vos automatisations. Avec Herald Pro, elle peut aussi activer une tuile Quick Controls ou lancer une action dans **Actions des touches**. Android continue d’exécuter l’action habituelle de chaque touche. Désactivez cette option pour arrêter.\n\nADB · MD5 · {fingerprint}",
+        "description": "À utiliser uniquement sur un réseau de confiance. ADB accorde un accès shell ; le débogage réseau classique n’est pas chiffré, tandis que le débogage sans fil utilise TLS. Chaque bouton détecté crée une entité d’événement pour vos automatisations. Avec Herald Pro, **Actions de bouton** peut aussi activer une tuile de Contrôles rapides ou lancer une action. Android exécute toujours l’action normale de chaque bouton. Désactivez pour arrêter.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Autoriser la détection des touches via ADB",
-          "port": "Port TCP ADB"
+          "adb_connection_mode": "Mode de connexion ADB",
+          "port": "Port TCP ADB",
+          "adb_tls_port": "Port de débogage sans fil (facultatif)",
+          "adb_pair_wireless": "Associer avec un code de débogage sans fil à 6 chiffres"
+        },
+        "data_description": {
+          "adb_connection_mode": "Utilisez le débogage réseau classique pour le port 5555, ou le débogage sans fil sur les téléviseurs Android 11+ en Wi-Fi. Indisponible en Ethernet ; Android peut le désactiver après un redémarrage du téléviseur ou un changement de Wi-Fi.",
+          "port": "Utilisé uniquement avec le débogage réseau classique (généralement 5555). Ignoré en mode Débogage sans fil.",
+          "adb_tls_port": "Laissez vide pour détecter automatiquement le port de débogage sans fil via mDNS, ou saisissez le port affiché sur le téléviseur si mDNS ne l’atteint pas.",
+          "adb_pair_wireless": "Activez cette option pour associer ou réassocier ce téléviseur avec un code de débogage sans fil à 6 chiffres."
         }
       },
       "adb_remote_menu": {
@@ -1537,8 +1623,13 @@
       "cannot_connect": "Impossible de joindre herald.tbrkr.co. Vérifiez la connexion Internet ou collez un jeton hors ligne HRLD1.",
       "storage_failed": "Home Assistant n’a pas pu enregistrer la licence du foyer. Réessayez.",
       "invalid_overrides": "Clé inconnue. Consultez les clés acceptées dans la description du champ.",
-      "adb_auth_required": "Comparez l’empreinte MD5 ci-dessus à celle de « Autoriser le débogage USB ? » sur la télé. Si elles sont identiques, autorisez et validez de nouveau.",
-      "adb_connect_failed": "Connexion ADB impossible. Vérifiez que le débogage réseau est actif et que le port TCP correspond à celui de la télé.",
+      "adb_auth_required": "Le téléviseur n’a pas autorisé la clé ADB de Home Assistant. En débogage classique, comparez l’empreinte MD5 indiquée dans les paramètres ADB avec « Autoriser le débogage USB ? » et choisissez Autoriser. En débogage sans fil, réassociez avec un nouveau code à 6 chiffres (Android révoque aussi les clés ADB inutilisées après 7 jours sauf si « Désactiver le délai d’expiration de l’autorisation ADB » est activé).",
+      "adb_enable_first": "Activez d’abord l’option ADB ci-dessus avant d’associer le débogage sans fil.",
+      "adb_connect_failed": "Impossible de se connecter via ADB. Vérifiez que le débogage est activé sur le téléviseur et que le mode de connexion et le port correspondent.",
+      "adb_pair_invalid_code": "Saisissez le code d’association à 6 chiffres affiché sur le téléviseur.",
+      "adb_pair_failed": "L’association de débogage sans fil a été refusée par le téléviseur. Gardez l’écran d’association ouvert, vérifiez le code à 6 chiffres et le port d’association, puis réessayez.",
+      "adb_wireless_not_found": "Impossible de trouver le débogage sans fil de ce téléviseur via mDNS. Vérifiez qu’il est activé (Android peut le désactiver après un redémarrage ou un changement de Wi-Fi), ou saisissez le port actuel manuellement.",
+      "invalid_port": "Saisissez un numéro de port entre 1 et 65535, ou laissez le champ vide pour la découverte mDNS automatique.",
       "invalid_adb_key": "Vérifiez le chemin de la clé ADB. Il doit pointer vers une clé privée RSA lisible.",
       "edition_unknown": "La télé n’a pas indiqué son édition. Choisissez Standard ou Remote shortcut pour la mise à jour.",
       "unsupported_edition": "Mettez à jour l’édition Google Play via Google Play. Les mises à jour ADB sont indisponibles.",
@@ -1762,15 +1853,28 @@
           "init": {
             "title": "Reconnecter ADB sur {name} ?",
             "description": "Pour redémarrer Herald ou réparer les autorisations sur {name}, Home Assistant a besoin d’ADB. Dans les options développeur de la télé, activez le débogage réseau ou ADB et validez ici. Si une demande de débogage USB apparaît, vérifiez-la, choisissez « Toujours autoriser depuis cet ordinateur », autorisez et validez de nouveau."
+          },
+          "wireless": {
+            "title": "Reconnecter le débogage sans fil sur {name}",
+            "description": "Home Assistant ne peut pas joindre le débogage sans fil sur {name}. Le débogage sans fil nécessite le Wi-Fi ; Android peut le désactiver après un redémarrage du téléviseur ou un changement de Wi-Fi et attribue un nouveau port à la réactivation. Sur le téléviseur, ouvrez les Options pour les développeurs, activez Débogage sans fil puis validez ici. Laissez le port vide pour mDNS automatique ou indiquez le port actuel affiché sur le téléviseur si mDNS ne l’atteint pas. Si le téléviseur ne fait plus confiance à cette clé (par exemple après 7 jours sans utilisation), réassociez-la dans Configurer → Paramètres du téléviseur.",
+            "data": {
+              "adb_tls_port": "Port de débogage sans fil (facultatif)"
+            },
+            "data_description": {
+              "adb_tls_port": "Laissez vide pour mDNS automatique ou indiquez le port affiché sous « Adresse IP et port » sur le téléviseur."
+            }
           }
         },
         "error": {
-          "cannot_connect": "ADB inaccessible sur la télé. Vérifiez le débogage réseau.",
-          "auth_required": "La télé n’a pas autorisé la clé ADB de Home Assistant. Vérifiez la demande de débogage USB, choisissez « Toujours autoriser », autorisez et validez à nouveau."
+          "cannot_connect": "Impossible de joindre ADB sur le téléviseur. Vérifiez que le débogage est activé et que le port correspond.",
+          "auth_required": "Le téléviseur n’a pas autorisé la clé ADB de Home Assistant. En débogage classique, acceptez « Autoriser le débogage USB ? » sur le téléviseur puis renvoyez. En débogage sans fil, réassociez-la dans Configurer → Paramètres du téléviseur.",
+          "wireless_not_found": "Débogage sans fil introuvable via mDNS. Vérifiez qu’il est activé ou saisissez le port actuel affiché sur le téléviseur.",
+          "invalid_port": "Saisissez un numéro de port entre 1 et 65535, ou laissez vide pour mDNS automatique."
         },
         "abort": {
           "unknown_entry": "Cette télé n’est plus configurée dans Home Assistant.",
-          "unsupported_edition": "Cette télé n’utilise pas les réparations ADB Android."
+          "unsupported_edition": "Cette télé n’utilise pas les réparations ADB Android.",
+          "settings_changed": "Les paramètres ADB de cette télé ont changé pendant le test de connexion ; rien n’a été enregistré. Rouvrez la réparation ou vérifiez Configurer → Paramètres du téléviseur."
         }
       }
     },
@@ -1812,6 +1916,102 @@
     "camera_failed": {
       "title": "Lecture de {camera} impossible sur les télés Herald",
       "description": "Échecs de lecture consécutifs de {camera} sur les télés Herald · {count}. Consultez le diagnostic du téléviseur pour la dernière tentative. L’avertissement disparaît dès que la lecture fonctionne."
-    }
+    },
+      "free_limit_buttons": {
+        "title": "Herald a retiré des boutons d’une carte sur {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald a retiré des boutons d’une carte sur {name}",
+              "description": "{action} a envoyé {sent} boutons. Herald Free en affiche {kept} sur ce téléviseur, la carte est donc apparue avec les {kept} premiers. Raccourcissez la carte ou activez Herald Pro dans Configurer.",
+              "submit": "J’ai modifié l’automatisation"
+            }
+          }
+        }
+      },
+      "free_limit_wall_cameras": {
+        "title": "Herald a affiché moins de caméras à la fois sur {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald a affiché moins de caméras à la fois sur {name}",
+              "description": "{action} a demandé {sent} caméras à la fois. Herald Free en affiche {kept} à la fois sur ce téléviseur, le mur est donc apparu avec {kept} par page. Réglez max sur {kept} ou activez Herald Pro dans Configurer.",
+              "submit": "J’ai modifié l’automatisation"
+            }
+          }
+        }
+      },
+      "free_limit_rotation": {
+        "title": "Herald n’a pas fait défiler les caméras sur {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald n’a pas fait défiler les caméras sur {name}",
+              "description": "{action} a demandé une rotation entre {sent} caméras. Herald Free ne fait pas défiler les caméras tout seul sur ce téléviseur, le moniteur est donc apparu avec la première caméra. Utilisez un moniteur simple ou un mur, ou activez Herald Pro dans Configurer.",
+              "submit": "J’ai modifié l’automatisation"
+            }
+          }
+        }
+      },
+      "free_limit_timed_pages": {
+        "title": "Herald n’a pas tourné seul les pages du mur sur {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald n’a pas tourné seul les pages du mur sur {name}",
+              "description": "{action} a défini un intervalle pour un mur de caméras. Herald Free ne tourne les pages qu’avec la télécommande sur ce téléviseur, le mur est donc apparu sans la minuterie. Retirez l’intervalle ou activez Herald Pro dans Configurer.",
+              "submit": "J’ai modifié l’automatisation"
+            }
+          }
+        }
+      },
+      "free_limit_camera_buttons": {
+        "title": "Herald a retiré les boutons par caméra d’un moniteur sur {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald a retiré les boutons par caméra d’un moniteur sur {name}",
+              "description": "{action} a envoyé {sent} boutons pour des caméras précises. Herald Free n’a pas de boutons par caméra sur ce téléviseur, le moniteur est donc apparu sans eux. Utilisez des boutons pour tout le moniteur ou activez Herald Pro dans Configurer.",
+              "submit": "J’ai modifié l’automatisation"
+            }
+          }
+        }
+      },
+      "free_limit_chips": {
+        "title": "Herald n’a pas ajouté une puce d’état sur {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald n’a pas ajouté une puce d’état sur {name}",
+              "description": "{action} a défini une nouvelle puce d’état alors que {kept} étaient affichées. Herald Free en affiche {kept} sur ce téléviseur, la nouvelle puce n’a donc pas été ajoutée. Effacez une puce dont vous n’avez plus besoin ou activez Herald Pro dans Configurer.",
+              "submit": "J’ai modifié l’automatisation"
+            }
+          }
+        }
+      },
+      "free_limit_quick_controls": {
+        "title": "Herald n’a pas ajouté un Quick Control sur {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald n’a pas ajouté un Quick Control sur {name}",
+              "description": "{action} a défini une nouvelle puce de commande alors que {kept} Quick Controls étaient affichés. Herald Free en affiche {kept} sur ce téléviseur, la nouvelle n’a donc pas été ajoutée. Effacez-en une dont vous n’avez plus besoin ou activez Herald Pro dans Configurer.",
+              "submit": "J’ai modifié l’automatisation"
+            }
+          }
+        }
+      },
+      "free_limit_pro_only": {
+        "title": "Une action nécessite Herald Pro sur {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Une action nécessite Herald Pro sur {name}",
+              "description": "{action} a été appelée d’une façon qui nécessite Herald Pro sur ce téléviseur et n’a pas été envoyée. Modifiez l’automatisation ou activez Herald Pro dans Configurer.",
+              "submit": "J’ai modifié l’automatisation"
+            }
+          }
+        }
+      }
   }
 }

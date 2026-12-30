@@ -26,8 +26,8 @@ blueprint:
         device: {integration: herald}
     include_call:
       name: Offer “Call me” as a third reply
-      description: Turn off on a new Free TV for Yes and No. Existing Free TVs and Pro can show all three.
-      default: true
+      description: A new Free TV shows Yes and No. Turn this on for a TV with Pro or the original Free limits.
+      default: false
       selector:
         boolean: {}
     phone:

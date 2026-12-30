@@ -80,7 +80,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class HeraldService extends Service implements Backend {
     static final String TAG = "Herald";
-    static final String VERSION = "0.14.1";
+    static final String VERSION = "0.15.0";
     /** Name prefix of a voice note's temporary file in getCacheDir(). */
     static final String VOICE_PREFIX = "voice-";
     static final int RATE = 22050;
@@ -314,8 +314,30 @@ public class HeraldService extends Service implements Backend {
     private MqttLink mqtt;
     private NtfyLink ntfy;
     private AncsBridge ancs;
+    private AwayInbox awayInbox;
+    private AwayLink awayLink;
+    private int awayTickHalf;
 
     String ntfyStatus() { return ntfy.status(); }
+    boolean awayVisible() { return awayInbox != null && awayInbox.visible(); }
+    String awayState() { return awayInbox == null ? "off" : awayInbox.state(); }
+    void turnOffAway(Runnable onDone) {
+        if (awayInbox == null) {
+            if (onDone != null) onDone.run();
+            return;
+        }
+        Thread t = new Thread(() -> {
+            try {
+                awayInbox.setEnabled(false);
+            } catch (RuntimeException failed) {
+                Log.w(TAG, "away: turn off failed " + failed.getClass().getSimpleName());
+            } finally {
+                if (onDone != null) onDone.run();
+            }
+        }, "herald-away-off");
+        t.setDaemon(true);
+        t.start();
+    }
     private ChipBoard chips;
     private String deviceId;
     private Api api;
@@ -602,6 +624,7 @@ public class HeraldService extends Service implements Backend {
             lastScreenChange = on ? SystemClock.elapsedRealtime() : -SystemClock.elapsedRealtime();
             events.add("screen", Json.fields("on", on));
             overlay.cards.screen(on);
+            if (on && awayInbox != null) awayInbox.onScreenOn();
             if (tvState != null) tvState.onScreenChanged(on);
         }
     };
@@ -705,6 +728,7 @@ public class HeraldService extends Service implements Backend {
             if (ntfy != null) ntfy.configure(Settings.object(doc.get("ntfy"), "ntfy"));
             if (mqtt != null) mqtt.configure(Settings.object(doc.get("mqtt"), "mqtt"));
             if (ancs != null) ancs.configure(Boolean.TRUE.equals(Settings.object(doc.get("ancs"), "ancs").get("enabled")));
+            if (awayLink != null) awayLink.onSettingsChanged();
             advertisedName = (String)Settings.object(doc.get("device"), "device").get("name");
             refreshDiscovery();
         };
@@ -766,7 +790,51 @@ public class HeraldService extends Service implements Backend {
                 DecoderPolicy::codecSummary);
         diagnosticsProbeGate = new MediaDiagnostics.ProbeGate(mediaDiagnostics, SystemClock::elapsedRealtime);
         overlay = new Overlay(this, settings, events, chips, images);
+        pairingWindow.setOnChanged(overlay::changed);
         api = new Api(this, auth, events, settings, this::rebind, id, Build.MODEL, VERSION, overlay.cards, chips, images, requestIds, entitlements);
+        File awayFile = new File(getFilesDir(), "away.json");
+        AwayInbox.Store awayStore = new AwayInbox.Store() {
+            @Override public String load() {
+                if (!awayFile.exists()) return null;
+                try {
+                    byte[] bytes = java.nio.file.Files.readAllBytes(awayFile.toPath());
+                    return new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+                } catch (IOException | RuntimeException unreadable) {
+                    Log.w(TAG, "away: unreadable store put aside (" + unreadable.getClass().getSimpleName() + ")");
+                    putAside();
+                    return null;
+                }
+            }
+            @Override public void putAside() {
+                if (!awayFile.exists()) return;
+                File aside = new File(getFilesDir(), "away.json.corrupt");
+                aside.delete();
+                if (!awayFile.renameTo(aside)) awayFile.delete();
+            }
+            @Override public synchronized void save(String json) throws IOException {
+                File tmp = File.createTempFile("away-", ".tmp", getFilesDir());
+                try {
+                    try (java.io.FileOutputStream fos = new java.io.FileOutputStream(tmp)) {
+                        fos.write(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                        fos.getFD().sync();
+                    }
+                    if (!tmp.renameTo(awayFile)) {
+                        throw new IOException("away store rename failed");
+                    }
+                } finally {
+                    if (tmp.exists()) tmp.delete();
+                }
+            }
+        };
+        awayInbox = new AwayInbox(overlay.cards, auth, awayStore, () -> System.currentTimeMillis() / 1000L,
+                this::screenOn, settings::name, () -> AwayLink.serverFrom(settings.away()), AwayKeys::forServer,
+                msg -> Log.w(TAG, msg), true);
+        awayLink = new AwayLink(awayInbox, settings::away, () -> System.currentTimeMillis() / 1000L, msg -> Log.i(TAG, msg));
+        awayInbox.setSender(awayLink);
+        awayInbox.setRunner(api.companion::handleAway);
+        overlay.cards.setAway(awayInbox);
+        auth.setOnRemoved(awayInbox::onClientRemoved);
+        api.attachAway(awayInbox, awayLink);
         overlay.cards.viewingLabels(this::viewingLabel);
         overlay.cards.installViewing(new ViewingPolicy(FreePolicy.disk(getFilesDir(), ViewingPolicy.FILE, 65536),
                 entitlements, settings::hasCategory, SystemClock::elapsedRealtime, ViewingPolicy::wallMinute, events), auth);
@@ -809,6 +877,8 @@ public class HeraldService extends Service implements Backend {
         ancs = new AncsBridge(this, new AncsProtocol(ancsHost, System::currentTimeMillis));
         ancs.configure(Boolean.TRUE.equals(settings.ancs().get("enabled")));
         new Thread(this::listen, "herald-http").start();
+        awayInbox.start();
+        awayLink.start();
     }
 
     @Override public void onTrimMemory(int level) {
@@ -851,6 +921,8 @@ public class HeraldService extends Service implements Backend {
         if (diagnosticsProbeGate != null) diagnosticsProbeGate.cancel();
         if (ntfy != null) ntfy.close();
         if (ancs != null) ancs.close();
+        if (awayLink != null) awayLink.close();
+        if (awayInbox != null) awayInbox.close();
         if (mqtt != null) mqtt.close();
         if (discovery != null) discovery.close();
         if (soundHandler != null) {
@@ -1251,6 +1323,7 @@ public class HeraldService extends Service implements Backend {
         @Override public void run() {
             if (!running) return;
             api.phoneImages.expire();
+            if ((++awayTickHalf & 1) == 0 && awayInbox != null) awayInbox.tick();
             soundHandler.postDelayed(this, 30000);
         }
     };

@@ -31,7 +31,7 @@ To pair without reading a code from the screen, add `--bootstrap` on a TV that h
 ```bash
 set -eo pipefail
 serial=192.0.2.10:5555
-version=0.14.1  # Set this to the release you downloaded.
+version=0.15.0  # Set this to the release you downloaded.
 apk="herald-$version.apk"  # Or herald-$version-remote-shortcut.apk
 (cd out && sha256sum -c "$apk.sha256")
 tools/adb.sh start
@@ -49,7 +49,7 @@ trap - EXIT
 
 The container sees the host’s `out/herald-<version>.apk` as `/apk/herald-<version>.apk`. After the checksum matches, open Herald and follow Setup on the TV.
 
-> **Home Assistant updates.** Enable network debugging on a trusted network and open **Configure → TV settings → TV app updates (ADB)** on each paired TV. Enabling ADB updates also enables [daily updates including published prereleases](SETUP.md#automatic-tv-updates) by default, including on existing connections. Clear the daily option for manual updates from `update.<tv>_herald_app`. Home Assistant verifies the SHA-256 hash and pinned signing certificate. You can reuse `/config/.storage/androidtv_adbkey`. [Setup and verification](HOME_ASSISTANT.md#updates-and-recovery)
+> **Home Assistant updates.** Enable classic network debugging (usually port `5555`) or Android 11+ **Wireless debugging** (integration `0.15.0+`; requires Wi-Fi, Android disables it on Ethernet) on a trusted network and open **Configure → TV settings → TV app updates (ADB)** on each paired TV. In Wireless debugging mode, Home Assistant pairs with the TV’s 6-digit code, finds the current port over mDNS (`_adb-tls-connect._tcp`, with a manual port fallback when mDNS cannot reach the TV), and connects over TLS 1.3. Turn on **Disable adb authorization timeout** in Developer options so Android does not revoke the paired key after 7 unused days. Enabling ADB updates also enables [daily updates including published prereleases](SETUP.md#automatic-tv-updates) by default, including on existing connections. Clear the daily option for manual updates from `update.<tv>_herald_app`. Home Assistant verifies the SHA-256 hash and pinned signing certificate. You can reuse `/config/.storage/androidtv_adbkey`. [Setup and verification](HOME_ASSISTANT.md#updates-and-recovery)
 
 **Series and episode (optional).** The Remote shortcut edition can fill in what an app leaves out of its playback details, from Android TV’s Watch Next list. It needs app access and one extra grant: `adb shell pm grant co.tbrkr.herald android.permission.READ_TV_LISTINGS`. Fire TV has no such list. [What Herald reads](PRIVACY.md#tv-apps-and-media)
 
@@ -58,7 +58,7 @@ The container sees the host’s `out/herald-<version>.apk` as `/apk/herald-<vers
 ```bash
 set -eo pipefail
 serial=192.0.2.10:5555
-version=0.14.1  # Set this to the release you downloaded.
+version=0.15.0  # Set this to the release you downloaded.
 apk="herald-$version.apk"  # Or herald-$version-remote-shortcut.apk
 sha256sum -c "$apk.sha256"
 adb connect "$serial"

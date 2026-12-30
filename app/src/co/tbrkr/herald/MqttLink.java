@@ -233,7 +233,8 @@ final class MqttLink {
             try { result = service.command(cmd, message.getPayload()); }
             catch (Api.Failure failure) { result = Json.fields("cmd", cmd, "ok", false, "error", failure.getMessage()); }
             catch (RuntimeException failure) { result = Json.fields("cmd", cmd, "ok", false, "error", "command failed"); }
-            if (current()) publish(topics.root + "result", Json.stringify(result), 0, false);
+            // Not publish(): it waits for Paho to report the message as sent, and Paho reports on this very thread.
+            if (current()) client.getTopic(topics.root + "result").publish(Json.stringify(result).getBytes(StandardCharsets.UTF_8), 0, false);
         }
 
         public void subscribe(String topic, int qos) throws MqttException { client.subscribe(topic, qos); }

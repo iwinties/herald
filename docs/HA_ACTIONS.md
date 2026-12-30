@@ -40,14 +40,14 @@ For a custom gradient, set `style.surface` to `gradient`, `sweep` or `radial`. A
 | Run a tour | `herald.run_camera_tour` with `tour_id` and `action`. Choose `source: tv` only for tours saved on that TV. [Camera tours](CAMERAS.md#saved-camera-tours) |
 | Let motion choose the camera | Use the [Follow motion](HOME_ASSISTANT.md#follow-motion) blueprint (Pro). It calls `herald.follow_motion` for you. To switch feeds yourself, use `herald.select_monitor_feed`. |
 | Target a speaker or override Cast volume | Put Cast media players in `speakers`. Pass `volume` (`0`–`100`) to temporarily set Cast volume (`volume / 100`) for that call only, restoring the previous level afterward. |
-| Show and speak a card | Set `announce: true` on `herald.show_card`, or omit `announce` in a speaking category (`category.announce: true`; unknown categories fall back to `general`). Override text with `announce_text`, or silence with `announce: false`. Deferred, camera-control and media-only cards automatically send `announce: false`, and inferred category Cast playback fails closed if any targeted TV is in Guest mode or unreadable. |
+| Show and speak a card | Set `announce: true` on `herald.show_card`, or omit `announce` in a speaking category (`category.announce: true`; unknown categories fall back to `general`). Override text with `announce_text`, or silence with `announce: false`. Deferred, `toggle`, `camera_toggle`, camera-control and media-only cards automatically send `announce: false`, and inferred category Cast playback fails closed if any targeted TV is in Guest mode or unreadable. |
 | Bypass quiet viewing or DND | Set `urgent: true` (or use `doorbell` / `high` / `critical` on spoken cards) to bypass default Cinema/Gaming/Night (`quiet`) and DND (`dnd`). Guest (`privacy`) silences all audio. |
 | Show a clock or the time left | Set `live_text: true` on `herald.show_card` and write `{clock}` or `{remaining}` in the title or message. [Example](#show-the-time-left) |
 | Change speech timing | On a spoken card, `announce_timing: now` shows the card immediately. Use `with_voice` to show it when speech starts. |
 | Play a recording | Supply one of `message`, `media` or base64 `audio` to `herald.announce`. For a sound without the announcement chime, use `herald.play_sound`. |
 | Change the voice or chime | Set `tts` for a single call, or [configure a shared voice](VOICE.md). Set `chime: false` for a silent introduction. |
 | Retry the same announcement | Reuse its `request_id`. Omit the ID for a new announcement or supply a fresh one. |
-| Turn a camera on or off from a key | Call `herald.show_card` with `camera_toggle: true`, `video`, a dedicated `id` and one TV. Use the same call to close it. |
+| Turn a card on or off from a button or key | Call `herald.show_card` with `toggle: true` (or `camera_toggle: true` for a camera), a dedicated `id` and one TV. Use the same call to close it. |
 | Add quick replies | Give `herald.show_card` with video or `herald.show_monitor` an `id` and `camera_controls` with an `id` plus a label, icon or both per entry. [Set up the actions](CAMERAS.md#add-a-reply). |
 | Pick controls for each source | Use `streams[].buttons` on a single or rotating monitor (Pro). Or use `camera_controls` with a zero-based `feed` on every entry. Do not mix the two formats. |
 | Frame the subject | Set `video.crop` or `streams[].crop` with `x`, `y` and `zoom`. [Frame a camera](CAMERAS.md#frame-a-camera). |
@@ -77,11 +77,11 @@ A spoken card leaves both out of the speech. Live text needs TV app `0.12.0` or 
 
 For a ready-made listener, [generate both parts in Studio](CAMERAS.md#generate-the-yaml) or [use a blueprint](HOME_ASSISTANT.md#blueprints). A button label by itself never runs a Home Assistant action.
 
-- With `herald.show_card`, set a stable `id`, `video` and `announce: false`. With `herald.show_monitor`, set an `id` and `streams`. Use `camera_controls` for one reply on New Free, up to three on Original Free or four on Pro. Herald keeps every requested reply and Dismiss. It adds Expand only if there’s room. A request over the limit fails before opening the camera. Each needs a distinct `id` other than `expand` or `dismiss`, and a `label`, `icon` or both. An empty list gives you Expand and Dismiss. If every reply has only an icon, the navigation buttons use icons too.
+- With `herald.show_card`, set a stable `id`, `video` and `announce: false`. With `herald.show_monitor`, set an `id` and `streams`. Use `camera_controls` for one reply on New Free, up to three on Original Free or four on Pro. Herald keeps every requested reply and Dismiss. It adds Expand only if there’s room. In integration `0.15.0` and later, a request over a Free limit shows the buttons that fit, lists what was left out, and adds a repair item ([Over a Free limit](HOME_ASSISTANT.md#over-a-free-limit)). Each needs a distinct `id` other than `expand` or `dismiss`, and a `label`, `icon` or both. An empty list gives you Expand and Dismiss. If every reply has only an icon, the navigation buttons use icons too.
 - To show only Expand and Dismiss as icons, use `camera_controls: []` and `style: {camera_buttons: floating, camera_header: none}`. With icon-only replies on some feeds, the other feeds keep icon navigation.
 - Set `camera_navigation_first: true` alongside `camera_controls` to start on Expand or Dismiss. The doorbell blueprints and new two-button Free TVs default to navigation first. Existing direct calls on Original Free TVs keep replies first. Set the flag explicitly to choose your order. [Hide the button bar](CAMERAS.md#floating-camera-icons).
 - For a custom layout, use `buttons` instead. Never combine it with `camera_controls` in the same call, including inside a stream. A monitor layout needs exactly one Dismiss. [Compare Free and Pro](CAMERAS.md#choose-a-button-layout).
-- `camera_toggle: true` needs one explicitly selected TV, a dedicated card ID, video and no announcement. [Try the toggle](../examples/home-assistant.md#toggle-one-camera). The native [TV API](API.md#camera-framing-and-button-events) receives ordinary buttons and card requests.
+- `toggle: true` (integration `0.15.0+`) needs one explicitly selected TV, a dedicated card ID and no announcement, and works for any card type (text, image, metrics, web or video). `camera_toggle: true` remains supported as a camera-only alias requiring `video`. [Toggle a card](../examples/home-assistant.md#toggle-an-image-or-info-card) · [Toggle a camera](../examples/home-assistant.md#toggle-one-camera). The native [TV API](API.md#camera-framing-and-button-events) receives ordinary buttons and card requests.
 
 ## One reply across TVs
 
@@ -103,7 +103,31 @@ A selected TV that doesn’t answer only misses the card. The others show it, an
   value_template: "{{ reply.accepted | default(false) }}"
 ```
 
-Continue only on success. Run your own steps, then [confirm the press](#confirm-a-button-press) with the same TV and receipt. The other TVs see the room name if an area is set. A failed or missing response must stop this run. Don’t retry. Keep separate listeners for ordinary buttons from also handling `first_reply` events.
+Continue only on success. Run your own steps, then [confirm the press](#confirm-a-button-press) with the same device and receipt. The other TVs see the room name if an area is set. A failed or missing response must stop this run. Don’t retry. Keep separate listeners for ordinary buttons from also handling `first_reply` events.
+
+### Let phones answer
+
+Needs Herald integration `0.15.0` or later. Add `reply_phones` with the device IDs of phones that run the Home Assistant app. They ring at once, and the first press on a TV or a phone wins. One TV and one phone are enough. At least one TV must be selected and have Pro. TVs that are off or not loaded yet don’t hold up the phones.
+
+```yaml
+- action: herald.show_card
+  data:
+    device_id: [your_tv_device_id]
+    id: front_door
+    title: Front Door
+    video: {camera: camera.front_door}
+    camera_controls:
+      - {id: coming, label: Coming}
+      - {id: leave_it, label: Leave it there}
+    first_reply: true
+    reply_phones: [your_phone_device_id]
+    phone_message: Someone is at the door.
+    phone_unlock: false
+```
+
+`phone_message` is optional. `phone_unlock: true` asks for an unlocked phone before a reply runs. The phone shows the first Home Assistant camera of the card. It can’t open a direct stream URL.
+
+A press on a phone sends the same `herald_event` as a press on a TV, with the phone in `device_id`, `phone: true` and the person’s name in `answered_by`. Claim and confirm it the same way, with that `device_id`. The response of the action has one entry for each phone.
 
 ## Confirm a button press
 

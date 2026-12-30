@@ -75,6 +75,7 @@ ADB_REMOTE_STATES = (
 ADB_REMOTE_ERRORS = (
     "adb_auth_required",
     "adb_connect_failed",
+    "adb_wireless_not_found",
     "invalid_adb_key",
     "source_missing",
     "source_changed",
@@ -90,6 +91,8 @@ _CLEAN_ROLLOVER_MIN_S = 60.0
 # The button stream ends itself after 1800 s (`timeout 1800`); both limits leave it 10 s to do so.
 STREAM_TRANSPORT_TIMEOUT_S = 1810
 STREAM_READ_TIMEOUT_S = 1810
+# Back off on wireless authorization failure so a revoked key does not repeatedly probe/crash adbd.
+WIRELESS_AUTH_BACKOFF_S = 900
 
 
 def key_slug(code: str) -> str:
@@ -123,6 +126,8 @@ class Config:
     host: str
     port: int
     bindings: tuple[Binding, ...]
+    mode: str = adb_updater.ADB_MODE_CLASSIC
+    tls_guid: str | None = None
 
     @property
     def keys(self) -> frozenset[str]:
@@ -216,11 +221,46 @@ async def paused(box):
 
 
 @asynccontextmanager
-async def connection(box, host, port):
-    path, _ = await adb_updater.ensure_adb_key(box.hass)
+async def connection(
+    box,
+    host,
+    port,
+    *,
+    mode: str = adb_updater.ADB_MODE_CLASSIC,
+    tls_port: int | None = None,
+    tls_guid: str | None = None,
+    retry_after_pair: bool = False,
+):
+    eff_mode = adb_updater.normalize_adb_mode(mode)
+    if eff_mode == adb_updater.ADB_MODE_WIRELESS:
+        options = getattr(box.entry, "options", None) or {}
+        path, _ = await adb_updater.ensure_adb_key(
+            box.hass, options.get("adb_key_path") or None, require_pub=False
+        )
+    else:
+        # Classic remote monitoring always uses Herald's default key for backward compatibility.
+        path, _ = await adb_updater.ensure_adb_key(box.hass)
     if host != box.entry.data["host"] or not eligible(box):
         raise ValueError("remote eligibility changed")
-    dev = await adb_updater._connect_adb(box.hass, host, port, path)
+    if eff_mode == adb_updater.ADB_MODE_WIRELESS:
+        eff_tls_port = (
+            tls_port
+            if tls_port is not None
+            else (port if type(port) is int and 1 <= port <= 65535 else None)
+        )
+        eff_guid = tls_guid or adb_updater.adb_target_from_entry(box.entry).tls_guid
+        dev = await adb_updater._connect_adb(
+            box.hass,
+            host,
+            0,
+            path,
+            mode=adb_updater.ADB_MODE_WIRELESS,
+            tls_port=eff_tls_port,
+            tls_guid=eff_guid,
+            retry_after_pair=retry_after_pair,
+        )
+    else:
+        dev = await adb_updater._connect_adb(box.hass, host, port, path)
     try:
         yield dev
     finally:
@@ -242,11 +282,34 @@ async def inventory(dev):
     return (await _inventory_with_stats(dev))[0]
 
 
-async def discover(box, port):
-    if not eligible(box) or type(port) is not int or not 1 <= port <= 65535:
+def _valid_port_for_mode(port, mode: str) -> bool:
+    if mode == adb_updater.ADB_MODE_WIRELESS:
+        return port is None or (type(port) is int and 0 <= port <= 65535)
+    return type(port) is int and 1 <= port <= 65535
+
+
+async def discover(
+    box,
+    port,
+    *,
+    mode: str = adb_updater.ADB_MODE_CLASSIC,
+    tls_guid: str | None = None,
+    retry_after_pair: bool = False,
+):
+    eff_mode = adb_updater.normalize_adb_mode(mode)
+    if not eligible(box) or not _valid_port_for_mode(port, eff_mode):
         return {}
+    tls_port = port if eff_mode == adb_updater.ADB_MODE_WIRELESS and type(port) is int and port > 0 else None
     async with paused(box):
-        async with connection(box, box.entry.data["host"], port) as dev:
+        async with connection(
+            box,
+            box.entry.data["host"],
+            port or 0,
+            mode=eff_mode,
+            tls_port=tls_port,
+            tls_guid=tls_guid,
+            retry_after_pair=retry_after_pair,
+        ) as dev:
             return await inventory(dev)
 
 
@@ -386,11 +449,18 @@ def detect_command(found: Mapping[str, Source], timeout_s: int = 20) -> str:
     )
 
 
-async def detect_button(box, port: int, timeout_s: int = 20) -> DetectedButton:
+async def detect_button(
+    box,
+    port: int,
+    timeout_s: int = 20,
+    *,
+    mode: str = adb_updater.ADB_MODE_CLASSIC,
+    tls_guid: str | None = None,
+) -> DetectedButton:
+    eff_mode = adb_updater.normalize_adb_mode(mode)
     if (
         not eligible(box)
-        or type(port) is not int
-        or not 1 <= port <= 65535
+        or not _valid_port_for_mode(port, eff_mode)
         or type(timeout_s) is not int
         or not 1 <= timeout_s <= 60
     ):
@@ -399,9 +469,17 @@ async def detect_button(box, port: int, timeout_s: int = 20) -> DetectedButton:
     if not isinstance(data, dict) or data.get("screen_on") is not True:
         raise AdbRemoteDetectError("tv_screen_off")
     host = box.entry.data["host"]
+    tls_port = port if eff_mode == adb_updater.ADB_MODE_WIRELESS and type(port) is int and port > 0 else None
     async with paused(box):
         try:
-            async with connection(box, host, port) as dev:
+            async with connection(
+                box,
+                host,
+                port or 0,
+                mode=eff_mode,
+                tls_port=tls_port,
+                tls_guid=tls_guid,
+            ) as dev:
                 found = await inventory(dev)
                 if not found:
                     raise AdbRemoteDetectError("remote_unavailable")
@@ -456,15 +534,38 @@ def configured(box) -> Config | None:
         return None
     host = cfg.get("host")
     port = cfg.get("port")
+    raw_mode = cfg.get("mode")
+    if raw_mode is None:
+        mode = adb_updater.ADB_MODE_CLASSIC
+    elif raw_mode in adb_updater.ADB_MODES:
+        mode = raw_mode
+    else:
+        return None
     entry_host = box.entry.data.get("host")
+    valid_port = (
+        type(port) is int and (0 <= port <= 65535 if mode == adb_updater.ADB_MODE_WIRELESS else 1 <= port <= 65535)
+    )
     if (
         not isinstance(host, str)
         or not host
         or host != entry_host
-        or type(port) is not int
-        or not 1 <= port <= 65535
+        or not valid_port
     ):
         return None
+    if mode == adb_updater.ADB_MODE_WIRELESS:
+        # Top-level adb_tls_guid and adb_tls_port are the single canonical wireless identity per TV.
+        top_guid = options.get("adb_tls_guid") if isinstance(options, Mapping) else None
+        raw_guid = top_guid if isinstance(top_guid, str) and top_guid.strip() else cfg.get("tls_guid")
+        tls_guid = raw_guid.strip() if isinstance(raw_guid, str) and raw_guid.strip() else None
+        top_port = (
+            adb_updater.parse_optional_port(options.get("adb_tls_port"))
+            if isinstance(options, Mapping)
+            else None
+        )
+        effective_port = top_port if top_port is not None else (port if port > 0 else 0)
+    else:
+        tls_guid = None
+        effective_port = port
     if "bindings" in cfg:
         raw_rows = cfg["bindings"]
         if not isinstance(raw_rows, list) or not 1 <= len(raw_rows) <= MAX_SOURCES:
@@ -511,7 +612,7 @@ def configured(box) -> Config | None:
         seen_keys.update(key_set)
         parsed.append(Binding(node, identity, key_set, clean_name))
     parsed.sort(key=lambda b: b.node)
-    return Config(host, port, tuple(parsed))
+    return Config(host, effective_port, tuple(parsed), mode=mode, tls_guid=tls_guid)
 
 
 def selection(box) -> Config | None:
@@ -523,13 +624,25 @@ def selection(box) -> Config | None:
     return configured(box)
 
 
-def serialize_config(host: str, port: int, bindings: Iterable[Binding]) -> dict:
-    if not isinstance(host, str) or not host or type(port) is not int or not 1 <= port <= 65535:
+def serialize_config(
+    host: str,
+    port: int,
+    bindings: Iterable[Binding],
+    *,
+    mode: str = adb_updater.ADB_MODE_CLASSIC,
+    tls_guid: str | None = None,
+) -> dict:
+    if mode not in adb_updater.ADB_MODES:
+        raise ValueError("invalid remote config")
+    valid_port = (
+        type(port) is int and (0 <= port <= 65535 if mode == adb_updater.ADB_MODE_WIRELESS else 1 <= port <= 65535)
+    )
+    if not isinstance(host, str) or not host or not valid_port:
         raise ValueError("invalid remote config")
     sorted_bindings = _validate_bindings(bindings)
-    return {
+    result: dict = {
         "host": host,
-        "port": port,
+        "port": 0 if mode == adb_updater.ADB_MODE_WIRELESS else port,
         "bindings": [
             {
                 "node": b.node,
@@ -540,6 +653,10 @@ def serialize_config(host: str, port: int, bindings: Iterable[Binding]) -> dict:
             for b in sorted_bindings
         ],
     }
+    if mode == adb_updater.ADB_MODE_WIRELESS:
+        # Wireless GUID and optional manual port are stored canonically at top-level entry options.
+        result["mode"] = adb_updater.ADB_MODE_WIRELESS
+    return result
 
 
 def merge_detected_binding(
@@ -795,7 +912,13 @@ class Monitor:
         snap: dict = {
             "configured": cfg is not None,
             "state": self.state if self.state in ADB_REMOTE_STATES else "off",
-            "custom_port": bool(cfg and cfg.port != 5555),
+            "custom_port": bool(
+                cfg
+                and (
+                    (cfg.mode == adb_updater.ADB_MODE_CLASSIC and cfg.port != 5555)
+                    or (cfg.mode == adb_updater.ADB_MODE_WIRELESS and cfg.port != 0)
+                )
+            ),
             "source_count": len(cfg.bindings) if cfg else 0,
             "keys": sorted(key_slug(k) for k in cfg.keys) if cfg else [],
             "connects": self.connects,
@@ -803,6 +926,8 @@ class Monitor:
             "events_fired": self.events_fired,
             "peer_closed": self.peer_closed,
         }
+        if cfg is not None:
+            snap["connection_mode"] = cfg.mode
         adb_shell = adb_updater.adb_shell_version()
         if adb_shell is not None:
             snap["adb_shell"] = adb_shell
@@ -856,7 +981,19 @@ class Monitor:
             self.state = "connecting"
             self._connected_at = None
             try:
-                async with connection(box, selected.host, selected.port) as dev:
+                tls_port = (
+                    selected.port or None
+                    if selected.mode == adb_updater.ADB_MODE_WIRELESS
+                    else None
+                )
+                async with connection(
+                    box,
+                    selected.host,
+                    selected.port,
+                    mode=selected.mode,
+                    tls_port=tls_port,
+                    tls_guid=selected.tls_guid,
+                ) as dev:
                     if not current():
                         return
                     inv, skipped_kb = await _inventory_with_stats(dev)
@@ -869,7 +1006,13 @@ class Monitor:
                         self.last_error = err or "source_missing"
                         self.reconnects += 1
                     else:
-                        runtime_selected = Config(selected.host, selected.port, resolved)
+                        runtime_selected = Config(
+                            selected.host,
+                            selected.port,
+                            resolved,
+                            mode=selected.mode,
+                            tls_guid=selected.tls_guid,
+                        )
                         self.state = "listening"
                         self.last_error = None
                         self._connected_at = time.monotonic()
@@ -907,7 +1050,12 @@ class Monitor:
                     self.state = "error"
                     self.last_error = (
                         exc.code
-                        if exc.code in ("adb_auth_required", "adb_connect_failed", "invalid_adb_key")
+                        if exc.code in (
+                            "adb_auth_required",
+                            "adb_connect_failed",
+                            "adb_wireless_not_found",
+                            "invalid_adb_key",
+                        )
                         else "adb_connect_failed"
                     )
                     self.reconnects += 1
@@ -922,7 +1070,12 @@ class Monitor:
                     self.reconnects += 1
             if not current():
                 return
-            await asyncio.sleep(delay)
+            sleep_s = (
+                max(delay, WIRELESS_AUTH_BACKOFF_S)
+                if selected.mode == adb_updater.ADB_MODE_WIRELESS and self.last_error == "adb_auth_required"
+                else delay
+            )
+            await asyncio.sleep(sleep_s)
             delay = min(60, delay * 2)
 
 

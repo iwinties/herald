@@ -38,7 +38,7 @@ async def exercise(hass, a, b, root):
         "id": "send_message", "alias": "Send message",
         "use_blueprint": {"path": "herald/message_my_tv.yaml", "input": {
             "draft": draft, "send": button, "tv": box.device_id, "sender": user,
-            "phone": "notify.mobile_app_fixture",
+            "phone": "notify.mobile_app_fixture", "include_call": True,
         }},
     }]
     config.write_text(yaml.safe_dump(data))
@@ -81,7 +81,8 @@ async def exercise(hass, a, b, root):
     await until(lambda: len(notices) == 2)
     assert notices == ["Call me", "Yes"]
     print("PASS Message my TV dashboard, owner, exact target, reply and stale event isolation")
-    data["automation"][0]["use_blueprint"]["input"]["include_call"] = False
+    # Without a choice the card must fit the two buttons of a new Free TV.
+    del data["automation"][0]["use_blueprint"]["input"]["include_call"]
     config.write_text(yaml.safe_dump(data))
     await hass.services.async_call("automation", "reload", blocking=True)
     a.flags.update(a.policy())

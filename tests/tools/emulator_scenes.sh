@@ -6,8 +6,9 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 src=$tmp/src
-mkdir -p "$tmp/bin" "$src/tools" "$src/out" "$src/app/src/co/tbrkr/herald"
+mkdir -p "$tmp/bin" "$src/tools" "$src/out" "$src/app/src/co/tbrkr/herald" "$src/tests"
 cp "$root/tools/emulator.sh" "$src/tools/"
+cp -r "$root/tests/away" "$root/tests/fixtures" "$src/tests/"
 echo 'PUBLIC_KEY_B64 = "AAAA"' > "$src/app/src/co/tbrkr/herald/LicenseToken.java"
 cat > "$src/tools/build.sh" <<'STUB'
 #!/bin/sh
@@ -56,6 +57,9 @@ grep -q 'Partial run: only E28 E04 and the scenes they need' "$tmp/evidence.md" 
 checks E32 || fail "E32: $(cat "$tmp/log")"
 [[ -s $tmp/builds ]] || fail 'E32 alone built no Pro fixture'
 
+checks E35 || fail "E35: $(cat "$tmp/log")"
+[[ -s $tmp/builds ]] || fail 'E35 alone built no Pro fixture'
+
 for wrong in E99 E.. e28 '' 'E28 E04'; do
     rc=0; checks "$wrong" || rc=$?
     [[ $rc == 2 && ! -e $tmp/arguments ]] || fail "scene '$wrong' was accepted"
@@ -80,7 +84,7 @@ def run(scenes=(), broken=None):
     exec(code, dict(space, ran=ran, broken=broken))
     return ran
 
-everything = [f"E{n:02}" for n in range(1, 34)]
+everything = [f"E{n:02}" for n in range(1, 36)]
 assert sorted(run()[:-1]) == everything and run()[-1] == 0, run()
 assert run(["E28"]) == ["E01", "E07", "E08", "E28", 0]
 assert run(["E05"]) == ["E01", "E05", 0]
@@ -88,6 +92,8 @@ assert run(["E12", "E04"]) == ["E01", "E07", "E08", "E04", "E09", "E10", "E12", 
 assert run(["E30"]) == ["E01", "E07", "E08", "E09", "E10", "E12", "E30", 0]
 assert run(["E32"]) == ["E01", "E07", "E08", "E31", "E32", 0]
 assert run(["E33"]) == ["E01", "E07", "E08", "E33", 0]
+assert run(["E34"]) == ["E01", "E07", "E08", "E34", 0]
+assert run(["E35"]) == ["E01", "E07", "E08", "E35", 0]
 assert run(["E28"], broken="E07") == ["E01", "E07", 1]
 assert run(broken="E08") == ["E01", "E07", "E08", "E04", "E05", 1]
 PY

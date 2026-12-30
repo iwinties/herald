@@ -98,7 +98,21 @@ final class ShowcasePolicy {
     /** The settings owner consumes its launch exactly once, including on a failed check. */
     static final class Launch {
         private boolean explicit;
+        private long until = Long.MAX_VALUE;
         Launch(boolean explicit) { this.explicit = explicit; }
+
+        /**
+         * A launch can lead to a reminder only while its screen opens: for one second after the screen
+         * was created. The Google Play edition must first hear from Google Play that nothing is owned,
+         * and that answer can take longer, so it may wait three. Times are milliseconds of uptime.
+         */
+        Launch(boolean explicit, long createdMs, boolean playBuild) {
+            this.explicit = explicit;
+            until = createdMs + (playBuild ? 3000 : 1000);
+        }
+
+        /** Ends a launch whose screen has finished opening. Call it before each {@link #take}. */
+        void at(long nowMs) { if (nowMs > until) cancel(); }
         void cancel() { explicit = false; }
         int take(ShowcasePolicy policy, long now, BooleanSupplier clear) {
             if (!explicit) return -1;

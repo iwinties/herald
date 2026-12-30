@@ -176,6 +176,51 @@ def prepare(data, status, *, monitor=False):
     return data
 
 
+def _first(buttons, room, monitor):
+    """The first buttons that fit. A monitor keeps its Dismiss, wherever the caller put it."""
+    kept = buttons[:room]
+    if monitor and not any(isinstance(b, dict) and b.get("action") == "dismiss" for b in kept):
+        dismiss = [b for b in buttons[room:] if isinstance(b, dict) and b.get("action") == "dismiss"]
+        kept = kept[:room - 1] + dismiss[:1]
+    return kept
+
+
+def fit(data, status, *, monitor=False):
+    """The request as this TV's limits allow it, the same prepared, and what was left out.
+
+    A request inside the limits takes the path it always took. One that prepare refuses as Locked for a
+    list that is too long keeps the first items, and one that asks for something Free has a plain fallback
+    for gets the fallback. Then it is prepared again, so anything else the TV can't show stays an error.
+    """
+    try:
+        return data, prepare(data, status, monitor=monitor), []
+    except allowances.Locked:
+        limits = allowances.resolve(status)
+        fitted, cuts = allowances.fit_monitor(data, limits) if monitor else (dict(data), [])
+        room, paid = limits.card_buttons, status.get("pro") is True
+        controls, streams = fitted.get("camera_controls"), fitted.get("streams", []) if monitor else []
+        if controls is not None and any("feed" in c for c in controls):
+            if not paid:
+                fitted["camera_controls"] = []
+                cuts.append(allowances.Cut("camera_buttons", len(controls), 0))
+        elif controls is not None:
+            # Dismiss always takes one place.
+            if len(controls) + 1 > room:
+                fitted["camera_controls"] = controls[:room - 1]
+                cuts.append(allowances.Cut("buttons", len(controls) + 1, room))
+        else:
+            own = [s["buttons"] for s in streams if isinstance(s.get("buttons"), list)]
+            if own and not paid:
+                fitted["streams"] = [{k: v for k, v in s.items() if k != "buttons"} for s in streams]
+                cuts.append(allowances.Cut("camera_buttons", sum(map(len, own)), 0))
+            if isinstance(fitted.get("buttons"), list) and len(fitted["buttons"]) > room:
+                cuts.append(allowances.Cut("buttons", len(fitted["buttons"]), room))
+                fitted["buttons"] = _first(fitted["buttons"], room, monitor)
+        if not cuts:
+            raise
+    return fitted, prepare(fitted, status, monitor=monitor), cuts
+
+
 class CameraControls:
     """Bind only offered controls to one connected TV. Never store speech or action data."""
 

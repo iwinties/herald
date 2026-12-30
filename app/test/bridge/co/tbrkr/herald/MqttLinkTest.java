@@ -3,6 +3,7 @@ package co.tbrkr.herald;
 import android.content.SharedPreferences;
 import android.os.Handler;
 import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -110,6 +111,21 @@ public final class MqttLinkTest {
             }
         }
 
+        /** Sends one QoS 0 message to every open connection. */
+        void send(String topic, String payload) throws IOException {
+            byte[] name = topic.getBytes(StandardCharsets.UTF_8), body = payload.getBytes(StandardCharsets.UTF_8);
+            int size = 2 + name.length + body.length;
+            ByteArrayOutputStream packet = new ByteArrayOutputStream();
+            packet.write(0x30);
+            for (; size > 127; size >>= 7) packet.write(size & 127 | 128);
+            packet.write(size);
+            packet.write(name.length >> 8);
+            packet.write(name.length);
+            packet.write(name);
+            packet.write(body);
+            synchronized (open) { for (Socket c : open) c.getOutputStream().write(packet.toByteArray()); }
+        }
+
         boolean has(String line) { synchronized (got) { return got.contains(line); } }
 
         /** Payloads on a topic so far. */
@@ -167,7 +183,7 @@ public final class MqttLinkTest {
 
         Map<String, Object> config(boolean enabled, String base) {
             return Json.fields("enabled", enabled, "host", "127.0.0.1", "port", (double)broker.port, "tls", false, "username", "", "password", "",
-                    "base_topic", base, "commands", false, "discovery", false, "discovery_prefix", "homeassistant");
+                    "base_topic", base, "commands", true, "discovery", false, "discovery_prefix", "homeassistant");
         }
 
         static Tv connected() throws Exception {
@@ -214,6 +230,7 @@ public final class MqttLinkTest {
         retryKept();
         outage();
         deadConnection();
+        commands();
         settingsChange();
         offAndClosed();
     }
@@ -334,6 +351,25 @@ public final class MqttLinkTest {
         eq(List.of("quiet", "waited", "fresh"), cards(tv.broker, "herald"), "each press once, and none that waited over 30 s");
         tv.close();
         System.out.println("PASS mqtt link: a press on a dead connection goes out once on the next one, unless that takes over 30 s");
+    }
+
+    // good-test: waiting for the result to leave held Paho's own thread until the connection was given up.
+    private static void commands() throws Exception {
+        Tv tv = Tv.connected();
+        String result = root("herald") + "result";
+        long start = System.nanoTime();
+        for (int i = 1; i <= 3; i++) {
+            int answers = i;
+            tv.broker.send(root("herald") + "cmd/clear", "{}");
+            settle(() -> tv.broker.on(result).size() == answers, "answered command " + i);
+        }
+        long ms = (System.nanoTime() - start) / 1_000_000;
+        check(ms < 3_000, "three answers took " + ms + " ms");
+        tv.press("after");
+        settle(() -> cards(tv.broker, "herald").equals(List.of("after")), "sent after the commands");
+        eq(1, tv.broker.connects, "a command keeps the connection");
+        tv.close();
+        System.out.println("PASS mqtt link: a command is answered at once and keeps the connection");
     }
 
     private static void settingsChange() throws Exception {

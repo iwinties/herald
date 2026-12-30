@@ -52,6 +52,26 @@ blueprint:
       default: false
       selector:
         boolean: {}
+    reply_phones:
+      name: Phones that can answer too (Pro)
+      description: Needs One reply across TVs and the Home Assistant app on each phone. These phones ring with the TVs and show the camera and your replies, also while every TV is off. The first answer on any screen counts, and everyone sees who answered. An Android phone has room for the first three replies.
+      default: []
+      selector:
+        device:
+          integration: mobile_app
+          multiple: true
+    phone_message:
+      name: Message on the phones
+      description: Leave blank for “Someone is at the door.” in the language of your Home Assistant.
+      default: ""
+      selector:
+        text: {}
+    phone_unlock:
+      name: Unlock the phone to answer
+      description: Turn this on if a reply opens a door or a gate. Otherwise anyone who holds the phone can reply from the lock screen. It needs an iPhone or Android 12 or later.
+      default: false
+      selector:
+        boolean: {}
     cooldown_seconds:
       name: Seconds to keep showing after the sensor clears
       default: 15
@@ -273,6 +293,9 @@ variables:
   wanted_type: !input event_type
   target_devices: !input target_tvs
   one_reply: !input first_reply
+  phones: !input reply_phones
+  phone_text: !input phone_message
+  phone_locked: !input phone_unlock
   owner: "{{ this.attributes.get('id') or this.entity_id }}"
   cam: !input camera_entity
   title_text: !input card_title
@@ -328,7 +351,7 @@ conditions:
            and e.get('first_reply', false) == one_reply
            and (not one_reply or e.get('button_receipt') is string)
            and e.get('camera_offered_at', 0) >= as_timestamp(this.last_changed)
-           and e.get('device_id') and (not targets or e.device_id in targets) }}
+           and e.get('device_id') and (not targets or e.device_id in targets or e.device_id in phones) }}
       {% elif trigger.id == 'clear' %}
         {{ source_entity.startswith('binary_sensor.') }}
       {% else %}
@@ -347,9 +370,9 @@ conditions:
       {% endif %}
 
 actions:
-  - if: "{{ one_reply and (target_devices | unique | list | length < 2 or not controls or remote) }}"
+  - if: "{{ one_reply and (not target_devices or (target_devices + phones) | unique | list | length < 2 or not controls or remote) }}"
     then:
-      - stop: For one reply across TVs, choose at least two different TVs, a doorbell or sensor and a reply.
+      - stop: For one reply across TVs, choose at least two different TVs, or one TV and a phone, a doorbell or sensor and a reply.
         error: true
   - choose:
       - conditions: "{{ trigger.id == 'active' }}"
@@ -379,6 +402,9 @@ actions:
                 'look': 'viewport', 'title': title_text | string, 'video': video, 'style': style,
                 'camera_toggle': remote, 'camera_controls': controls, 'camera_navigation_first': true} %}
               {% if one_reply %}{% set card = dict(card, first_reply=true) %}{% endif %}
+              {% if one_reply and phones %}
+                {% set card = dict(card, reply_phones=phones, phone_message=phone_text | string, phone_unlock=phone_locked) %}
+              {% endif %}
               {{ dict(card, device_id=targets) if targets else card }}
       - conditions: "{{ trigger.id == 'clear' }}"
         sequence:
@@ -390,14 +416,17 @@ actions:
         sequence:
           - variables:
               camera_entity_id: "{{ cam }}"
-              tv_device_id: "{{ trigger.event.data.device_id }}"
+              reply_device_id: "{{ trigger.event.data.device_id }}"
+              # A phone has no TV of its own, so your actions get the first selected one.
+              tv_device_id: "{{ target_devices[0] if trigger.event.data.get('phone') else reply_device_id }}"
+              answered_by: "{{ trigger.event.data.get('answered_by') or area_name(reply_device_id) or device_attr(reply_device_id, 'name') or '' }}"
               button_id: "{{ trigger.event.data.button }}"
               reply_text: "{{ (messages[(button_id[-1] | int) - 1] or '') | string | trim }}"
           - if: "{{ one_reply }}"
             then:
               - action: herald.claim_reply
                 data:
-                  device_id: "{{ tv_device_id }}"
+                  device_id: "{{ reply_device_id }}"
                   id: "{{ card_key }}"
                   button: "{{ button_id }}"
                   receipt: "{{ trigger.event.data.button_receipt }}"
@@ -430,5 +459,5 @@ actions:
               - action: herald.confirm_button
                 continue_on_error: true
                 data:
-                  device_id: "{{ tv_device_id }}"
+                  device_id: "{{ reply_device_id }}"
                   receipt: "{{ trigger.event.data.button_receipt }}"

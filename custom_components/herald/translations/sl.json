@@ -1,5 +1,13 @@
 {
   "title": "Herald",
+  "selector": {
+    "adb_connection_mode": {
+      "options": {
+        "classic": "Klasično omrežno odpravljanje napak (vrata TCP 5555)",
+        "wireless": "Brezžično odpravljanje napak (Android 11+, koda za seznanjanje in TLS)"
+      }
+    }
+  },
   "entity": {
     "number": {
       "announcement_volume": {
@@ -200,9 +208,25 @@
           "name": "Nato izklopi televizor",
           "description": "Potrebuje možnost Vklopi televizor in kartico, ki se zapre sama. Televizor se izklopi le, če ga je vklopilo to dejanje in ga od takrat ni nihče uporabljal. Če Herald ni prepričan, televizor ostane vklopljen. Televizorji Android potrebujejo izdajo Remote shortcut in ADB, ki ga nastavite v razdelku Posodobitve aplikacije na televizorju. Pri znamkah Samsung in LG Herald ne zazna vsakega pritiska na daljinskem upravljalniku. LG se izklopi le z začetnega zaslona, Samsung pa ostane vklopljen."
         },
+        "reply_phones": {
+          "name": "Telefoni, ki lahko odgovorijo (Pro)",
+          "description": "Potrebuje One reply across TVs. Ti telefoni zvonijo prek aplikacije Home Assistant ter pokažejo kamero in vaše odgovore. Na telefonu Android je prostor za prve tri."
+        },
+        "phone_message": {
+          "name": "Sporočilo na telefonih",
+          "description": "Pustite prazno za »Nekdo je pred vrati.«"
+        },
+        "phone_unlock": {
+          "name": "Odklenite telefon za odgovor",
+          "description": "Izklopljeno: odgovorite z zaklenjenega zaslona. Vklopljeno: potreben je iPhone ali Android 12 ali novejši."
+        },
         "webos_playback": {
           "name": "Način predvajanja webOS",
           "description": "Za to dejanje preglasi nastavitev predvajanja LG webOS."
+        },
+        "toggle": {
+          "name": "Preklopi to kartico",
+          "description": "Izberite en televizor in lasten ID kartice. Ponovni klic zapre samo to kartico."
         }
       }
     },
@@ -309,6 +333,10 @@
     }
   },
   "common": {
+    "phone_someone": "Nekdo je pred vrati.",
+    "phone_answered": "Odgovor ({name}): {reply}",
+    "phone_unconfirmed": "Odgovor ({name}): {reply}. Home Assistant ga ni potrdil.",
+    "phone_unanswered": "Nihče ni odgovoril.",
     "pro_all": "Herald Pro je aktiven v vseh podprtih televizorjih ({count}).",
     "pro_some": "Televizorji z aktivnim Herald Pro: {count} od {total} podprtih.",
     "pro_free": "Vsi podprti televizorji uporabljajo brezplačno različico ({total}).",
@@ -316,7 +344,7 @@
     "pro_saved": "Licenca za gospodinjstvo je shranjena. Sinhronizirala se bo, ko seznanite televizor.",
     "pro_empty": "Seznanjenih televizorjev še ni.",
     "pro_play": "V televizorju z Google Play odprite Herald in izberite Herald Pro, da kupite ali obnovite nakup. Home Assistant obstoječo licenco za gospodinjstvo brez povezave deli s seznanjenimi televizorji.",
-    "pro_purchase": "[Kupite Herald Supporter (enkratno 19,99 USD, vključuje mobilni Herald Complete) ali TV Pro (enkratno 5,99 USD)]({url})",
+    "pro_purchase": "[Kupite Herald Supporter (vključuje mobilni Herald Complete) ali TV Pro z enkratnim plačilom]({url})",
     "pro_web": "Odklenite vse seznanjene televizorje brez povezave. {purchase}, nato spodaj prilepite kopirano licenco za gospodinjstvo HRLD1. Ali pa v televizorju z izdajo GitHub izberite Herald Pro → Aktiviraj s telefonom. Home Assistant deli licenco s seznanjenimi televizorji.",
     "pro_import_play": "Aktivirajte Herald Pro v televizorju, nato izberite **Znova preveri ta televizor**.",
     "pro_import_web": "{purchase}, nato spodaj izberite **Herald Pro** in prilepite kopirano licenco za gospodinjstvo HRLD1.",
@@ -858,13 +886,20 @@
           "adb_update_enabled": "Dovoli sistemu Home Assistant, da posodobi ta televizor prek ADB",
           "adb_auto_update_enabled": "Herald posodabljaj dnevno, tudi s predizdajami",
           "adb_restart_enabled": "Znova zaženi Herald prek ADB, če se neha odzivati",
+          "adb_connection_mode": "Način povezave ADB",
           "adb_port": "Vrata TCP za ADB",
+          "adb_tls_port": "Vrata za brezžično odpravljanje napak (izbirno)",
+          "adb_pair_wireless": "Seznanite s 6-mestno kodo za brezžično odpravljanje napak",
           "adb_edition": "Izdaja APK za ročne namestitve",
           "adb_key_path": "Pot do zasebnega ključa ADB (pustite prazno, da se ustvari /config/.storage/herald_adbkey)"
         },
         "data_description": {
           "adb_auto_update_enabled": "Zahteva posodobitve prek ADB. Home Assistant preverja uradne izdaje na GitHubu in ohrani nameščeno izdajo. Posodobitev lahko znova zažene Herald. Izklopite, če želite le ročne posodobitve.",
-          "adb_restart_enabled": "Zahteva posodobitve prek ADB. Po 2 minutah brez odgovora Home Assistant zahteva vnovični zagon Heralda. Poskusi največ enkrat na 15 minut."
+          "adb_restart_enabled": "Zahteva posodobitve prek ADB. Po 2 minutah brez odgovora Home Assistant zahteva vnovični zagon Heralda. Poskusi največ enkrat na 15 minut.",
+          "adb_connection_mode": "Uporabite klasično omrežno odpravljanje napak za vrata 5555 ali brezžično odpravljanje napak za televizorje z Androidom 11+ v omrežju Wi-Fi, ki ponujajo le kodo za seznanjanje in dinamična vrata. Prek etherneta ni na voljo, Android pa ga lahko izklopi po ponovnem zagonu ali menjavi Wi-Fi.",
+          "adb_port": "Uporablja se le pri klasičnem omrežnem odpravljanju napak (običajno 5555). V načinu brezžičnega odpravljanja napak se prezre.",
+          "adb_tls_port": "Pustite prazno za samodejno iskanje trenutnih vrat brezžičnega odpravljanja napak prek mDNS. Vnesite vrata s televizorja, če Home Assistant ne prejema mDNS (na primer v vsebniku brez gostiteljskega omrežja ali v drugem podomrežju).",
+          "adb_pair_wireless": "Vklopite za seznanjanje ali ponovno seznanjanje tega televizorja s 6-mestno kodo za brezžično odpravljanje napak."
         }
       },
       "adb_recovery": {
@@ -873,12 +908,45 @@
         "description": "Android lahko izklopi tipke daljinskega upravljalnika za Herald, na primer po posodobitvi. Če je ta možnost vklopljena, jih lahko popravilo za izklopljeno bližnjico upravljalnika znova vklopi prek lokalnega ADB. Home Assistant v tem televizorju nikoli ne namešča ali posodablja aplikacij. Herald posodablja Google Play.\n\nPrstni odtis ključa ADB (MD5) · {fingerprint}",
         "data": {
           "adb_recovery_enabled": "Dovoli sistemu Home Assistant, da prek ADB znova vklopi bližnjico upravljalnika",
+          "adb_connection_mode": "Način povezave ADB",
           "adb_port": "Vrata TCP za ADB",
+          "adb_tls_port": "Vrata za brezžično odpravljanje napak (izbirno)",
+          "adb_pair_wireless": "Seznanite s 6-mestno kodo za brezžično odpravljanje napak",
           "adb_key_path": "Pot do zasebnega ključa ADB (pustite prazno, da se ustvari /config/.storage/herald_adbkey)"
         },
         "data_description": {
-          "adb_recovery_enabled": "Najprej v televizorju vklopite omrežno odpravljanje napak. Home Assistant uporabi ADB le, ko zaženete popravilo."
+          "adb_recovery_enabled": "Na televizorju najprej vklopite omrežno ali brezžično odpravljanje napak. Home Assistant uporabi ADB samo, ko zaženete popravilo.",
+          "adb_connection_mode": "Uporabite klasično omrežno odpravljanje napak za vrata 5555 ali brezžično odpravljanje napak za televizorje Android 11+ v omrežju Wi-Fi. Prek etherneta ni na voljo, Android pa ga lahko izklopi po ponovnem zagonu ali menjavi Wi-Fi.",
+          "adb_port": "Uporablja se le pri klasičnem omrežnem odpravljanju napak (običajno 5555). V načinu brezžičnega odpravljanja napak se prezre.",
+          "adb_tls_port": "Pustite prazno za samodejno iskanje vrat brezžičnega odpravljanja napak prek mDNS ali vnesite vrata s televizorja, če mDNS ne doseže televizorja.",
+          "adb_pair_wireless": "Vklopite za seznanjanje ali ponovno seznanjanje tega televizorja s 6-mestno kodo za brezžično odpravljanje napak."
         }
+      },
+      "adb_pair": {
+        "title": "Seznanjanje brezžičnega odpravljanja napak (ADB)",
+        "description": "Televizor ({host}) povežite z omrežjem Wi-Fi in odprite Nastavitve → Sistem → Možnosti za razvijalce → Brezžično odpravljanje napak → Seznani napravo s kodo za seznanjanje. Vnesite tam prikazana vrata za seznanjanje in 6-mestno kodo; koda se uporabi enkrat in se nikoli ne shrani. Android po 7 dneh neuporabe prekliče ključe ADB, razen če v Možnostih za razvijalce vklopite »Onemogoči časovno omejitev avtorizacije ADB«, in lahko po ponovnem zagonu ali menjavi Wi-Fi izklopi brezžično odpravljanje napak (ob ponovnem vklopu pa izbere nova vrata).",
+        "data": {
+          "pairing_port": "Vrata za seznanjanje",
+          "pairing_code": "6-mestna koda za seznanjanje",
+          "adb_tls_port": "Vrata za povezavo (izbirno)"
+        },
+        "data_description": {
+          "pairing_port": "Vrata ob naslovu IP v oknu »Seznani napravo s kodo za seznanjanje« na televizorju.",
+          "pairing_code": "6-mestna koda Wi-Fi za seznanjanje na televizorju. Uporabi se enkrat in se nikoli ne shrani.",
+          "adb_tls_port": "Pustite prazno za samodejno iskanje vrat prek mDNS. Če mDNS ne doseže televizorja, vnesite vrata pod »Naslov IP in vrata« na glavnem zaslonu za brezžično odpravljanje napak."
+        },
+        "submit": "Seznani in poveži"
+      },
+      "adb_wireless_port": {
+        "title": "Vrata za brezžično odpravljanje napak (ADB)",
+        "description": "Seznanjanje z {host} je uspelo, zato kode ni treba znova vnašati. Home Assistant se ni mogel povezati s samodejnim odkrivanjem mDNS. Preverite, ali je brezžično odpravljanje napak vklopljeno, in vnesite vrata pod »Naslov IP in vrata« (ali pustite prazno za ponovni poskus mDNS).",
+        "data": {
+          "adb_tls_port": "Vrata za brezžično odpravljanje napak (izbirno)"
+        },
+        "data_description": {
+          "adb_tls_port": "Vrata pod »Naslov IP in vrata« na zaslonu za brezžično odpravljanje napak na televizorju ali prazno za samodejni mDNS."
+        },
+        "submit": "Poveži"
       },
       "pro": {
         "title": "Herald Pro",
@@ -1398,18 +1466,36 @@
       },
       "adb_remote": {
         "title": "Gumbi daljinskega upravljalnika (ADB)",
-        "description": "Uporabljajte le v zaupanja vrednem omrežju. ADB omogoča dostop do lupine in lahko pošilja podatke nešifrirano. Vsak zaznani gumb dobi entiteto dogodka za avtomatizacije. S Herald Pro lahko v razdelku **Dejanja gumbov** tudi pritisne ploščico hitrega nadzora ali zažene dejanje. Android še vedno izvede običajno dejanje vsakega gumba. Za ustavitev to izklopite.\n\nADB · MD5 · {fingerprint}",
+        "description": "Uporabljajte le v zaupanja vrednem omrežju. ADB omogoča dostop do lupine; klasično omrežno odpravljanje napak ni šifrirano, medtem ko brezžično odpravljanje napak uporablja TLS. Vsaka zaznana tipka dobi entiteto dogodka za avtomatizacije. Z Herald Pro lahko **Dejanja tipk** pritisne tudi ploščico Hitrih kontrol ali zažene dejanje. Android še naprej izvede običajno dejanje vsake tipke. Izklopite za zaustavitev.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Dovoli spremljanje upravljalnika prek ADB",
-          "port": "Vrata TCP za ADB"
+          "adb_connection_mode": "Način povezave ADB",
+          "port": "Vrata TCP za ADB",
+          "adb_tls_port": "Vrata za brezžično odpravljanje napak (izbirno)",
+          "adb_pair_wireless": "Seznanite s 6-mestno kodo za brezžično odpravljanje napak"
+        },
+        "data_description": {
+          "adb_connection_mode": "Uporabite klasično omrežno odpravljanje napak za vrata 5555 ali brezžično odpravljanje napak za televizorje Android 11+ v omrežju Wi-Fi. Prek etherneta ni na voljo, Android pa ga lahko izklopi po ponovnem zagonu ali menjavi Wi-Fi.",
+          "port": "Uporablja se le pri klasičnem omrežnem odpravljanju napak (običajno 5555). V načinu brezžičnega odpravljanja napak se prezre.",
+          "adb_tls_port": "Pustite prazno za samodejno iskanje vrat brezžičnega odpravljanja napak prek mDNS ali vnesite vrata s televizorja, če mDNS ne doseže televizorja.",
+          "adb_pair_wireless": "Vklopite za seznanjanje ali ponovno seznanjanje tega televizorja s 6-mestno kodo za brezžično odpravljanje napak."
         }
       },
       "adb_remote_setup": {
         "title": "Gumbi daljinskega upravljalnika (ADB)",
-        "description": "Uporabljajte le v zaupanja vrednem omrežju. ADB omogoča dostop do lupine in lahko pošilja podatke nešifrirano. Vsak zaznani gumb dobi entiteto dogodka za avtomatizacije. S Herald Pro lahko v razdelku **Dejanja gumbov** tudi pritisne ploščico hitrega nadzora ali zažene dejanje. Android še vedno izvede običajno dejanje vsakega gumba. Za ustavitev to izklopite.\n\nADB · MD5 · {fingerprint}",
+        "description": "Uporabljajte le v zaupanja vrednem omrežju. ADB omogoča dostop do lupine; klasično omrežno odpravljanje napak ni šifrirano, medtem ko brezžično odpravljanje napak uporablja TLS. Vsaka zaznana tipka dobi entiteto dogodka za avtomatizacije. Z Herald Pro lahko **Dejanja tipk** pritisne tudi ploščico Hitrih kontrol ali zažene dejanje. Android še naprej izvede običajno dejanje vsake tipke. Izklopite za zaustavitev.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Dovoli spremljanje upravljalnika prek ADB",
-          "port": "Vrata TCP za ADB"
+          "adb_connection_mode": "Način povezave ADB",
+          "port": "Vrata TCP za ADB",
+          "adb_tls_port": "Vrata za brezžično odpravljanje napak (izbirno)",
+          "adb_pair_wireless": "Seznanite s 6-mestno kodo za brezžično odpravljanje napak"
+        },
+        "data_description": {
+          "adb_connection_mode": "Uporabite klasično omrežno odpravljanje napak za vrata 5555 ali brezžično odpravljanje napak za televizorje Android 11+ v omrežju Wi-Fi. Prek etherneta ni na voljo, Android pa ga lahko izklopi po ponovnem zagonu ali menjavi Wi-Fi.",
+          "port": "Uporablja se le pri klasičnem omrežnem odpravljanju napak (običajno 5555). V načinu brezžičnega odpravljanja napak se prezre.",
+          "adb_tls_port": "Pustite prazno za samodejno iskanje vrat brezžičnega odpravljanja napak prek mDNS ali vnesite vrata s televizorja, če mDNS ne doseže televizorja.",
+          "adb_pair_wireless": "Vklopite za seznanjanje ali ponovno seznanjanje tega televizorja s 6-mestno kodo za brezžično odpravljanje napak."
         }
       },
       "adb_remote_menu": {
@@ -1537,8 +1623,13 @@
       "cannot_connect": "Za preverjanje ključa ni mogoče doseči herald.tbrkr.co. Preverite internetno povezavo ali prilepite žeton HRLD1 brez povezave.",
       "storage_failed": "Home Assistant ni mogel shraniti licence za gospodinjstvo. Poskusite znova.",
       "invalid_overrides": "Neznan ključ preglasitve. Podprti ključi so v opisu polja.",
-      "adb_auth_required": "V televizorju primerjajte zgornji prstni odtis MD5 s tistim v oknu »Ali dovolite odpravljanje napak prek USB-ja?«. Če se ujemata, izberite Dovoli in pošljite znova.",
-      "adb_connect_failed": "Povezava prek ADB ni mogoča. Preverite, ali je omrežno odpravljanje napak vklopljeno in ali se vrata TCP ujemajo s televizorjem.",
+      "adb_auth_required": "Televizor ni odobril ključa ADB za Home Assistant. Pri klasičnem odpravljanju napak primerjajte prstni odtis MD5 v nastavitvah ADB s pozivom »Dovoli odpravljanje napak prek USB?« in izberite Dovoli. Pri brezžičnem odpravljanju napak znova seznanite z novo 6-mestno kodo (Android po 7 dneh neuporabe tudi prekliče ključe ADB, če »Onemogoči časovno omejitev avtorizacije ADB« ni vklopljeno).",
+      "adb_connect_failed": "Povezava ADB ni uspela. Preverite, ali je odpravljanje napak vklopljeno na televizorju in ali se način povezave ter vrata ujemajo.",
+      "adb_enable_first": "Pred seznanjanjem brezžičnega odpravljanja napak najprej vklopite zgornje stikalo za ADB.",
+      "adb_pair_invalid_code": "Vnesite 6-mestno kodo za seznanjanje brezžičnega odpravljanja napak s televizorja.",
+      "adb_pair_failed": "Televizor je zavrnil seznanjanje brezžičnega odpravljanja napak. Pustite zaslon za seznanjanje odprt, preverite 6-mestno kodo in vrata za seznanjanje ter poskusite znova.",
+      "adb_wireless_not_found": "Brezžičnega odpravljanja napak za ta televizor ni bilo mogoče najti prek mDNS. Preverite, ali je vklopljeno (Android ga lahko izklopi po ponovnem zagonu ali menjavi Wi-Fi), ali ročno vnesite trenutna vrata.",
+      "invalid_port": "Vnesite številko vrat od 1 do 65535 ali pustite polje prazno za samodejno odkrivanje mDNS.",
       "invalid_adb_key": "Preverite pot do ključa ADB. Kazati mora na berljiv zasebni ključ RSA.",
       "edition_unknown": "Televizor ni sporočil svoje izdaje. Za to posodobitev izberite Standard ali Remote shortcut.",
       "unsupported_edition": "Izdajo Google Play posodobite v trgovini Google Play. Posodobitve prek ADB niso na voljo.",
@@ -1762,15 +1853,28 @@
           "init": {
             "title": "Želite znova vzpostaviti povezavo ADB z napravo {name}?",
             "description": "Home Assistant potrebuje ADB, da znova zažene Herald ali popravi dovoljenja v napravi {name}. V možnostih za razvijalce v televizorju vklopite omrežno odpravljanje napak ali odpravljanje napak ADB in tukaj izberite Pošlji. Če se na televizorju prikaže »Ali dovolite odpravljanje napak prek USB-ja?«, preverite zahtevo, izberite »Vedno dovoli iz tega računalnika« in Dovoli, nato znova izberite Pošlji."
+          },
+          "wireless": {
+            "title": "Ponovno povežite brezžično odpravljanje napak na {name}",
+            "description": "Home Assistant ne doseže brezžičnega odpravljanja napak na {name}. Brezžično odpravljanje napak zahteva Wi-Fi; Android ga lahko izklopi po ponovnem zagonu ali menjavi Wi-Fi in ob ponovnem vklopu dodeli nova vrata. Na televizorju odprite Možnosti za razvijalce, vklopite Brezžično odpravljanje napak in pošljite tukaj. Pustite vrata prazna za samodejni mDNS ali vnesite trenutna vrata s televizorja, če mDNS ne doseže televizorja. Če televizor temu ključu ne zaupa več (na primer po 7 dneh neuporabe), ga znova seznanite v Konfiguriraj → Nastavitve televizorja.",
+            "data": {
+              "adb_tls_port": "Vrata za brezžično odpravljanje napak (izbirno)"
+            },
+            "data_description": {
+              "adb_tls_port": "Pustite prazno za samodejni mDNS ali vnesite vrata pod »Naslov IP in vrata« na televizorju."
+            }
           }
         },
         "error": {
-          "cannot_connect": "ADB v televizorju ni dosegljiv. Preverite, ali je omrežno odpravljanje napak vklopljeno.",
-          "auth_required": "Televizor ni pooblastil ključa ADB sistema Home Assistant. Na televizorju poiščite poziv »Ali dovolite odpravljanje napak prek USB-ja?«, izberite »Vedno dovoli« in Dovoli, nato znova izberite Pošlji."
+          "cannot_connect": "ADB na televizorju ni dosegljiv. Preverite, ali je odpravljanje napak vklopljeno in ali se vrata ujemajo.",
+          "auth_required": "Televizor ni odobril ključa ADB za Home Assistant. Pri klasičnem odpravljanju napak potrdite »Dovoli odpravljanje napak prek USB?« na televizorju in pošljite znova. Pri brezžičnem odpravljanju napak znova seznanite v Konfiguriraj → Nastavitve televizorja.",
+          "wireless_not_found": "Brezžičnega odpravljanja napak ni bilo mogoče najti prek mDNS. Preverite, ali je vklopljeno, ali vnesite trenutna vrata s televizorja.",
+          "invalid_port": "Vnesite številko vrat od 1 do 65535 ali pustite prazno za samodejni mDNS."
         },
         "abort": {
           "unknown_entry": "Ta televizor ni več nastavljen v sistemu Home Assistant.",
-          "unsupported_edition": "Ta televizor ne uporablja popravil Android prek ADB."
+          "unsupported_edition": "Ta televizor ne uporablja popravil Android prek ADB.",
+          "settings_changed": "Nastavitve ADB za ta televizor so se med preizkusom povezave spremenile, zato ni bilo nič shranjeno. Znova odprite popravilo ali preverite Konfiguriraj → Nastavitve televizorja."
         }
       }
     },
@@ -1812,6 +1916,102 @@
     "camera_failed": {
       "title": "{camera} se ne predvaja na televizorjih Herald",
       "description": "Predvajanje na televizorjih Herald ni uspelo: {camera}. Zaporedni neuspehi: {count}. Zadnji poskus preverite v diagnostiki naprave televizorja. Opozorilo izgine, ko predvajanje uspe."
-    }
+    },
+      "free_limit_buttons": {
+        "title": "Herald je v napravi {name} izpustil gumbe na kartici",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald je v napravi {name} izpustil gumbe na kartici",
+              "description": "Dejanje {action} je poslalo toliko gumbov: {sent}. Brezplačna različica Heralda jih v tem televizorju prikaže {kept}, zato se je kartica prikazala s prvimi {kept}. Skrajšajte kartico ali v razdelku Konfiguriraj aktivirajte Herald Pro.",
+              "submit": "Avtomatizacija je spremenjena"
+            }
+          }
+        }
+      },
+      "free_limit_wall_cameras": {
+        "title": "Herald je v napravi {name} hkrati prikazal manj kamer",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald je v napravi {name} hkrati prikazal manj kamer",
+              "description": "Dejanje {action} je zahtevalo toliko kamer hkrati: {sent}. Brezplačna različica Heralda jih v tem televizorju hkrati prikaže {kept}, zato se je stena prikazala s toliko kamerami na stran: {kept}. Nastavite max na {kept} ali v razdelku Konfiguriraj aktivirajte Herald Pro.",
+              "submit": "Avtomatizacija je spremenjena"
+            }
+          }
+        }
+      },
+      "free_limit_rotation": {
+        "title": "Herald v napravi {name} ni krožil med kamerami",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald v napravi {name} ni krožil med kamerami",
+              "description": "Dejanje {action} je zahtevalo kroženje med toliko kamerami: {sent}. Brezplačna različica Heralda v tem televizorju ne kroži med kamerami sama, zato se je monitor prikazal s prvo kamero. Uporabite monitor z eno kamero ali steno kamer ali pa v razdelku Konfiguriraj aktivirajte Herald Pro.",
+              "submit": "Avtomatizacija je spremenjena"
+            }
+          }
+        }
+      },
+      "free_limit_timed_pages": {
+        "title": "Herald v napravi {name} ni sam menjal strani stene kamer",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald v napravi {name} ni sam menjal strani stene kamer",
+              "description": "Dejanje {action} je nastavilo interval za steno kamer. Brezplačna različica Heralda v tem televizorju menja strani samo z daljinskim upravljalnikom, zato se je stena prikazala brez časovnika. Odstranite interval ali v razdelku Konfiguriraj aktivirajte Herald Pro.",
+              "submit": "Avtomatizacija je spremenjena"
+            }
+          }
+        }
+      },
+      "free_limit_camera_buttons": {
+        "title": "Herald je v napravi {name} izpustil gumbe posameznih kamer na monitorju",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald je v napravi {name} izpustil gumbe posameznih kamer na monitorju",
+              "description": "Dejanje {action} je poslalo toliko gumbov za posamezne kamere: {sent}. Brezplačna različica Heralda v tem televizorju nima gumbov za posamezne kamere, zato se je monitor prikazal brez njih. Uporabite gumbe za celoten monitor ali v razdelku Konfiguriraj aktivirajte Herald Pro.",
+              "submit": "Avtomatizacija je spremenjena"
+            }
+          }
+        }
+      },
+      "free_limit_chips": {
+        "title": "Herald v napravi {name} ni dodal značke stanja",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald v napravi {name} ni dodal značke stanja",
+              "description": "Dejanje {action} je nastavilo novo značko stanja, ko jih je bilo prikazanih že {kept}. Brezplačna različica Heralda jih v tem televizorju prikaže {kept}, zato nova značka ni bila dodana. Počistite značko, ki je ne potrebujete več, ali v razdelku Konfiguriraj aktivirajte Herald Pro.",
+              "submit": "Avtomatizacija je spremenjena"
+            }
+          }
+        }
+      },
+      "free_limit_quick_controls": {
+        "title": "Herald v napravi {name} ni dodal kontrolnika hitrega nadzora",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald v napravi {name} ni dodal kontrolnika hitrega nadzora",
+              "description": "Dejanje {action} je nastavilo novo značko kontrolnika, ko je bilo prikazanih že toliko kontrolnikov hitrega nadzora: {kept}. Brezplačna različica Heralda jih v tem televizorju prikaže {kept}, zato novi ni bil dodan. Počistite takega, ki ga ne potrebujete več, ali v razdelku Konfiguriraj aktivirajte Herald Pro.",
+              "submit": "Avtomatizacija je spremenjena"
+            }
+          }
+        }
+      },
+      "free_limit_pro_only": {
+        "title": "Dejanje v napravi {name} potrebuje Herald Pro",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Dejanje v napravi {name} potrebuje Herald Pro",
+              "description": "Dejanje {action} je bilo poklicano na način, ki v tem televizorju potrebuje Herald Pro, in ni bilo poslano. Spremenite avtomatizacijo ali v razdelku Konfiguriraj aktivirajte Herald Pro.",
+              "submit": "Avtomatizacija je spremenjena"
+            }
+          }
+        }
+      }
   }
 }

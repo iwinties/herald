@@ -122,6 +122,9 @@
         "appearance": "mdi:palette-outline"
       }
     },
+    "move_camera": {
+      "service": "mdi:television-shimmer"
+    },
     "focus_monitor": {
       "service": "mdi:image-filter-center-focus"
     },

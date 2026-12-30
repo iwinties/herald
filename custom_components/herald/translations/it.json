@@ -1,5 +1,13 @@
 {
   "title": "Herald",
+  "selector": {
+    "adb_connection_mode": {
+      "options": {
+        "classic": "Debug di rete classico (porta TCP 5555)",
+        "wireless": "Debug wireless (Android 11+, codice di abbinamento e TLS)"
+      }
+    }
+  },
   "entity": {
     "number": {
       "announcement_volume": {
@@ -200,9 +208,25 @@
           "name": "Spegni la TV dopo",
           "description": "Richiede Accendi la TV e una scheda che si chiude da sola. La TV si spegne solo se è stata accesa da questa azione e nessuno l’ha usata da allora. Se Herald non ne è sicuro, resta accesa. Le TV Android hanno bisogno dell’edizione Remote shortcut e di ADB, da configurare negli aggiornamenti app TV. Su Samsung e LG, Herald non vede ogni pressione del telecomando. LG si spegne solo dalla schermata Home e Samsung resta accesa."
         },
+        "reply_phones": {
+          "name": "Telefoni che possono rispondere (Pro)",
+          "description": "Richiede One reply across TVs. Questi telefoni suonano con l’app Home Assistant e mostrano la telecamera e le tue risposte. Su Android c’è spazio per le prime tre."
+        },
+        "phone_message": {
+          "name": "Messaggio sui telefoni",
+          "description": "Lascia vuoto per “C’è qualcuno alla porta.”"
+        },
+        "phone_unlock": {
+          "name": "Sblocca il telefono per rispondere",
+          "description": "Se disattivato, rispondi dalla schermata di blocco. Se attivato, serve un iPhone o Android 12 o successivo."
+        },
         "webos_playback": {
           "name": "Modalità di riproduzione webOS",
           "description": "Sostituisce la preferenza salvata solo sulle TV LG webOS. Ignorata sulle altre TV."
+        },
+        "toggle": {
+          "name": "Attiva o chiudi questa scheda",
+          "description": "Seleziona una TV e un ID dedicato. Ripeti l’azione per chiudere solo questa scheda."
         }
       }
     },
@@ -309,6 +333,10 @@
     }
   },
   "common": {
+    "phone_someone": "C’è qualcuno alla porta.",
+    "phone_answered": "Risposta da {name}: {reply}",
+    "phone_unconfirmed": "Risposta da {name}: {reply}. Home Assistant non l’ha confermata.",
+    "phone_unanswered": "Nessuno ha risposto.",
     "pro_all": "Herald Pro è attivo su tutte le TV compatibili ({count}).",
     "pro_some": "Herald Pro è attivo su {count} TV compatibili su {total}.",
     "pro_free": "Tutte le TV compatibili usano la versione gratuita ({total}).",
@@ -316,7 +344,7 @@
     "pro_saved": "Licenza per la casa salvata. Verrà sincronizzata quando abbini una TV.",
     "pro_empty": "Nessuna TV ancora associata.",
     "pro_play": "Apri Herald sulla TV e scegli Herald Pro per acquistare Pro su Google Play o ripristinare l’acquisto. Home Assistant condivide la licenza offline di casa con le TV associate.",
-    "pro_purchase": "[Acquista Herald Supporter (19,99 USD, include Herald Complete per dispositivi mobili) o TV Pro (5,99 USD) con un pagamento unico]({url})",
+    "pro_purchase": "[Acquista Herald Supporter (include Herald Complete per dispositivi mobili) o TV Pro con un pagamento unico]({url})",
     "pro_web": "{purchase}, poi incolla qui sotto la licenza di casa (HRLD1) che hai copiato. Con la versione GitHub puoi anche scegliere «Herald Pro → Attiva dal telefono» sulla TV. Home Assistant condivide la licenza con le TV associate. La licenza funziona offline.",
     "pro_import_play": "Attiva Herald Pro sulla TV, poi scegli **Ricontrolla la TV**.",
     "pro_import_web": "{purchase}, poi scegli **Herald Pro** qui sotto e incolla la licenza di casa (HRLD1) che hai copiato.",
@@ -858,13 +886,20 @@
           "adb_update_enabled": "Consenti a Home Assistant di aggiornare questa TV tramite ADB",
           "adb_auto_update_enabled": "Aggiorna Herald ogni giorno, incluse le versioni preliminari",
           "adb_restart_enabled": "Riavvia Herald tramite ADB se non risponde",
+          "adb_connection_mode": "Modalità di connessione ADB",
           "adb_port": "Porta TCP di ADB",
+          "adb_tls_port": "Porta debug wireless (opzionale)",
+          "adb_pair_wireless": "Abbina con codice debug wireless a 6 cifre",
           "adb_edition": "Edizione APK per le installazioni manuali",
           "adb_key_path": "Percorso chiave privata ADB (lascia vuoto per creare /config/.storage/herald_adbkey)"
         },
         "data_description": {
           "adb_auto_update_enabled": "Richiede gli aggiornamenti tramite ADB. Home Assistant verifica le versioni ufficiali su GitHub e mantiene l’edizione installata. Un aggiornamento può riavviare Herald. Disattiva per eseguire solo aggiornamenti manuali.",
-          "adb_restart_enabled": "Richiede aggiornamenti ADB. Dopo 2 minuti senza risposta Home Assistant chiede il riavvio di Herald, al massimo una volta ogni 15 minuti."
+          "adb_restart_enabled": "Richiede aggiornamenti ADB. Dopo 2 minuti senza risposta Home Assistant chiede il riavvio di Herald, al massimo una volta ogni 15 minuti.",
+          "adb_connection_mode": "Usa il debug di rete classico per la porta 5555 oppure il debug wireless per TV con Android 11+ in Wi-Fi che offrono solo codice di abbinamento e porta dinamica. Non è disponibile via Ethernet e Android può disattivarlo dopo un riavvio della TV o un cambio di Wi-Fi.",
+          "adb_port": "Usata solo con il debug di rete classico (di solito 5555). Ignorata in modalità debug wireless.",
+          "adb_tls_port": "Lascia vuoto per trovare automaticamente la porta di debug wireless tramite mDNS. Inserisci la porta mostrata sulla TV se Home Assistant non riceve mDNS (ad esempio in un container senza rete host o in un’altra sottorete).",
+          "adb_pair_wireless": "Attiva per abbinare o riabbinare questa TV con un codice di debug wireless a 6 cifre."
         }
       },
       "adb_recovery": {
@@ -873,12 +908,45 @@
         "description": "Android può disattivare i tasti del telecomando di Herald dopo un aggiornamento. Questa opzione consente alla riparazione di riattivarli via ADB locale. Home Assistant non installa né aggiorna app su questa TV. Google Play aggiorna Herald.\n\nImpronta chiave ADB (MD5) · {fingerprint}",
         "data": {
           "adb_recovery_enabled": "Consenti a Home Assistant di riattivare la scorciatoia via ADB",
+          "adb_connection_mode": "Modalità di connessione ADB",
           "adb_port": "Porta TCP di ADB",
+          "adb_tls_port": "Porta debug wireless (opzionale)",
+          "adb_pair_wireless": "Abbina con codice debug wireless a 6 cifre",
           "adb_key_path": "Percorso chiave privata ADB (lascia vuoto per creare /config/.storage/herald_adbkey)"
         },
         "data_description": {
-          "adb_recovery_enabled": "Attiva prima il debug di rete sulla TV. Home Assistant usa ADB solo durante la riparazione."
+          "adb_recovery_enabled": "Attiva prima il debug di rete o il debug wireless sulla TV. Home Assistant usa ADB solo quando esegui la riparazione.",
+          "adb_connection_mode": "Usa il debug di rete classico per la porta 5555 oppure il debug wireless per TV Android 11+ in Wi-Fi. Non è disponibile via Ethernet e Android può disattivarlo dopo un riavvio della TV o un cambio di Wi-Fi.",
+          "adb_port": "Usata solo con il debug di rete classico (di solito 5555). Ignorata in modalità debug wireless.",
+          "adb_tls_port": "Lascia vuoto per trovare automaticamente la porta di debug wireless tramite mDNS, oppure inserisci la porta mostrata sulla TV se mDNS non la raggiunge.",
+          "adb_pair_wireless": "Attiva per abbinare o riabbinare questa TV con un codice di debug wireless a 6 cifre."
         }
+      },
+      "adb_pair": {
+        "title": "Abbina debug wireless (ADB)",
+        "description": "Sulla TV ({host}), collegala al Wi-Fi e apri Impostazioni → Sistema → Opzioni sviluppatore → Debug wireless → Abbina dispositivo con codice di abbinamento. Inserisci la porta di abbinamento e il codice a 6 cifre mostrati lì; il codice viene usato una sola volta e mai salvato. Android revoca le chiavi ADB inutilizzate dopo 7 giorni a meno che non attivi «Disattiva timeout autorizzazione ADB» in Opzioni sviluppatore, e può disattivare il debug wireless dopo un riavvio o un cambio di Wi-Fi (assegnando una nuova porta alla riattivazione).",
+        "data": {
+          "pairing_port": "Porta di abbinamento",
+          "pairing_code": "Codice di abbinamento a 6 cifre",
+          "adb_tls_port": "Porta di connessione (opzionale)"
+        },
+        "data_description": {
+          "pairing_port": "La porta mostrata accanto all’indirizzo IP in «Abbina dispositivo con codice di abbinamento» sulla TV.",
+          "pairing_code": "Il codice Wi-Fi a 6 cifre mostrato sulla TV. Usato una sola volta e mai salvato.",
+          "adb_tls_port": "Lascia vuoto per trovare automaticamente la porta tramite mDNS. Se mDNS non raggiunge la TV, inserisci la porta mostrata sotto «Indirizzo IP e porta» nella schermata principale di Debug wireless."
+        },
+        "submit": "Abbina e connetti"
+      },
+      "adb_wireless_port": {
+        "title": "Porta debug wireless (ADB)",
+        "description": "L’abbinamento con {host} è riuscito, quindi non serve inserire di nuovo il codice. Home Assistant non è riuscito a connettersi con la ricerca automatica mDNS. Verifica che il debug wireless sia attivo e inserisci la porta mostrata sotto «Indirizzo IP e porta» (oppure lascia vuoto per riprovare con mDNS).",
+        "data": {
+          "adb_tls_port": "Porta debug wireless (opzionale)"
+        },
+        "data_description": {
+          "adb_tls_port": "La porta mostrata sotto «Indirizzo IP e porta» nella schermata Debug wireless della TV, oppure vuoto per mDNS automatico."
+        },
+        "submit": "Connetti"
       },
       "pro": {
         "title": "Herald Pro",
@@ -1398,18 +1466,36 @@
       },
       "adb_remote": {
         "title": "Tasti del telecomando (ADB)",
-        "description": "Usa solo reti fidate. ADB consente l’accesso alla shell e può inviare dati in chiaro. Ogni tasto rilevato riceve un’entità evento per le automazioni. Con Herald Pro, in **Azioni dei tasti** può anche premere un riquadro di Quick Controls o eseguire un’azione. Android continua a eseguire la normale azione di ogni tasto. Disattiva per interrompere.\n\nADB · MD5 · {fingerprint}",
+        "description": "Usa solo su una rete fidata. ADB fornisce accesso shell; il debug di rete classico non è cifrato, mentre il debug wireless usa TLS. Ogni pulsante rilevato crea un’entità evento per le automazioni. Con Herald Pro, **Azioni pulsanti** può anche premere un riquadro dei Controlli rapidi o eseguire un’azione. Android esegue comunque la normale azione di ogni pulsante. Disattiva per fermare.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Consenti il rilevamento dei tasti tramite ADB",
-          "port": "Porta TCP di ADB"
+          "adb_connection_mode": "Modalità di connessione ADB",
+          "port": "Porta TCP di ADB",
+          "adb_tls_port": "Porta debug wireless (opzionale)",
+          "adb_pair_wireless": "Abbina con codice debug wireless a 6 cifre"
+        },
+        "data_description": {
+          "adb_connection_mode": "Usa il debug di rete classico per la porta 5555 oppure il debug wireless per TV Android 11+ in Wi-Fi. Non è disponibile via Ethernet e Android può disattivarlo dopo un riavvio della TV o un cambio di Wi-Fi.",
+          "port": "Usata solo con il debug di rete classico (di solito 5555). Ignorata in modalità debug wireless.",
+          "adb_tls_port": "Lascia vuoto per trovare automaticamente la porta di debug wireless tramite mDNS, oppure inserisci la porta mostrata sulla TV se mDNS non la raggiunge.",
+          "adb_pair_wireless": "Attiva per abbinare o riabbinare questa TV con un codice di debug wireless a 6 cifre."
         }
       },
       "adb_remote_setup": {
         "title": "Tasti del telecomando (ADB)",
-        "description": "Usa solo reti fidate. ADB consente l’accesso alla shell e può inviare dati in chiaro. Ogni tasto rilevato riceve un’entità evento per le automazioni. Con Herald Pro, in **Azioni dei tasti** può anche premere un riquadro di Quick Controls o eseguire un’azione. Android continua a eseguire la normale azione di ogni tasto. Disattiva per interrompere.\n\nADB · MD5 · {fingerprint}",
+        "description": "Usa solo su una rete fidata. ADB fornisce accesso shell; il debug di rete classico non è cifrato, mentre il debug wireless usa TLS. Ogni pulsante rilevato crea un’entità evento per le automazioni. Con Herald Pro, **Azioni pulsanti** può anche premere un riquadro dei Controlli rapidi o eseguire un’azione. Android esegue comunque la normale azione di ogni pulsante. Disattiva per fermare.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Consenti il rilevamento dei tasti tramite ADB",
-          "port": "Porta TCP di ADB"
+          "adb_connection_mode": "Modalità di connessione ADB",
+          "port": "Porta TCP di ADB",
+          "adb_tls_port": "Porta debug wireless (opzionale)",
+          "adb_pair_wireless": "Abbina con codice debug wireless a 6 cifre"
+        },
+        "data_description": {
+          "adb_connection_mode": "Usa il debug di rete classico per la porta 5555 oppure il debug wireless per TV Android 11+ in Wi-Fi. Non è disponibile via Ethernet e Android può disattivarlo dopo un riavvio della TV o un cambio di Wi-Fi.",
+          "port": "Usata solo con il debug di rete classico (di solito 5555). Ignorata in modalità debug wireless.",
+          "adb_tls_port": "Lascia vuoto per trovare automaticamente la porta di debug wireless tramite mDNS, oppure inserisci la porta mostrata sulla TV se mDNS non la raggiunge.",
+          "adb_pair_wireless": "Attiva per abbinare o riabbinare questa TV con un codice di debug wireless a 6 cifre."
         }
       },
       "adb_remote_menu": {
@@ -1537,8 +1623,13 @@
       "cannot_connect": "Impossibile raggiungere herald.tbrkr.co. Verifica Internet o incolla un token offline HRLD1.",
       "storage_failed": "Home Assistant non ha salvato la licenza di casa. Riprova.",
       "invalid_overrides": "Chiave sconosciuta. Controlla le chiavi ammesse nella descrizione del campo.",
-      "adb_auth_required": "Confronta l’impronta MD5 sopra con quella in «Consentire debug USB?» sulla TV. Se coincidono scegli Consenti e invia di nuovo.",
-      "adb_connect_failed": "Connessione ADB non riuscita. Controlla il debug di rete e verifica che la porta TCP corrisponda a quella della TV.",
+      "adb_auth_required": "La TV non ha autorizzato la chiave ADB di Home Assistant. Con il debug classico, confronta l’impronta MD5 nelle impostazioni ADB con «Consentire debug USB?» e scegli Consenti. Con il debug wireless, riabbina con un nuovo codice a 6 cifre (Android revoca inoltre le chiavi ADB inutilizzate dopo 7 giorni se «Disattiva timeout autorizzazione ADB» non è attivo).",
+      "adb_enable_first": "Attiva prima l’opzione ADB qui sopra prima di abbinare il debug wireless.",
+      "adb_connect_failed": "Impossibile connettersi via ADB. Controlla che il debug sia attivo sulla TV e che modalità di connessione e porta corrispondano.",
+      "adb_pair_invalid_code": "Inserisci il codice di abbinamento a 6 cifre mostrato sulla TV.",
+      "adb_pair_failed": "L’abbinamento del debug wireless è stato rifiutato dalla TV. Tieni aperta la schermata di abbinamento, controlla il codice a 6 cifre e la porta e riprova.",
+      "adb_wireless_not_found": "Impossibile trovare il debug wireless di questa TV tramite mDNS. Verifica che sia attivo (Android può disattivarlo dopo un riavvio o un cambio di Wi-Fi) oppure inserisci manualmente la porta attuale.",
+      "invalid_port": "Inserisci un numero di porta da 1 a 65535 oppure lascia vuoto per il rilevamento automatico mDNS.",
       "invalid_adb_key": "Verifica il percorso della chiave ADB. Deve indicare una chiave privata RSA leggibile.",
       "edition_unknown": "La TV non ha indicato l’edizione. Scegli Standard o Remote shortcut per l’aggiornamento.",
       "unsupported_edition": "Aggiorna l’edizione Google Play tramite Google Play. Gli aggiornamenti ADB non sono disponibili.",
@@ -1762,15 +1853,28 @@
           "init": {
             "title": "Riconnettere ADB su {name}?",
             "description": "Per riavviare Herald o correggere i permessi su {name} serve ADB. Nelle opzioni sviluppatore della TV abilita debug di rete o ADB e invia qui. Se appare la richiesta di debug USB, verificala, scegli «Consenti sempre da questo computer», premi Consenti e invia di nuovo."
+          },
+          "wireless": {
+            "title": "Riconnetti il debug wireless su {name}",
+            "description": "Home Assistant non riesce a raggiungere il debug wireless su {name}. Il debug wireless richiede il Wi-Fi; Android può disattivarlo dopo un riavvio della TV o un cambio di Wi-Fi e assegna una nuova porta alla riattivazione. Sulla TV apri Opzioni sviluppatore, attiva Debug wireless e invia qui. Lascia vuota la porta per mDNS automatico oppure inserisci la porta attuale mostrata sulla TV se mDNS non la raggiunge. Se la TV non si fida più di questa chiave (ad esempio dopo 7 giorni senza uso), riabbina in Configura → Impostazioni TV.",
+            "data": {
+              "adb_tls_port": "Porta debug wireless (opzionale)"
+            },
+            "data_description": {
+              "adb_tls_port": "Lascia vuoto per mDNS automatico oppure inserisci la porta mostrata sotto «Indirizzo IP e porta» sulla TV."
+            }
           }
         },
         "error": {
-          "cannot_connect": "ADB non raggiungibile sulla TV. Verifica il debug di rete.",
-          "auth_required": "La TV non ha autorizzato la chiave ADB di Home Assistant. Verifica la richiesta di debug USB, scegli «Consenti sempre», premi Consenti e invia di nuovo."
+          "cannot_connect": "Impossibile raggiungere ADB sulla TV. Controlla che il debug sia attivo e che la porta corrisponda.",
+          "auth_required": "La TV non ha autorizzato la chiave ADB di Home Assistant. Con il debug classico accetta «Consentire debug USB?» sulla TV e invia di nuovo. Con il debug wireless riabbina in Configura → Impostazioni TV.",
+          "wireless_not_found": "Debug wireless non trovato tramite mDNS. Verifica che sia attivo oppure inserisci la porta attuale mostrata sulla TV.",
+          "invalid_port": "Inserisci un numero di porta da 1 a 65535 oppure lascia vuoto per mDNS automatico."
         },
         "abort": {
           "unknown_entry": "Questa TV non è più configurata in Home Assistant.",
-          "unsupported_edition": "Questa TV non utilizza riparazioni ADB di Android."
+          "unsupported_edition": "Questa TV non utilizza riparazioni ADB di Android.",
+          "settings_changed": "Le impostazioni ADB di questa TV sono cambiate durante il test della connessione, quindi non è stato salvato nulla. Riapri la riparazione o controlla Configura → Impostazioni TV."
         }
       }
     },
@@ -1812,6 +1916,102 @@
     "camera_failed": {
       "title": "Impossibile riprodurre {camera} sulle TV con Herald",
       "description": "Errori di riproduzione consecutivi per {camera} sulle TV con Herald · {count}. Consulta la diagnostica della TV per l’ultimo tentativo. L’avviso scompare quando la riproduzione riesce."
-    }
+    },
+      "free_limit_buttons": {
+        "title": "Herald ha tolto dei pulsanti da una scheda su {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald ha tolto dei pulsanti da una scheda su {name}",
+              "description": "{action} ha inviato {sent} pulsanti. Herald Free ne mostra {kept} su questa TV, quindi la scheda è apparsa con i primi {kept}. Accorcia la scheda oppure attiva Herald Pro in Configura.",
+              "submit": "Ho modificato l’automazione"
+            }
+          }
+        }
+      },
+      "free_limit_wall_cameras": {
+        "title": "Herald ha mostrato meno telecamere insieme su {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald ha mostrato meno telecamere insieme su {name}",
+              "description": "{action} ha chiesto {sent} telecamere insieme. Herald Free ne mostra {kept} insieme su questa TV, quindi il mosaico è apparso con {kept} per pagina. Imposta max su {kept} oppure attiva Herald Pro in Configura.",
+              "submit": "Ho modificato l’automazione"
+            }
+          }
+        }
+      },
+      "free_limit_rotation": {
+        "title": "Herald non ha fatto ruotare le telecamere su {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald non ha fatto ruotare le telecamere su {name}",
+              "description": "{action} ha chiesto la rotazione tra {sent} telecamere. Herald Free non fa ruotare le telecamere da solo su questa TV, quindi il monitor è apparso con la prima telecamera. Usa un monitor singolo o un mosaico, oppure attiva Herald Pro in Configura.",
+              "submit": "Ho modificato l’automazione"
+            }
+          }
+        }
+      },
+      "free_limit_timed_pages": {
+        "title": "Herald non ha cambiato da solo le pagine del mosaico su {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald non ha cambiato da solo le pagine del mosaico su {name}",
+              "description": "{action} ha impostato un intervallo per un mosaico di telecamere. Herald Free cambia pagina solo con il telecomando su questa TV, quindi il mosaico è apparso senza il timer. Togli l’intervallo oppure attiva Herald Pro in Configura.",
+              "submit": "Ho modificato l’automazione"
+            }
+          }
+        }
+      },
+      "free_limit_camera_buttons": {
+        "title": "Herald ha tolto i pulsanti per telecamera da un monitor su {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald ha tolto i pulsanti per telecamera da un monitor su {name}",
+              "description": "{action} ha inviato {sent} pulsanti per singole telecamere. Herald Free non ha pulsanti per telecamera su questa TV, quindi il monitor è apparso senza. Usa pulsanti per tutto il monitor oppure attiva Herald Pro in Configura.",
+              "submit": "Ho modificato l’automazione"
+            }
+          }
+        }
+      },
+      "free_limit_chips": {
+        "title": "Herald non ha aggiunto un chip di stato su {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald non ha aggiunto un chip di stato su {name}",
+              "description": "{action} ha impostato un nuovo chip di stato quando ne erano visibili {kept}. Herald Free ne mostra {kept} su questa TV, quindi il nuovo chip non è stato aggiunto. Cancella un chip che non ti serve più oppure attiva Herald Pro in Configura.",
+              "submit": "Ho modificato l’automazione"
+            }
+          }
+        }
+      },
+      "free_limit_quick_controls": {
+        "title": "Herald non ha aggiunto un Quick Control su {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald non ha aggiunto un Quick Control su {name}",
+              "description": "{action} ha impostato un nuovo chip di comando quando erano visibili {kept} Quick Controls. Herald Free ne mostra {kept} su questa TV, quindi quello nuovo non è stato aggiunto. Cancellane uno che non ti serve più oppure attiva Herald Pro in Configura.",
+              "submit": "Ho modificato l’automazione"
+            }
+          }
+        }
+      },
+      "free_limit_pro_only": {
+        "title": "Un’azione richiede Herald Pro su {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Un’azione richiede Herald Pro su {name}",
+              "description": "{action} è stata chiamata in un modo che richiede Herald Pro su questa TV e non è stata inviata. Modifica l’automazione oppure attiva Herald Pro in Configura.",
+              "submit": "Ho modificato l’automazione"
+            }
+          }
+        }
+      }
   }
 }

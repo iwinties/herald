@@ -26,7 +26,7 @@ If the TV has a new address, open it under **TVs** and choose **Change address**
 <details>
 <summary>Which TV versions work with Companion?</summary>
 
-Basic pairing on Android TV, Google TV and Fire TV needs Herald `0.9.0` or later. For the latest controls, use `0.14.1` on those devices, `0.6.2` on Samsung Tizen (Preview) or the `0.5.0` Overlay package on LG webOS (Preview).
+Basic pairing on Android TV, Google TV and Fire TV needs Herald `0.9.0` or later. For the latest controls, use `0.15.0` on those devices, `0.6.3` on Samsung Tizen (Preview) or the `0.5.1` Overlay package on LG webOS (Preview).
 
 All three versions support photos, voice notes and shared cameras. Bluetooth alerts from an iPhone require Android 12 or later with Bluetooth LE advertising.
 
@@ -36,7 +36,7 @@ All three versions support photos, voice notes and shared cameras. Bluetooth ale
 
 - **Free** covers one TV, delivery status and the current reply.
 - **TV Pro** lets a Manager switch viewing modes, saved Quick Controls panels and camera tours on the TV.
-- **Herald Complete** adds the reply inbox, multi-TV sending, [fuller phone alerts](#forward-phone-alerts) and advanced mobile editing. Your role still controls what you can do on each TV.
+- **Herald Complete** adds the reply inbox, multi-TV sending, [fuller phone alerts](#forward-phone-alerts) and advanced mobile editing. One plan covers everyone at home: every phone you pair with a TV that has your plan gets Herald Complete. Your role still controls what you can do on each TV.
 
 TV Pro purchases before January 1, 2027 (00:00 UTC) include Complete. Supporter always includes it. Pair the eligible TV or restore the purchase through the store where you bought it. Check your recipients before sending a saved draft.
 

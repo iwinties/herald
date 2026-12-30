@@ -58,9 +58,11 @@ class AppUpdate(BoxEntity, UpdateEntity):
             or not entry.unique_id or not valid_pin(entry.data.get("cert_sha256"))
         ):
             return None
+        target = adb_updater.adb_target_from_entry(entry)
         return (
             edition, entry.unique_id, entry.data.get("host"), entry.data.get("cert_sha256"),
-            opts.get("adb_port", 5555), opts.get("adb_key_path", ""),
+            target.mode, target.port, target.tls_port, target.tls_guid,
+            opts.get("adb_key_path", ""),
         )
 
     @property
@@ -172,9 +174,14 @@ class AppUpdate(BoxEntity, UpdateEntity):
         except adb_updater.AdbUpdateError as exc:
             if exc.code == "tv_busy":
                 outcome = "waiting"
-            elif exc.code not in ("download_failed", "adb_connect_failed", "identity_mismatch", "update_changed"):
+            elif exc.code not in (
+                "download_failed", "adb_connect_failed", "adb_wireless_not_found",
+                "identity_mismatch", "update_changed",
+            ):
                 outcome = "attention"
-            if authorized() and exc.code in ("adb_connect_failed", "adb_auth_required"):
+            if authorized() and exc.code in (
+                "adb_connect_failed", "adb_auth_required", "adb_wireless_not_found",
+            ):
                 await self.coordinator.async_note_adb(exc)
         except Exception as exc:
             # Do not persist connection details, command output or paths in HA state.
@@ -267,10 +274,14 @@ class AppUpdate(BoxEntity, UpdateEntity):
             self._attr_update_percentage = 1
             self.async_write_ha_state()
             try:
+                target = adb_updater.adb_target_from_entry(self.coordinator.entry)
+                key_kwargs = {"require_pub": False} if target.mode == adb_updater.ADB_MODE_WIRELESS else {}
                 key_path, _ = await adb_updater.ensure_adb_key(
-                    self.hass, opts.get("adb_key_path") or None, create=automatic_allowed is None
+                    self.hass,
+                    opts.get("adb_key_path") or None,
+                    create=automatic_allowed is None,
+                    **key_kwargs,
                 )
-                adb_port = int(opts.get("adb_port") or 5555)
 
                 def _on_progress(pct: int) -> None:
                     self._attr_update_percentage = pct
@@ -281,12 +292,13 @@ class AppUpdate(BoxEntity, UpdateEntity):
                     self.coordinator,
                     target_version,
                     configured_edition,
-                    adb_port,
+                    target.port,
                     key_path,
                     progress_cb=_on_progress,
                     release_tag=release.tag if release and target_version == release.version else None,
                     automatic_allowed=automatic_allowed,
                     wait_while_busy=wait_while_busy,
+                    **adb_updater.wireless_kwargs(target),
                 )
                 await self.coordinator.async_note_adb()
                 await self.coordinator.async_refresh()

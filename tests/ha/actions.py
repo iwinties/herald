@@ -69,8 +69,9 @@ async def one_tv_away(hass, a, b, x, y):
                 assert failed["ok"] is False and failed["status"] == 0 and failed["error"], failed
     print("PASS a TV that is on gets its card, monitor, speech or chip while an unavailable one is still being asked")
 
-    # It answers after all, but the card is over its limits. That is its own error.
+    # It answers after all, but the card is over its limits. Its own card is cut to them (tests/ha/free_limits.py).
     five = [{"id": str(n), "text": str(n)} for n in range(5)]
+    cut = [{"kind": "buttons", "left_out": 3}]
     free, pro = b.policy(), a.policy(license="pro")
     with patch.dict(a.flags, pro), patch.dict(b.flags, free), patch.object(x, "data", {**x.data, **pro}), \
             patch.object(y, "data", {**y.data, **free}):
@@ -79,8 +80,9 @@ async def one_tv_away(hass, a, b, x, y):
             gate.back = True
             gate.open.set()
             reply = await job
-        assert reply[ids[0]]["ok"] and reply[ids[1]]["status"] == 402 and not sent(b, *cards), reply
-    # The TV that is on refuses, and the other one still gets the card.
+        assert reply[ids[0]]["ok"] and "trimmed" not in reply[ids[0]] and reply[ids[1]]["trimmed"] == cut, reply
+        assert [len(sent(tv, *cards)[0]["buttons"]) for tv in (a, b)] == [5, 2]
+    # The TV that is on gets the short card, and the other one still gets all of it.
     with patch.dict(a.flags, free), patch.dict(b.flags, pro), patch.object(x, "data", {**x.data, **free}), \
             patch.object(y, "data", {**y.data, **pro}), away(y) as gate:
         gate.back = True
@@ -88,8 +90,8 @@ async def one_tv_away(hass, a, b, x, y):
         a.calls.clear()
         b.calls.clear()
         reply = await action(hass, "show_card", device_id=ids, title="Five buttons", buttons=five)
-        assert reply[ids[0]]["status"] == 402 and reply[ids[1]]["ok"], reply
-        assert not sent(a, *cards) and len(sent(b, *cards)) == 1
+        assert reply[ids[0]]["trimmed"] == cut and reply[ids[1]]["ok"] and "trimmed" not in reply[ids[1]], reply
+        assert [len(sent(tv, *cards)[0]["buttons"]) for tv in (a, b)] == [2, 5]
     await x.async_refresh()
     await y.async_refresh()
 
@@ -256,19 +258,18 @@ async def exercise(hass, a, b, root):
         first.reset_mock()
         split = await action(hass, "show_monitor", device_id=ids, id="p2", streams=[fake_stream],
                              camera_controls=rows)
-        assert split[ids[1]]["ok"] and split[ids[0]]["status"] == 402
-        assert "including Dismiss" in split[ids[0]]["error"] and "https:" not in split[ids[0]]["error"]
+        # The new Free TV shows Dismiss and the first reply. What Free limits cut is in tests/ha/free_limits.py.
+        assert split[ids[1]]["ok"] and split[ids[0]]["trimmed"] == [{"kind": "buttons", "left_out": 2}], split
+        assert [z["id"] for z in first.await_args.args[2]["buttons"]] == ["dismiss", "r0"]
         assert [z["id"] for z in second.await_args.args[2]["buttons"]] == ["r0", "r1", "r2", "dismiss"]
-        first.assert_not_awaited()
+        first.reset_mock()
         with patch("custom_components.herald.webrtc.resolve") as resolve, \
              patch("custom_components.herald.webrtc.bind_monitor") as bind, \
              patch("custom_components.herald.services.prepare_for_tv") as media:
-            for opts in ({"mode": "rotate"}, {"preload": "all"}, {"mode": "wall", "max": 5},
-                         {"mode": "wall", "interval": 20}):
-                failed = await east("show_monitor", id="p1", streams=["camera.fixture"] * 5, **opts)
-                assert failed["status"] == 402, failed
-            failed = await east("show_card", id="p1", image={"camera": "camera.fixture"}, buttons=rows)
-            assert failed["status"] == 402 and "two buttons" in failed["error"], failed
+            # Preloading every camera has no Free fallback: refused before a camera is opened, and with no
+            # web address for a TV from Google Play.
+            failed = await east("show_monitor", id="p1", streams=["camera.fixture"] * 5, preload="all")
+            assert failed["status"] == 402 and "https:" not in failed["error"], failed
             resolve.assert_not_awaited()
             bind.assert_not_called()
             media.assert_not_awaited()
@@ -278,11 +279,11 @@ async def exercise(hass, a, b, root):
                             ({"mode": "single", "preload": "next"}, 6)):
             assert (await east("show_monitor", streams=[fake_stream] * count, **opts))["ok"]
         with patch.object(a, "chips", {r["id"]: dict(r) for r in rows}):
-            assert (await east("set_chip", id="four", text="No slot"))["status"] == 402
+            assert (await east("set_chip", id="four", text="No slot"))["skipped"] == "free_limit"
             assert "four" not in a.chips
             assert (await east("set_chip", id="r0", text="Same slot"))["ok"]
             a.chips["r2"]["expires_at"] = 1
-            assert (await east("set_chip", id="four", text="Recovered"))["ok"]
+            assert "skipped" not in await east("set_chip", id="four", text="Recovered") and "four" in a.chips
         with patch.dict(a.settings, looks=[dict(r) for r in rows]):
             assert (await east("save_look", id="four", style={"padding": "compact"}))["status"] == 402
             assert (await east("save_look", id="r1", style={"padding": "compact"}))["ok"]
@@ -5630,6 +5631,7 @@ async def exercise(hass, a, b, root):
             ("on_pause", {"delivery": "on_pause", "wait_s": 30, "title": "Wait pause", "style": {"sound": "chime"}}),
             ("next_available", {"delivery": "next_available", "wait_s": 30, "title": "Wait next", "style": {"sound": "chime"}}),
             ("camera_toggle", {"camera_toggle": True, "id": "cat-tog", "video": {"url": "rtsp://fixture.invalid/cam"}, "title": "Cam", "style": {"sound": "chime"}}),
+            ("toggle", {"toggle": True, "id": "cat-card-tog", "title": "Chart", "style": {"sound": "chime"}}),
             ("camera_controls", {"id": "cat-ctl", "video": {"url": "rtsp://fixture.invalid/cam"}, "camera_controls": [{"id": "unlock", "label": "Unlock"}], "title": "Porch", "style": {"sound": "chime"}}),
             ("media_only", {"image": {"icon": "mdi:door"}, "style": {"sound": "chime"}}),
         ]
@@ -5644,6 +5646,7 @@ async def exercise(hass, a, b, root):
                 else:
                     await x.snapshot()
                 a.cards.pop("cat-tog", None)
+                a.cards.pop("cat-card-tog", None)
                 mock_cast_play.reset_mock()
                 res_ex = await east("show_card", category=cat_name, **payload)
                 assert res_ex["ok"] is True, (label, mode_name, res_ex)
@@ -5653,6 +5656,7 @@ async def exercise(hass, a, b, root):
                 mock_cast_play.assert_not_awaited()
             await x.snapshot()
         await east("clear_card", id="cat-tog")
+        await east("clear_card", id="cat-card-tog")
         await east("clear_card", id="cat-ctl")
 
         # 4. Lost visual reply with announce: False makes strictly ONE POST (no retry).
@@ -5990,6 +5994,70 @@ async def exercise(hass, a, b, root):
         a.flags["viewing_v1"] = prev_v1_flag
     await x.async_refresh()
     print("PASS diagnostics exports stream_music volume/max/muted and viewing_v1/mode/source/selection")
+
+    # General card toggle (`toggle: true`) on non-video cards (PLAN-20261228-card-toggle-last-card T01).
+    for tog_id, tog_extra in (
+        ("text_toggle", {"title": "Status", "message": "Tariff chart"}),
+        ("image_toggle", {"image": {"icon": "mdi:chart-bar"}, "style": {"placement": "fullscreen", "size": "full", "duration": 60, "sound": "none"}}),
+    ):
+        a.cards.pop(tog_id, None)
+        opened = await east("show_card", id=tog_id, toggle=True, **tog_extra)
+        assert opened["ok"] is True and tog_id in a.cards, (tog_id, opened)
+        sent = last(a, "cards")
+        assert "toggle" not in sent and "camera_toggle" not in sent, sent
+        # Another card appearing in between does not break toggling this specific card off.
+        await east("show_card", id="interloper", title="Doorbell")
+        assert "interloper" in a.cards and tog_id in a.cards
+        closed = await east("show_card", id=tog_id, toggle=True, **tog_extra)
+        assert closed["ok"] is True and tog_id not in a.cards and "interloper" in a.cards, (tog_id, closed)
+        await east("clear_card", id="interloper")
+
+    # Concurrent double-taps serialize via per-ID lock: open once, close once.
+    fast_before = sum(row.get("id") == "fast_card_toggle" for row in a.seen("POST", "cards"))
+    fast_params = {"device_id": [x.device_id], "id": "fast_card_toggle", "toggle": True, "title": "Chart"}
+    await asyncio.gather(*(action(hass, "show_card", **fast_params) for _ in range(2)))
+    assert "fast_card_toggle" not in a.cards
+    assert sum(row.get("id") == "fast_card_toggle" for row in a.seen("POST", "cards")) == fast_before + 1
+
+    # Closing an already-open card succeeds even when opening it would fail _preflight.
+    prev_allowances = a.flags.get("allowances_v1")
+    prev_max_buttons = a.flags.get("max_card_buttons")
+    try:
+        a.flags["allowances_v1"] = a.policy(license="pro")["allowances_v1"]
+        a.flags["max_card_buttons"] = 3
+        await x.async_refresh()
+        a.cards["downgraded_toggle"] = {"id": "downgraded_toggle", "category": "general", "state": "showing"}
+        four_buttons = [{"id": f"b{i}", "label": f"B{i}", "action": "event"} for i in range(4)]
+        closed_dg = await east("show_card", id="downgraded_toggle", toggle=True, title="Close me", buttons=four_buttons)
+        assert closed_dg["ok"] is True and "downgraded_toggle" not in a.cards, closed_dg
+        posts_before_dg = len(a.seen("POST", "cards"))
+        reopen_dg = await east("show_card", id="downgraded_toggle", toggle=True, title="Close me", buttons=four_buttons)
+        assert reopen_dg["ok"] is False and len(a.seen("POST", "cards")) == posts_before_dg, reopen_dg
+    finally:
+        if prev_allowances is None:
+            a.flags.pop("allowances_v1", None)
+        else:
+            a.flags["allowances_v1"] = prev_allowances
+        a.flags["max_card_buttons"] = prev_max_buttons
+        a.cards.pop("downgraded_toggle", None)
+        await x.async_refresh()
+
+    # Validation refusals for toggle and backwards-compatible camera_toggle.
+    for bad_toggle in (
+        {"device_id": [x.device_id], "toggle": True, "title": "No ID"},
+        {"id": "no_tv_toggle", "toggle": True, "title": "Untargeted"},
+        {"device_id": [x.device_id, y.device_id], "id": "two_tv_toggle", "toggle": True, "title": "Two TVs"},
+        {"device_id": [x.device_id], "id": "spoken_toggle", "toggle": True, "title": "Spoken", "announce": True},
+        {"device_id": [x.device_id], "id": "delayed_toggle", "toggle": True, "title": "Later", "delivery": "on_pause", "wait_s": 30},
+        {"device_id": [x.device_id], "id": "cam_no_video", "camera_toggle": True, "title": "Not a camera"},
+    ):
+        try:
+            await action(hass, "show_card", **bad_toggle)
+        except ServiceValidationError:
+            pass
+        else:
+            raise AssertionError(f"Expected ServiceValidationError for {bad_toggle!r}")
+    print("PASS general card toggle: text/image open+close, interloper resilience, concurrency, preflight bypass on close, validation")
 
     bootstrap = HeraldClient(hass, "127.0.0.1", b.port, token=b.token)
     await bootstrap.request("GET", "info")

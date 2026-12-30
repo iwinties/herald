@@ -10,7 +10,7 @@ import re
 import time
 from collections.abc import Mapping
 
-from . import adb_remote, allowances, lg_wake, pro, tv_power
+from . import adb_remote, adb_updater, allowances, lg_wake, pro, tv_power
 from .client import SAFE_ERRORS, ApiError
 from .const import DOMAIN, PORT, SPEAKERS
 
@@ -84,6 +84,7 @@ CARD_STATES = [
     "playing",
     "failed",
 ]
+MEDIA_STATES = ("shown", "playing", "failed")
 CARD_REASONS = [
     "expired",
     "cleared",
@@ -178,10 +179,12 @@ def receiver_status(source):
         result["last_card"] = fields(
             card,
             numbers="ms",
-            flags="after_first_frame",
+            flags="after_first_frame visible",
             type=CARD_TYPES,
             state=CARD_STATES,
             kind=("image", "video"),
+            media_kind=("image", "video"),
+            media_state=MEDIA_STATES,
             reason=CARD_REASONS,
             failure=PLAYBACK_FAILURES,
             fallback=PLAYBACK_FAILURES + ("unknown",),
@@ -811,6 +814,10 @@ def receiver_diagnostics(raw):
     if uptime is not None:
         out["uptime_s"] = uptime
     out["platform"] = _sanitize_platform(raw.get("platform"))
+    # A Samsung TV names the app that opened Herald last. Only an application ID passes, as the TV writes it.
+    caller = raw.get("launch_caller")
+    if isinstance(caller, str) and len(caller) <= 128 and re.fullmatch(r"[A-Za-z0-9._?-]*", caller):
+        out["launch_caller"] = caller
     attempts = []
     seen_seqs = set()
     raw_attempts = raw.get("media_attempts")
@@ -975,6 +982,14 @@ async def async_get_config_entry_diagnostics(hass, entry):
         if isinstance(box.data, dict) and box.data.get("edition") == "webos":
             result["lg_wake"] = lg_wake.get(hass).status(entry)
         options = getattr(entry, "options", None) or {}
+        adb_target = adb_updater.adb_target_from_entry(entry)
+        if (
+            options.get("adb_update_enabled")
+            or options.get("adb_recovery_enabled")
+            or adb_target.mode == adb_updater.ADB_MODE_WIRELESS
+        ):
+            result["adb_connection_mode"] = adb_target.mode
+            result["adb_wireless_paired"] = bool(adb_target.tls_guid)
         result["tv_power"] = {
             "entity_set": bool(options.get(tv_power.ENTITY_OPTION)),
             "mac_set": bool(options.get(tv_power.MAC_OPTION)),

@@ -2789,6 +2789,116 @@ async def exercise(hass, a, b, root):
         await box.async_refresh()
         ps.close_all(box)
 
+    # sensor.<tv>_last_card lifecycle vs media state normalization across events, polls, and restarts
+    # (PLAN-20261228-card-toggle-last-card T02).
+    saved_last_card = a.flags.get("last_card")
+    saved_stream = a.stream
+    try:
+        a.flags["last_card"] = {"id": "energy", "category": "general", "state": "showing"}
+        a.emit("card.shown", id="energy", category="general", ms=18)
+        await until(lambda: box.data.get("last_card", {}).get("id") == "energy"
+                    and box.data["last_card"].get("type") == "card.shown")
+        card_state = state("sensor", "last_card")
+        assert card_state.state == "energy", card_state
+        assert card_state.attributes["state"] == "showing" and card_state.attributes["visible"] is True, card_state.attributes
+        assert card_state.attributes["category"] == "general" and card_state.attributes["ms"] == 18
+
+        a.emit("card.media", id="energy", kind="image", state="shown", ms=350)
+        await until(lambda: box.data["last_card"].get("type") == "card.media"
+                    and box.data["last_card"].get("media_state") == "shown")
+        card_state = state("sensor", "last_card")
+        assert card_state.attributes["state"] == "showing" and card_state.attributes["visible"] is True, card_state.attributes
+        assert card_state.attributes["category"] == "general"
+        assert card_state.attributes["media_kind"] == "image" and card_state.attributes["media_state"] == "shown"
+        assert card_state.attributes["ms"] == 350 and "kind" not in card_state.attributes
+
+        a.emit("card.media", id="energy", kind="video", state="failed", ms=900, failure="host")
+        await until(lambda: box.data["last_card"].get("media_state") == "failed")
+        card_state = state("sensor", "last_card")
+        assert card_state.attributes["state"] == "showing" and card_state.attributes["visible"] is True
+        assert card_state.attributes["media_kind"] == "video" and card_state.attributes["failure"] == "host"
+
+        a.emit("card.media", id="energy", kind="video", state="playing", ms=1100)
+        await until(lambda: box.data["last_card"].get("media_state") == "playing")
+        card_state = state("sensor", "last_card")
+        assert card_state.attributes["state"] == "showing" and card_state.attributes["visible"] is True
+        assert "failure" not in card_state.attributes
+
+        # 30-second status poll for the same card & lifecycle state keeps media metadata instead of flip-flopping.
+        await box.async_refresh()
+        card_state = state("sensor", "last_card")
+        assert card_state.attributes["state"] == "showing" and card_state.attributes["visible"] is True
+        assert card_state.attributes["type"] == "card.media"
+        assert card_state.attributes["media_kind"] == "video" and card_state.attributes["media_state"] == "playing"
+
+        a.flags["last_card"] = {"id": "energy", "category": "general", "state": "ended"}
+        a.emit("card.ended", id="energy", reason="expired")
+        await until(lambda: box.data["last_card"].get("state") == "ended")
+        card_state = state("sensor", "last_card")
+        assert card_state.attributes["state"] == "ended" and card_state.attributes["visible"] is False
+        assert card_state.attributes["reason"] == "expired" and card_state.attributes["category"] == "general"
+        assert card_state.attributes["media_kind"] == "video" and card_state.attributes["media_state"] == "playing"
+
+        await box.async_refresh()
+        card_state = state("sensor", "last_card")
+        assert card_state.attributes["state"] == "ended" and card_state.attributes["visible"] is False
+        assert card_state.attributes["reason"] == "expired" and card_state.attributes["type"] == "card.ended"
+
+        # Stale in-flight /v1/status snapshot with an older event_seq must not revert ended back to showing.
+        stale_status = {
+            **box.data,
+            "ok": True,
+            "stream": a.stream,
+            "event_seq": len(a.events) - 1,
+            "last_card": {"id": "energy", "category": "general", "state": "showing"},
+        }
+        a.next["GET", "status"] = (200, stale_status)
+        await box.async_refresh()
+        card_state = state("sensor", "last_card")
+        assert card_state.attributes["state"] == "ended" and card_state.attributes["visible"] is False
+
+        # Receiver restart (new stream) with the same card ID drops stale media_state from the previous run.
+        a.stream = "restarted-stream-last-card"
+        a.flags["last_card"] = {"id": "energy", "category": "general", "state": "showing"}
+        await box.async_refresh()
+        card_state = state("sensor", "last_card")
+        assert card_state.attributes["state"] == "showing" and card_state.attributes["visible"] is True
+        assert "media_state" not in card_state.attributes and "reason" not in card_state.attributes
+
+        # Guest mode / empty status clears sensor.<tv>_last_card cleanly.
+        for cleared in (None, {}):
+            a.flags["last_card"] = cleared
+            await box.async_refresh()
+            card_state = state("sensor", "last_card")
+            assert card_state.state == "unknown", (cleared, card_state)
+            assert "state" not in card_state.attributes and "visible" not in card_state.attributes
+
+        # card.skipped and card.updated keep lifecycle accurate and clear stale media/reason keys.
+        a.stream = saved_stream
+        a.flags["last_card"] = {}
+        await box.async_refresh()
+        a.emit("card.shown", id="energy", category="general", ms=9)
+        a.emit("card.media", id="energy", kind="image", state="shown", ms=200)
+        a.emit("card.updated", id="energy")
+        await until(lambda: box.data["last_card"].get("type") == "card.updated")
+        card_state = state("sensor", "last_card")
+        assert card_state.attributes["state"] == "showing" and card_state.attributes["visible"] is True
+        assert card_state.attributes["category"] == "general"
+        assert "media_state" not in card_state.attributes and "reason" not in card_state.attributes
+
+        a.emit("card.skipped", id="quiet_card", reason="dnd")
+        await until(lambda: box.data["last_card"].get("id") == "quiet_card")
+        card_state = state("sensor", "last_card")
+        assert card_state.state == "quiet_card"
+        assert card_state.attributes["state"] == "skipped" and card_state.attributes["visible"] is False
+        assert card_state.attributes["reason"] == "dnd"
+        print("PASS sensor.last_card keeps lifecycle, visible, and media_state consistent across events, polls, and restarts")
+    finally:
+        a.next.pop(("GET", "status"), None)
+        a.stream = saved_stream
+        a.flags["last_card"] = {} if saved_last_card is None else saved_last_card
+        await box.async_refresh()
+
 
 if __name__ == "__main__":
     run(exercise)

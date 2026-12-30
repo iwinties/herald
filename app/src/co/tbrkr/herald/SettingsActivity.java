@@ -98,7 +98,7 @@ public final class SettingsActivity extends Activity {
     private String editingLook, integration;
     private boolean pickingLook;
     private Auth.Client selectedClient;
-    private String proCode, proPollToken, proUrl, proError;
+    private String proCode, proPollToken, proUrl, proError, proPrice;
     private boolean proBusy;
     private int proSessionGen, proConsecutiveErrors;
     private long proDeadlineElapsedMs, proMaxDeadlineElapsedMs;
@@ -112,7 +112,6 @@ public final class SettingsActivity extends Activity {
     private boolean playRestoreRequested;
 
     private ShowcasePolicy.Launch settingsLaunch;
-    private long openingUntil;
     private boolean ownershipChecked;
     private FrameLayout demoPanel;
     private Dialog previewDialog;
@@ -128,8 +127,8 @@ public final class SettingsActivity extends Activity {
                 intent.hasCategory(Intent.CATEGORY_LEANBACK_LAUNCHER) || intent.hasCategory(Intent.CATEGORY_LAUNCHER),
                 intent.getData() != null || intent.getSelector() != null ||
                 (intent.getFlags() & (Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY | Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT)) != 0);
-        settingsLaunch = new ShowcasePolicy.Launch(direct && HeraldService.instance() != null);
-        openingUntil = SystemClock.elapsedRealtime() + 1000;
+        settingsLaunch = new ShowcasePolicy.Launch(direct && HeraldService.instance() != null,
+                SystemClock.elapsedRealtime(), Entitlements.isPlayBuild());
     }
 
     @Override public void onUserInteraction() {
@@ -164,9 +163,10 @@ public final class SettingsActivity extends Activity {
 
     private void considerDemo() {
         if (!hasWindowFocus() || demoPanel != null) return;
-        // Resolve ownership during the initial window opening only. A delayed store callback,
-        // user input, a cancellation or a return from another screen never schedules a prompt.
-        if (SystemClock.elapsedRealtime() > openingUntil) settingsLaunch.cancel();
+        // Resolve ownership during the initial window opening only. A store callback after that
+        // (ShowcasePolicy.Launch names the limit), user input, a cancellation or a return from
+        // another screen never schedules a prompt.
+        settingsLaunch.at(SystemClock.elapsedRealtime());
         if (Entitlements.isPlayBuild() && !ownershipChecked) return;
         int index = settingsLaunch.take(service == null ? null : service.showcase,
                 System.currentTimeMillis() / 1000L, this::clearForDemo);
@@ -188,6 +188,11 @@ public final class SettingsActivity extends Activity {
         heading(card, "HERALD PRO   ·   " + (index + 1) + " / 3", .021f, GOLD_LIGHT, true);
         heading(card, scene[offset], .048f, TEXT, true).setPadding(0, sh(.012f), 0, 0);
         heading(card, scene[offset + 1], .026f, TEXT, false);
+        // What Pro is, in the line the Pro page opens with. It names no price: the page behind the
+        // activation code does, and Google Play shows its own.
+        boolean play = Entitlements.isPlayBuild();
+        heading(card, getString(play ? R.string.play_once : R.string.pro_home), .021f, MUTED, false)
+                .setPadding(0, sh(.006f), 0, 0);
         TextView picture = heading(card, getString(R.string.tips_sample), .026f, 0xff9ee5ef, true);
         picture.setGravity(Gravity.CENTER);
         picture.setBackground(shape(0xff0b141e, false));
@@ -215,17 +220,22 @@ public final class SettingsActivity extends Activity {
             };
             sceneStep.run();
         });
-        button(card, getString(R.string.tips_unlock)).setOnClickListener(v -> {
+        // The press asks for the activation code at once, so the button says so. The Google Play
+        // edition has no code: it opens the Pro page on its purchase button.
+        button(card, getString(play ? R.string.tips_unlock : R.string.activate_phone)).setOnClickListener(v -> {
             boolean ready = clearForDemo();
             closeDemo();
-            if (ready) openHeraldProSection(false);
+            if (!ready) return;
+            openHeraldProSection(ProClient.SCREEN_REMINDER);
+            View buy = play ? rows.findViewWithTag(BUY_TAG) : null;
+            if (buy != null) buy.requestFocus();
         });
         button(card, getString(R.string.restore)).setOnClickListener(v -> {
             boolean ready = clearForDemo();
             closeDemo();
             if (!ready) return;
-            openHeraldProSection(!Entitlements.isPlayBuild());
-            if (Entitlements.isPlayBuild()) restorePlay();
+            openHeraldProSection(ProClient.SCREEN_REMINDER);
+            if (play) restorePlay();
         });
         button(card, getString(R.string.tips_never)).setOnClickListener(v -> {
             if (demoOwner != null && !demoOwner.showcase.setReminders(false)) feedback(getString(R.string.tips_failed));
@@ -291,8 +301,9 @@ public final class SettingsActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        beginSettingsLaunch(state);
+        // The edition decides how long the launch may wait, so read it first.
         Entitlements.setPlayBuild(HeraldService.readPlayBuildFlag(this));
+        beginSettingsLaunch(state);
         try { settingsPolicy = HeraldService.readPolicy(this); }
         catch (java.io.IOException unavailable) { /* Setup offers a retry. */ }
         receiving = HeraldService.receiving(this);
@@ -308,6 +319,7 @@ public final class SettingsActivity extends Activity {
                 proCode = savedCode;
                 proPollToken = savedTok;
                 proUrl = savedUrl;
+                proPrice = state.getString("proPrice");
                 proDeadlineElapsedMs = savedDeadline;
                 proMaxDeadlineElapsedMs = state.getLong("proMaxDeadlineElapsedMs", savedDeadline);
             }
@@ -490,6 +502,7 @@ public final class SettingsActivity extends Activity {
             state.putString("proCode", proCode);
             state.putString("proPollToken", proPollToken);
             state.putString("proUrl", proUrl);
+            state.putString("proPrice", proPrice);
             state.putLong("proDeadlineElapsedMs", proDeadlineElapsedMs);
             state.putLong("proMaxDeadlineElapsedMs", proMaxDeadlineElapsedMs);
         }
@@ -1458,7 +1471,7 @@ public final class SettingsActivity extends Activity {
         previewLooks.setOnClickListener(v -> {
             if (!currentPreview(upgradeDialog[0])) return;
             closeDemo();
-            previewProShowcase(showcaseStart);
+            previewProShowcase(showcaseStart, ProClient.SCREEN_LIMIT);
         });
 
         Button demo = button(previewRow, getString(R.string.demo_try));
@@ -1473,7 +1486,7 @@ public final class SettingsActivity extends Activity {
         TextView price = new TextView(this);
         price.setText(Entitlements.isPlayBuild()
                 ? getString(R.string.play_once)
-                : getString(R.string.pro_price, Entitlements.PRO_PRICE) + " · " + getString(R.string.pro_offline));
+                : proPriceText() + " · " + getString(R.string.pro_offline));
         price.setTextColor(MUTED);
         price.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0185f));
         price.setLineSpacing(0f, 1.25f);
@@ -1484,7 +1497,7 @@ public final class SettingsActivity extends Activity {
 
         upgradeDialog[0] = showStyledDialog("Herald", true, scroll, getString(R.string.not_now),
                 Entitlements.isPlayBuild() ? getString(R.string.view_pro) : getString(R.string.activate_phone), true, false,
-                () -> openHeraldProSection(!Entitlements.isPlayBuild()));
+                () -> openHeraldProSection(ProClient.SCREEN_LIMIT));
         watchPreview(upgradeDialog[0]);
     }
     private void act(Runnable action) {
@@ -1666,6 +1679,8 @@ public final class SettingsActivity extends Activity {
     }
 
     private static final Object OPTIONS_TAG = new Object();
+    /** Buy Herald Pro on the Google Play edition's Pro page. */
+    private static final Object BUY_TAG = new Object();
 
     private String optionsKey() {
         if (integration != null) return "integration." + integration;
@@ -2662,6 +2677,7 @@ public final class SettingsActivity extends Activity {
         action("Camera tours", this::cameraTours);
         action(getString(R.string.phone_look), this::reviewPhoneLook);
         iphoneAlerts();
+        if (service.awayVisible()) heraldAnywhere();
         for (Auth.Client c : auth.localClients())
             action(c.name + " · " + PairingWindow.roleLabel(this, c.role), () -> { selectedClient = c; render(0); }).setTag(c.name);
         if (service.settings().pairingAllowed() && moreOptions()) group("pairing", "allowed");
@@ -2690,6 +2706,25 @@ public final class SettingsActivity extends Activity {
     private void setAncs(boolean on, int focus) {
         service.changeSettings(Json.fields("ancs", Json.fields("enabled", on)));
         render(focus);
+    }
+
+    /** Shown only once a pass is stored or the service is on; the remote can turn it off, never on. */
+    private void heraldAnywhere() {
+        String st = service.awayState();
+        String label;
+        switch (st) {
+            case "on": label = getString(R.string.on); break;
+            case "ended": label = getString(R.string.away_state_ended); break;
+            case "unavailable": label = getString(R.string.away_state_unavailable); break;
+            default: label = getString(R.string.off); break;
+        }
+        int index = rows.getChildCount();
+        LinearLayout row = valueRow(getString(R.string.away_label), label, null);
+        bindLeftToRail(row);
+        if (!"off".equals(st)) {
+            row.setOnClickListener(v -> confirm(getString(R.string.away_off_title), getString(R.string.away_off_help),
+                    getString(R.string.away_turn_off), () -> service.turnOffAway(() -> runOnUiThread(() -> render(index)))));
+        }
     }
 
     private void updateAncs() {
@@ -3040,12 +3075,13 @@ public final class SettingsActivity extends Activity {
     }
 
     /** Opens an app's page in the Google Play app. Needs no permission and no package query. */
-    private void openPlayListing(String packageName) {
+    /** {@code noStore}: what to say when Google Play cannot be opened. It names the app to search for. */
+    private void openPlayListing(String packageName, int noStore) {
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + packageName))
                     .setPackage("com.android.vending"));
         } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
-            feedback(getString(R.string.remote_keys_no_store));
+            feedback(getString(noStore));
         }
     }
 
@@ -3055,7 +3091,8 @@ public final class SettingsActivity extends Activity {
         if (provider == null) {
             if ("play".equals(HeraldService.detectEdition(this))) {
                 line(getString(R.string.remote_keys_need));
-                action(getString(R.string.remote_keys_play), () -> openPlayListing(RemoteBridgeContract.ADDON_PACKAGE));
+                action(getString(R.string.remote_keys_play),
+                        () -> openPlayListing(RemoteBridgeContract.ADDON_PACKAGE, R.string.remote_keys_no_store));
             } else {
                 line("To test or assign remote buttons, install the Herald Remote Keys add-on or the Remote shortcut APK. See About → Update Herald.");
             }
@@ -3590,7 +3627,11 @@ public final class SettingsActivity extends Activity {
     private void privacyRow() {
         action(getString(R.string.privacy), () -> {
             TextView msg = new TextView(this);
-            msg.setText(R.string.privacy_text);
+            String privacy = getString(R.string.privacy_text);
+            if (service != null && service.awayVisible()) {
+                privacy = privacy + "\n\n" + getString(R.string.privacy_away_text);
+            }
+            msg.setText(privacy);
             msg.setTextColor(MUTED);
             msg.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.021f));
             msg.setLineSpacing(0f, 1.3f);
@@ -3679,7 +3720,12 @@ public final class SettingsActivity extends Activity {
         watchPreview(dialog);
     }
 
-    private void openHeraldProSection(boolean startQr) {
+    /**
+     * Opens the Herald Pro page and asks for an activation code at once. {@code screen} is the
+     * ProClient.SCREEN word for where the person asked. The Google Play edition has no code and
+     * sends nothing: there the page just opens.
+     */
+    private void openHeraldProSection(String screen) {
         int proTab = SettingsModel.SECTIONS.indexOf("Herald Pro");
         if (proTab < 0) return;
         pickingLook = false;
@@ -3687,8 +3733,8 @@ public final class SettingsActivity extends Activity {
         editingLook = null;
         section = proTab;
         if (contentScroll != null) contentScroll.scrollTo(0, 0);
-        if (startQr && !Entitlements.isPlayBuild()) {
-            startProActivation();
+        if (!Entitlements.isPlayBuild()) {
+            startProActivation(screen);
         } else {
             render(0);
         }
@@ -3716,7 +3762,8 @@ public final class SettingsActivity extends Activity {
         return scene;
     }
 
-    private void previewProShowcase(int startIndex) {
+    /** {@code codeScreen}: where this preview was opened from, for a code request made from it. */
+    private void previewProShowcase(int startIndex, String codeScreen) {
         Settings previewSettings = new Settings("Herald", null, null, null);
         android.util.DisplayMetrics screen = getResources().getDisplayMetrics();
         int pad = sh(.032f);
@@ -3787,7 +3834,7 @@ public final class SettingsActivity extends Activity {
                 () -> {
                     if (!currentPreview(holder[0])) return;
                     closeDemo();
-                    openHeraldProSection(!playBuild);
+                    openHeraldProSection(codeScreen);
                 });
         primaryBtn.setLayoutParams(new LinearLayout.LayoutParams(-2, sh(.054f)));
 
@@ -4006,6 +4053,7 @@ public final class SettingsActivity extends Activity {
             rows.addView(btnRow, brp);
 
             Button buyBtn = button(btnRow, getString(R.string.buy_pro));
+            buyBtn.setTag(BUY_TAG);
             buyBtn.setGravity(Gravity.CENTER);
             buyBtn.setPadding(sh(.028f), 0, sh(.028f), 0);
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, sh(.056f));
@@ -4031,7 +4079,7 @@ public final class SettingsActivity extends Activity {
             previewBtn.setGravity(Gravity.CENTER);
             previewBtn.setPadding(sh(.028f), 0, sh(.028f), 0);
             previewBtn.setLayoutParams(new LinearLayout.LayoutParams(-2, sh(.056f)));
-            previewBtn.setOnClickListener(v -> previewProShowcase(0));
+            previewBtn.setOnClickListener(v -> previewProShowcase(0, ProClient.SCREEN_PRO_PAGE));
 
             addProFeatureGrid(false);
             addProFreeFooter(policy);
@@ -4077,7 +4125,7 @@ public final class SettingsActivity extends Activity {
             hdr.addView(pb, plp);
             View sp = new View(this);
             hdr.addView(sp, new LinearLayout.LayoutParams(0, 1, 1f));
-            hdr.addView(statusPill(getString(R.string.pro_price, Entitlements.PRO_PRICE), GOLD_TEXT, 0x26e5b83b, 0x66e5b83b));
+            hdr.addView(statusPill(proPriceText(), GOLD_TEXT, 0x26e5b83b, 0x66e5b83b));
             hdr.setPadding(0, 0, 0, sh(.016f));
             rows.addView(hdr, new LinearLayout.LayoutParams(-1, -2));
 
@@ -4154,7 +4202,7 @@ public final class SettingsActivity extends Activity {
             flp.rightMargin = sh(.014f);
             fresh.setLayoutParams(flp);
             bindLeftToRail(fresh);
-            fresh.setOnClickListener(v -> act(this::startProActivation));
+            fresh.setOnClickListener(v -> act(() -> startProActivation(ProClient.SCREEN_PRO_PAGE)));
 
             Button cancel = button(btnRow, getString(R.string.cancel));
             cancel.setGravity(Gravity.CENTER);
@@ -4188,7 +4236,7 @@ public final class SettingsActivity extends Activity {
         heroTop.addView(pb, plp);
         View sp = new View(this);
         heroTop.addView(sp, new LinearLayout.LayoutParams(0, 1, 1f));
-        heroTop.addView(statusPill(getString(R.string.pro_price, Entitlements.PRO_PRICE), GOLD_TEXT, 0x26e5b83b, 0x66e5b83b));
+        heroTop.addView(statusPill(proPriceText(), GOLD_TEXT, 0x26e5b83b, 0x66e5b83b));
         hero.addView(heroTop);
 
         heading(hero, getString(R.string.pro_home), .026f, TEXT, true)
@@ -4213,7 +4261,8 @@ public final class SettingsActivity extends Activity {
         crp.topMargin = sh(.018f);
         hero.addView(ctaRow, crp);
 
-        LinearLayout cta = accentCtaButton(ctaRow, "mdi:qrcode-scan", getString(R.string.activate_phone), true, this::startProActivation);
+        LinearLayout cta = accentCtaButton(ctaRow, "mdi:qrcode-scan", getString(R.string.activate_phone), true,
+                () -> startProActivation(ProClient.SCREEN_PRO_PAGE));
         LinearLayout.LayoutParams ctaLp = new LinearLayout.LayoutParams(-2, sh(.058f));
         ctaLp.rightMargin = sh(.014f);
         cta.setLayoutParams(ctaLp);
@@ -4223,7 +4272,7 @@ public final class SettingsActivity extends Activity {
         previewBtn.setGravity(Gravity.CENTER);
         previewBtn.setPadding(sh(.024f), 0, sh(.024f), 0);
         previewBtn.setLayoutParams(new LinearLayout.LayoutParams(-2, sh(.058f)));
-        previewBtn.setOnClickListener(v -> previewProShowcase(0));
+        previewBtn.setOnClickListener(v -> previewProShowcase(0, ProClient.SCREEN_PRO_PAGE));
 
         TextView zeroTyping = new TextView(this);
         zeroTyping.setText(getString(R.string.pro_qr_help));
@@ -4239,7 +4288,12 @@ public final class SettingsActivity extends Activity {
         addProFreeFooter(policy);
     }
 
-    private void startProActivation() {
+    /** The amount comes with the activation code, so that a TV never shows an old price. */
+    private String proPriceText() {
+        return proPrice == null ? getString(R.string.pro_once) : getString(R.string.pro_price, proPrice);
+    }
+
+    private void startProActivation(String screen) {
         final int gen = ++proSessionGen;
         proBusy = true;
         proError = null;
@@ -4255,13 +4309,14 @@ public final class SettingsActivity extends Activity {
                 getPackageManager().hasSystemFeature("amazon.hardware.fire_tv"), Build.MANUFACTURER);
         Thread t = new Thread(() -> {
             try {
-                ProClient.StartResult res = ProClient.startDevice(devId, platform);
+                ProClient.StartResult res = ProClient.startDevice(devId, platform, screen);
                 main.post(() -> {
                     if (gen != proSessionGen || !started) return;
                     proBusy = false;
                     proCode = res.code;
                     proPollToken = res.pollToken;
                     proUrl = res.url;
+                    proPrice = res.price;
                     long now = SystemClock.elapsedRealtime();
                     proDeadlineElapsedMs = now + res.expiresIn * 1000L;
                     proMaxDeadlineElapsedMs = now + 35L * 60_000L;
@@ -4508,7 +4563,11 @@ public final class SettingsActivity extends Activity {
                     : "For remote keys, install the Herald Remote Keys add-on. For current app and media details, see Update Herald for the Remote shortcut APK.");
         }
         privacyRow();
-        if (!Entitlements.isPlayBuild()) {
+        if (Entitlements.isPlayBuild()) {
+            // Google Play takes a rating only from a TV that installed Herald there, and the listing
+            // takes it from the remote. No other edition has a listing to rate.
+            action(getString(R.string.rate_play), () -> openPlayListing(getPackageName(), R.string.rate_no_store));
+        } else {
             action(getString(R.string.update_herald), () -> showUpdateDialog(edition, editionLabel));
         }
         if (!receiving || service == null) return;

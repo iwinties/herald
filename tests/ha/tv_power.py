@@ -407,7 +407,7 @@ async def exercise(hass, east, west, root):
     tvs["switch.west"] = west_switch
     print("PASS a TV that is on shows the card while another one is still being turned on")
 
-    # A card the TV will refuse does not turn it on.
+    # A monitor the TV will refuse does not turn it on. Free has no shorter form of preloading every camera.
     saved = dict(west.flags)
     west.flags.update(west.policy())
     await box2.async_refresh()
@@ -416,13 +416,20 @@ async def exercise(hass, east, west, root):
     assert not box2.last_update_success
     hass.states.async_set("switch.west", "off")
     reset(west)
-    reply = (await show(box2, wake=True, buttons=[{"id": str(i), "text": str(i)} for i in range(6)]))[box2.device_id]
+    reply = (await show(box2, service="show_monitor", wake=True, streams=["rtsp://fixture.invalid/front"],
+                        preload="all"))[box2.device_id]
     assert reply["status"] == 402 and pressed == [], (reply, pressed)
+    print("PASS a monitor Free refuses does not turn the TV on")
+
+    # A card over a Free limit is cut and shown (free_limits.py), so it turns the TV on like any other card.
+    reply = (await show(box2, wake=True, buttons=[{"id": str(i), "text": str(i)} for i in range(6)]))[box2.device_id]
+    assert reply["trimmed"] == [{"kind": "buttons", "left_out": 4}], reply
+    assert pressed == [("turn_on", "switch.west")], pressed
     west.flags.clear()
     west.flags.update(saved)
     down(west, False)
     await box2.async_refresh()
-    print("PASS a card over the TV's limits does not turn the TV on")
+    print("PASS a card cut to the TV's limits turns the TV on")
 
     # ---- Turning off afterwards ----
     for data in ({"turn_off_after": True}, {"turn_off_after": True, "wake": False},

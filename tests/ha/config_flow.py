@@ -464,6 +464,34 @@ async def exercise(hass, a, b, root):
             legacy["status"]["last_card"] == {"reason": "other"}
             and len(legacy["snapshots"]) == 1
         )
+        box.data.update(
+            last_card={
+                "id": "private-id",
+                "category": "private-cat",
+                "state": "showing",
+                "visible": True,
+                "media_kind": "image",
+                "media_state": "shown",
+                "ms": 350,
+            }
+        )
+        normalized = await async_get_config_entry_diagnostics(hass, entry)
+        assert "private-" not in json.dumps(normalized)
+        assert normalized["status"]["last_card"] == {
+            "state": "showing",
+            "visible": True,
+            "media_kind": "image",
+            "media_state": "shown",
+            "ms": 350,
+        }, normalized["status"]["last_card"]
+        box.data.update(last_card={"state": "showing", "visible": True, "media_state": "private-stage"})
+        bad_media = await async_get_config_entry_diagnostics(hass, entry)
+        assert "private-" not in json.dumps(bad_media)
+        assert bad_media["status"]["last_card"] == {
+            "state": "showing",
+            "visible": True,
+            "media_state": "other",
+        }, bad_media["status"]["last_card"]
         box.snapshots = original  # Keep malformed fixtures out of later receiver setup.
         unloaded = SimpleNamespace(
             unique_id="private-box", data={"host": "private-host"}
@@ -1078,7 +1106,7 @@ async def exercise(hass, a, b, root):
             tv_pro_form = await manager.async_configure(tv_pro_menu["flow_id"], {"next_step_id": "pro"})
             tv_guidance = tv_pro_form["description_placeholders"]["pro_guidance"]
             assert pro_flow_url in tv_guidance, tv_guidance
-            assert "$19.99" in tv_guidance and "$5.99" in tv_guidance and "Herald Complete" in tv_guidance, tv_guidance
+            assert "TV Pro" in tv_guidance and "Herald Complete" in tv_guidance, tv_guidance
             good_tv_token = sign_test_pro_token(test_priv, "ord_tv_entry_1")
             await manager.async_configure(tv_pro_form["flow_id"], {"license_key": good_tv_token})
             assert await herald_pro.async_stored_token(hass) == good_tv_token
@@ -1111,7 +1139,7 @@ async def exercise(hass, a, b, root):
                     play_pro = await manager.async_configure(play_menu["flow_id"], {"next_step_id": "pro"})
                     play_guidance = play_pro["description_placeholders"]["pro_guidance"]
                     assert herald_pro.PRO_BASE_URL not in play_guidance and "https://" not in play_guidance, play_guidance
-                    assert "$19.99" not in play_guidance and "$5.99" not in play_guidance, play_guidance
+                    assert "$" not in play_guidance, play_guidance
                     assert "Google Play" in play_guidance, play_guidance
                     manager.async_abort(play_pro["flow_id"])
                 mixed_boxes = {
@@ -1406,7 +1434,7 @@ async def exercise(hass, a, b, root):
         assert set(review["data_schema"].schema) == {"next_step_id"} and entry.options == old_options
         non_play_hint = review["description_placeholders"]["pro_hint"]
         assert pro_import_url in non_play_hint, non_play_hint
-        assert "$19.99" in non_play_hint and "$5.99" in non_play_hint and "Herald Complete" in non_play_hint, non_play_hint
+        assert "TV Pro" in non_play_hint and "Herald Complete" in non_play_hint, non_play_hint
         flow = review["flow_id"]
         with patch.object(studio, "live_pro", side_effect=OSError):
             offline = await manager.async_configure(flow, {"next_step_id": "check_import"})
@@ -1422,7 +1450,7 @@ async def exercise(hass, a, b, root):
             assert play_limit["step_id"] == "import_limit", play_limit
             play_hint = play_limit["description_placeholders"]["pro_hint"]
             assert herald_pro.PRO_BASE_URL not in play_hint and "https://" not in play_hint, play_hint
-            assert "$19.99" not in play_hint and "$5.99" not in play_hint, play_hint
+            assert "$" not in play_hint, play_hint
             assert "Check this TV again" in play_hint, play_hint
             play_unpaid = await manager.async_configure(play_limit["flow_id"], {"next_step_id": "check_import"})
             assert play_unpaid["step_id"] == "import_limit"
@@ -2099,7 +2127,8 @@ async def exercise(hass, a, b, root):
             recovery_form = await manager.async_configure(recovery_menu["flow_id"], {"next_step_id": "adb_recovery"})
             assert recovery_form["type"] == "form" and recovery_form["step_id"] == "adb_recovery", recovery_form
             assert [str(k) for k in recovery_form["data_schema"].schema] == [
-                "adb_recovery_enabled", "adb_port", "adb_key_path"
+                "adb_recovery_enabled", "adb_connection_mode", "adb_port",
+                "adb_tls_port", "adb_pair_wireless", "adb_key_path",
             ], recovery_form["data_schema"].schema
             assert "fingerprint" in recovery_form["description_placeholders"]
             with patch.object(_adb_upd, "test_adb_connection", side_effect=_adb_upd.AdbUpdateError("adb_auth_required", "auth")):
@@ -2946,6 +2975,13 @@ async def diagnostics_v1_checks(hass, tv, entry, extra_tv):
         # Reject invalid schema, non-bool ok, bools-as-ints, out-of-range error_code, and enforce <=5 attempts & <=24 stages.
         assert diag.receiver_diagnostics({"ok": 1, "schema": "herald_diag_v1"}) is None
         assert diag.receiver_diagnostics({"ok": True, "schema": "wrong"}) is None
+        # Samsung's launch_caller passes only as an application ID of at most 128 characters. Empty means none was named.
+        plain = {"ok": True, "schema": "herald_diag_v1"}
+        assert "launch_caller" not in diag.receiver_diagnostics(plain)
+        for caller in ("org.tizen.homescreen", "a-b_c?" + "x" * 122, ""):
+            assert diag.receiver_diagnostics({**plain, "launch_caller": caller})["launch_caller"] == caller
+        for bad in ("a" * 129, "rtsp://user:pass@192.0.2.1/stream", "front door", 7, None):
+            assert "launch_caller" not in diag.receiver_diagnostics({**plain, "launch_caller": bad}), bad
         assert diag.receiver_probe({"ok": True, "schema": "herald_diag_v1", "probe": {"ok": 1}}) is None
         assert diag.receiver_probe({"ok": 1, "schema": "herald_diag_v1", "probe": {"ok": True}}) is None
         probe_signed = diag.receiver_probe({

@@ -1,5 +1,13 @@
 {
   "title": "Herald",
+  "selector": {
+    "adb_connection_mode": {
+      "options": {
+        "classic": "Classic network debugging (TCP port 5555)",
+        "wireless": "Wireless debugging (Android 11+, pairing code and TLS)"
+      }
+    }
+  },
   "entity": {
     "number": {
       "announcement_volume": {
@@ -200,9 +208,25 @@
           "name": "Turn the TV off afterwards",
           "description": "Needs Turn the TV on and a card that closes by itself. The TV turns off only if this action turned it on and nobody used it since. If Herald can’t be sure, the TV stays on. Android TVs need the Remote shortcut edition and ADB, set up under TV app updates. On Samsung and LG, Herald can’t see every press of the TV’s remote. LG turns off only from its Home screen, and Samsung stays on."
         },
+        "reply_phones": {
+          "name": "Phones that can answer (Pro)",
+          "description": "Needs One reply across TVs. These phones ring through the Home Assistant app and show the camera and your replies. An Android phone has room for the first three."
+        },
+        "phone_message": {
+          "name": "Message on the phones",
+          "description": "Leave empty for “Someone is at the door.”"
+        },
+        "phone_unlock": {
+          "name": "Unlock the phone to answer",
+          "description": "Off lets you reply from the lock screen. On needs an iPhone or Android 12 or later."
+        },
         "webos_playback": {
           "name": "webOS playback mode",
           "description": "Override the LG webOS playback setting for this action."
+        },
+        "toggle": {
+          "name": "Toggle this card",
+          "description": "Select one TV and a dedicated card ID. Call again to close just this card."
         }
       }
     },
@@ -309,6 +333,10 @@
     }
   },
   "common": {
+    "phone_someone": "Someone is at the door.",
+    "phone_answered": "{name} answered: {reply}",
+    "phone_unconfirmed": "{name} chose {reply}, but Home Assistant did not confirm it.",
+    "phone_unanswered": "Nobody answered.",
     "pro_all": "Herald Pro is active on every supported TV ({count}).",
     "pro_some": "Herald Pro is active on {count} of {total} supported TVs.",
     "pro_free": "All supported TVs use Free ({total}).",
@@ -316,7 +344,7 @@
     "pro_saved": "Household license saved. It will sync when you pair a TV.",
     "pro_empty": "No paired TVs yet.",
     "pro_play": "On a Google Play TV, open Herald and choose Herald Pro to buy or restore your purchase. Home Assistant shares an existing offline household license with your paired TVs.",
-    "pro_purchase": "[Buy Herald Supporter ($19.99 once, includes mobile Herald Complete) or TV Pro ($5.99 once)]({url})",
+    "pro_purchase": "[Buy Herald Supporter (includes mobile Herald Complete) or TV Pro once]({url})",
     "pro_web": "Unlock every paired TV offline: {purchase}, then paste your copied HRLD1 household license below. Or on a TV with the GitHub edition, choose Herald Pro → Activate by phone. Home Assistant shares the license with your paired TVs.",
     "pro_import_play": "Activate Herald Pro on your TV, then choose **Check this TV again**.",
     "pro_import_web": "{purchase}, then choose **Herald Pro** below to paste your copied HRLD1 household license.",
@@ -858,13 +886,20 @@
           "adb_update_enabled": "Allow Home Assistant to update this TV over ADB",
           "adb_auto_update_enabled": "Keep Herald updated daily, including prereleases",
           "adb_restart_enabled": "Restart Herald over ADB if it stops answering",
+          "adb_connection_mode": "ADB connection mode",
           "adb_port": "ADB TCP port",
+          "adb_tls_port": "Wireless debugging port (optional)",
+          "adb_pair_wireless": "Pair with a 6-digit Wireless debugging code",
           "adb_edition": "APK edition for manual installs",
           "adb_key_path": "ADB private key path (leave blank to create /config/.storage/herald_adbkey)"
         },
         "data_description": {
           "adb_auto_update_enabled": "Requires ADB updates. Home Assistant checks official GitHub releases and keeps the installed edition. An update can restart Herald. Turn this off for manual updates only.",
-          "adb_restart_enabled": "Requires ADB updates. After 2 minutes without a reply, Home Assistant asks Herald to restart. It tries at most once every 15 minutes."
+          "adb_restart_enabled": "Requires ADB updates. After 2 minutes without a reply, Home Assistant asks Herald to restart. It tries at most once every 15 minutes.",
+          "adb_connection_mode": "Use classic network debugging for port 5555, or Wireless debugging for Android 11+ TVs on Wi-Fi that only offer a pairing code and dynamic port. Wireless debugging is unavailable on Ethernet, and Android may turn it off after a TV restart or Wi-Fi change.",
+          "adb_port": "Used only with classic network debugging (usually 5555). Ignored in Wireless debugging mode.",
+          "adb_tls_port": "Leave blank to find the current Wireless debugging port automatically over mDNS. Enter the port shown on the TV if Home Assistant cannot receive mDNS (for example, in a container without host networking or on another subnet).",
+          "adb_pair_wireless": "Turn on to pair or re-pair this TV with a 6-digit Wireless debugging code."
         }
       },
       "adb_recovery": {
@@ -873,12 +908,45 @@
         "description": "Android can turn off Herald's remote buttons, for example after an update. With this on, the Remote shortcut is off repair can turn them back on over local ADB. Home Assistant never installs or updates apps on this TV. Google Play keeps Herald up to date.\n\nADB key fingerprint (MD5) · {fingerprint}",
         "data": {
           "adb_recovery_enabled": "Allow Home Assistant to turn the remote shortcut back on over ADB",
+          "adb_connection_mode": "ADB connection mode",
           "adb_port": "ADB TCP port",
+          "adb_tls_port": "Wireless debugging port (optional)",
+          "adb_pair_wireless": "Pair with a 6-digit Wireless debugging code",
           "adb_key_path": "ADB private key path (leave blank to create /config/.storage/herald_adbkey)"
         },
         "data_description": {
-          "adb_recovery_enabled": "Turn on network debugging on the TV first. Home Assistant only uses ADB when you run the repair."
+          "adb_recovery_enabled": "Turn on network debugging or Wireless debugging on the TV first. Home Assistant only uses ADB when you run the repair.",
+          "adb_connection_mode": "Use classic network debugging for port 5555, or Wireless debugging for Android 11+ TVs on Wi-Fi. Wireless debugging is unavailable on Ethernet, and Android may turn it off after a TV restart or Wi-Fi change.",
+          "adb_port": "Used only with classic network debugging (usually 5555). Ignored in Wireless debugging mode.",
+          "adb_tls_port": "Leave blank to find the current Wireless debugging port automatically over mDNS, or enter the port shown on the TV if mDNS does not reach it.",
+          "adb_pair_wireless": "Turn on to pair or re-pair this TV with a 6-digit Wireless debugging code."
         }
+      },
+      "adb_pair": {
+        "title": "Pair Wireless debugging (ADB)",
+        "description": "On the TV ({host}), connect to Wi-Fi and open Settings → System → Developer options → Wireless debugging → Pair device with pairing code. Enter the pairing port and 6-digit code shown there; the code is used once and never saved. Android revokes unused ADB keys after 7 days unless you turn on “Disable adb authorization timeout” in Developer options, and may turn Wireless debugging off after a TV restart or Wi-Fi change (assigning a new port when turned back on).",
+        "data": {
+          "pairing_port": "Pairing port",
+          "pairing_code": "6-digit pairing code",
+          "adb_tls_port": "Connection port (optional)"
+        },
+        "data_description": {
+          "pairing_port": "The port shown next to the IP address inside “Pair device with pairing code” on the TV.",
+          "pairing_code": "The 6-digit Wi-Fi pairing code shown on the TV. Used once and never stored.",
+          "adb_tls_port": "Leave blank to find the Wireless debugging port automatically over mDNS. If mDNS does not reach the TV, enter the port shown under “IP address & Port” on the main Wireless debugging screen."
+        },
+        "submit": "Pair and connect"
+      },
+      "adb_wireless_port": {
+        "title": "Wireless debugging port (ADB)",
+        "description": "Pairing with {host} succeeded, so you do not need to enter a pairing code again. Home Assistant could not connect using automatic mDNS discovery. Confirm Wireless debugging is turned on, then enter the port shown under “IP address & Port” on the Wireless debugging screen (or leave blank to try automatic mDNS again).",
+        "data": {
+          "adb_tls_port": "Wireless debugging port (optional)"
+        },
+        "data_description": {
+          "adb_tls_port": "The port shown under “IP address & Port” on the TV’s Wireless debugging screen, or leave blank for automatic mDNS."
+        },
+        "submit": "Connect"
       },
       "pro": {
         "title": "Herald Pro",
@@ -1398,18 +1466,36 @@
       },
       "adb_remote": {
         "title": "Remote buttons (ADB)",
-        "description": "Use only on a trusted network. ADB grants shell access and can send data unencrypted. Each detected button gets an event entity for automations. With Herald Pro, **Button actions** can also make it press a Quick Controls tile or run an action. Android still performs each button’s normal action. Turn this off to stop.\n\nADB · MD5 · {fingerprint}",
+        "description": "Use only on a trusted network. ADB grants shell access; classic network debugging is unencrypted, while Wireless debugging uses TLS. Each detected button gets an event entity for automations. With Herald Pro, **Button actions** can also make it press a Quick Controls tile or run an action. Android still performs each button’s normal action. Turn this off to stop.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Allow ADB remote monitoring",
-          "port": "ADB TCP port"
+          "adb_connection_mode": "ADB connection mode",
+          "port": "ADB TCP port",
+          "adb_tls_port": "Wireless debugging port (optional)",
+          "adb_pair_wireless": "Pair with a 6-digit Wireless debugging code"
+        },
+        "data_description": {
+          "adb_connection_mode": "Use classic network debugging for port 5555, or Wireless debugging for Android 11+ TVs on Wi-Fi. Wireless debugging is unavailable on Ethernet, and Android may turn it off after a TV restart or Wi-Fi change.",
+          "port": "Used only with classic network debugging (usually 5555). Ignored in Wireless debugging mode.",
+          "adb_tls_port": "Leave blank to find the Wireless debugging port automatically over mDNS, or enter the port shown on the TV if mDNS does not reach it.",
+          "adb_pair_wireless": "Turn on to pair or re-pair this TV with a 6-digit Wireless debugging code."
         }
       },
       "adb_remote_setup": {
         "title": "Remote buttons (ADB)",
-        "description": "Use only on a trusted network. ADB grants shell access and can send data unencrypted. Each detected button gets an event entity for automations. With Herald Pro, **Button actions** can also make it press a Quick Controls tile or run an action. Android still performs each button’s normal action. Turn this off to stop.\n\nADB · MD5 · {fingerprint}",
+        "description": "Use only on a trusted network. ADB grants shell access; classic network debugging is unencrypted, while Wireless debugging uses TLS. Each detected button gets an event entity for automations. With Herald Pro, **Button actions** can also make it press a Quick Controls tile or run an action. Android still performs each button’s normal action. Turn this off to stop.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Allow ADB remote monitoring",
-          "port": "ADB TCP port"
+          "adb_connection_mode": "ADB connection mode",
+          "port": "ADB TCP port",
+          "adb_tls_port": "Wireless debugging port (optional)",
+          "adb_pair_wireless": "Pair with a 6-digit Wireless debugging code"
+        },
+        "data_description": {
+          "adb_connection_mode": "Use classic network debugging for port 5555, or Wireless debugging for Android 11+ TVs on Wi-Fi. Wireless debugging is unavailable on Ethernet, and Android may turn it off after a TV restart or Wi-Fi change.",
+          "port": "Used only with classic network debugging (usually 5555). Ignored in Wireless debugging mode.",
+          "adb_tls_port": "Leave blank to find the Wireless debugging port automatically over mDNS, or enter the port shown on the TV if mDNS does not reach it.",
+          "adb_pair_wireless": "Turn on to pair or re-pair this TV with a 6-digit Wireless debugging code."
         }
       },
       "adb_remote_menu": {
@@ -1537,8 +1623,13 @@
       "cannot_connect": "Can’t reach herald.tbrkr.co to verify your key. Check your internet connection or paste an offline HRLD1 token.",
       "storage_failed": "Home Assistant couldn’t save your household license. Try again.",
       "invalid_overrides": "Unknown override key. Check the field description for supported keys.",
-      "adb_auth_required": "On the TV, compare the MD5 fingerprint above with the one in “Allow USB debugging?” If they match, select Allow and submit again.",
-      "adb_connect_failed": "Can’t connect over ADB. Check that network debugging is on and the TCP port matches the TV.",
+      "adb_auth_required": "The TV hasn’t authorized Home Assistant’s ADB key. For classic debugging, compare the MD5 fingerprint shown in ADB settings with “Allow USB debugging?” and select Allow. For Wireless debugging, pair again with a new 6-digit code (Android also revokes unused ADB keys after 7 days unless “Disable adb authorization timeout” is on).",
+      "adb_connect_failed": "Can’t connect over ADB. Check that debugging is enabled on the TV and that the connection mode and port match the TV.",
+      "adb_enable_first": "Turn on the ADB toggle above before pairing Wireless debugging.",
+      "adb_pair_invalid_code": "Enter the 6-digit Wireless debugging pairing code shown on the TV.",
+      "adb_pair_failed": "Wireless debugging pairing was rejected by the TV. Keep the pairing screen open, check the 6-digit code and pairing port, and try again.",
+      "adb_wireless_not_found": "Couldn’t find Wireless debugging for this TV over mDNS. Confirm Wireless debugging is turned on (Android may turn it off after a restart or Wi-Fi change), or enter the current Wireless debugging port manually.",
+      "invalid_port": "Enter a port number from 1 to 65535, or leave the field blank for automatic mDNS discovery.",
       "invalid_adb_key": "Check the ADB key path. It must point to a readable RSA private key.",
       "edition_unknown": "This TV didn’t report its edition. Choose Standard or Remote shortcut for this update.",
       "unsupported_edition": "Update the Google Play edition through Google Play. ADB updates aren’t available.",
@@ -1762,15 +1853,28 @@
           "init": {
             "title": "Connect to ADB on {name} again?",
             "description": "Home Assistant needs ADB to restart Herald or fix permissions on {name}. In Developer options on the TV, turn on network or ADB debugging and select Submit here. If you see “Allow USB debugging?” on the TV, verify the request, choose “Always allow from this computer” and Allow, then select Submit again."
+          },
+          "wireless": {
+            "title": "Reconnect Wireless debugging on {name}",
+            "description": "Home Assistant cannot reach Wireless debugging on {name}. Wireless debugging requires Wi-Fi; Android may turn it off after a TV restart or Wi-Fi change and assigns a new port when it turns back on. On the TV, open Developer options and turn Wireless debugging on, then submit here. Leave the port blank for automatic mDNS discovery, or enter the current port shown on the TV if mDNS does not reach it. If the TV no longer trusts this key (for example after 7 days unused), pair again under Configure → TV settings.",
+            "data": {
+              "adb_tls_port": "Wireless debugging port (optional)"
+            },
+            "data_description": {
+              "adb_tls_port": "Leave blank for automatic mDNS discovery, or enter the port shown under “IP address & Port” on the TV."
+            }
           }
         },
         "error": {
-          "cannot_connect": "Cannot reach ADB on the TV. Check that network debugging is on.",
-          "auth_required": "The TV hasn’t authorized Home Assistant’s ADB key. Check the “Allow USB debugging?” prompt on the TV, choose “Always allow” and Allow, then select Submit again."
+          "cannot_connect": "Cannot reach ADB on the TV. Check that debugging is enabled and the port matches the TV.",
+          "auth_required": "The TV hasn’t authorized Home Assistant’s ADB key. For classic debugging, accept “Allow USB debugging?” on the TV and submit again. For Wireless debugging, pair again under Configure → TV settings.",
+          "wireless_not_found": "Couldn’t find Wireless debugging over mDNS. Confirm Wireless debugging is turned on, or enter the current port shown on the TV.",
+          "invalid_port": "Enter a port number from 1 to 65535, or leave blank for automatic mDNS."
         },
         "abort": {
           "unknown_entry": "This TV is no longer set up in Home Assistant.",
-          "unsupported_edition": "This TV does not use Android ADB repairs."
+          "unsupported_edition": "This TV does not use Android ADB repairs.",
+          "settings_changed": "ADB settings for this TV changed while testing the connection, so nothing was saved. Reopen the repair or check Configure → TV settings."
         }
       }
     },
@@ -1812,6 +1916,102 @@
     "camera_failed": {
       "title": "{camera} isn't playing on Herald TVs",
       "description": "{camera} failed to play on Herald TVs {count} times in a row. Check the TV’s device diagnostics for the last attempt. This warning clears when playback succeeds."
-    }
+    },
+      "free_limit_buttons": {
+        "title": "Herald left buttons off a card on {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald left buttons off a card on {name}",
+              "description": "{action} sent {sent} buttons. Herald Free shows {kept} on this TV, so the card appeared with the first {kept}. Shorten the card, or activate Herald Pro under Configure.",
+              "submit": "I changed the automation"
+            }
+          }
+        }
+      },
+      "free_limit_wall_cameras": {
+        "title": "Herald showed fewer cameras at once on {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald showed fewer cameras at once on {name}",
+              "description": "{action} asked for {sent} cameras at once. Herald Free shows {kept} at once on this TV, so the wall appeared with {kept} on each page. Set max to {kept}, or activate Herald Pro under Configure.",
+              "submit": "I changed the automation"
+            }
+          }
+        }
+      },
+      "free_limit_rotation": {
+        "title": "Herald did not rotate cameras on {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald did not rotate cameras on {name}",
+              "description": "{action} asked to rotate through {sent} cameras. Herald Free does not rotate cameras by itself on this TV, so the monitor appeared with the first camera. Use a single monitor or a wall, or activate Herald Pro under Configure.",
+              "submit": "I changed the automation"
+            }
+          }
+        }
+      },
+      "free_limit_timed_pages": {
+        "title": "Herald did not turn wall pages by itself on {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald did not turn wall pages by itself on {name}",
+              "description": "{action} set an interval for a camera wall. Herald Free turns wall pages with the remote only on this TV, so the wall appeared without the timer. Remove the interval, or activate Herald Pro under Configure.",
+              "submit": "I changed the automation"
+            }
+          }
+        }
+      },
+      "free_limit_camera_buttons": {
+        "title": "Herald left per-camera buttons off a monitor on {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald left per-camera buttons off a monitor on {name}",
+              "description": "{action} sent {sent} buttons for single cameras. Herald Free has no per-camera buttons on this TV, so the monitor appeared without them. Use buttons for the whole monitor, or activate Herald Pro under Configure.",
+              "submit": "I changed the automation"
+            }
+          }
+        }
+      },
+      "free_limit_chips": {
+        "title": "Herald left a status chip off {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald left a status chip off {name}",
+              "description": "{action} set a new status chip when {kept} were showing. Herald Free shows {kept} on this TV, so the new chip was not added. Clear a chip you no longer need, or activate Herald Pro under Configure.",
+              "submit": "I changed the automation"
+            }
+          }
+        }
+      },
+      "free_limit_quick_controls": {
+        "title": "Herald left a Quick Control off {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald left a Quick Control off {name}",
+              "description": "{action} set a new control chip when {kept} Quick Controls were showing. Herald Free shows {kept} on this TV, so the new one was not added. Clear one you no longer need, or activate Herald Pro under Configure.",
+              "submit": "I changed the automation"
+            }
+          }
+        }
+      },
+      "free_limit_pro_only": {
+        "title": "An action needs Herald Pro on {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "An action needs Herald Pro on {name}",
+              "description": "{action} was called in a way that needs Herald Pro on this TV, and was not sent. Change the automation, or activate Herald Pro under Configure.",
+              "submit": "I changed the automation"
+            }
+          }
+        }
+      }
   }
 }

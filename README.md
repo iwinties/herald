@@ -49,9 +49,11 @@ Try “Dinner’s ready” with **On my way** as a reply. Select it with the TV 
 
 [![Open Herald in Home Assistant Marketplace or HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=iwinties&repository=herald&category=integration) [![Add Herald to Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=herald)
 
-### What’s new in 0.14.1
+### What’s new in 0.15.0
 
-On LG, a camera no longer turns the programme behind it black: Herald decodes the video itself on webOS 23 and later. In Home Assistant, a TV that turns off can no longer freeze it through remote buttons over ADB. [0.14.1 notes](CHANGELOG.md#0141)
+Your doorbell can ring on Home Assistant phones too (Pro), one button moves an open camera to another TV (Pro), Android 11+ Wireless debugging works for ADB, `toggle: true` opens and closes any card with one press, and cards over a Free limit now show what fits. On Samsung Tizen 4.0-8.x, cards no longer bring the whole Herald app back over live TV after **Home**, and TVs that restart in standby try to wake Herald silently. [0.15.0 notes](CHANGELOG.md#0150)
+
+Since 0.14.1, on LG, a camera no longer turns the programme behind it black: Herald decodes the video itself on webOS 23 and later. In Home Assistant, a TV that turns off can no longer freeze it through remote buttons over ADB. [0.14.1 notes](CHANGELOG.md#0141)
 
 Since 0.14.0, on Android TV and Fire TV with Remote shortcut, what you open with **Hold Back** no longer closes again right away on a slow TV. [0.14.0 notes](CHANGELOG.md#0140)
 
@@ -76,8 +78,8 @@ Keep your current edition when updating. Downloader codes: **`7352769`** (Standa
 
 ## Highlights
 
-- **Someone at the door?** [Show a live camera](https://herald.tbrkr.co/doorbell-camera-on-tv?ref=github) and reply with the remote, or [auto-show the porch with Frigate](docs/CAMERAS.md#show-the-porch-while-someone-is-there). [LG playback settings](docs/HOME_ASSISTANT.md#camera-playback-on-lg-webos)
-- **Movie starting?** [Dim a light](docs/QUICK_CONTROLS.md) from Quick Controls, or pause routine alerts in [Viewing modes](docs/HOME_ASSISTANT.md#viewing-modes).
+- **Someone at the door?** [Show a live camera](https://herald.tbrkr.co/doorbell-camera-on-tv?ref=github) and reply with the remote (or from [your phone](docs/CAMERAS.md#ring-your-phones-too) with Pro), [move the camera to another TV](docs/CAMERAS.md#move-a-camera-to-another-tv) with Pro, or [auto-show the porch with Frigate](docs/CAMERAS.md#show-the-porch-while-someone-is-there). [LG playback settings](docs/HOME_ASSISTANT.md#camera-playback-on-lg-webos)
+- **Movie starting?** [Dim a light](docs/QUICK_CONTROLS.md) from Quick Controls, [toggle any card](examples/home-assistant.md#toggle-an-image-or-info-card) with one press, or pause routine alerts in [Viewing modes](docs/HOME_ASSISTANT.md#viewing-modes).
 - **Laundry running?** [Keep a countdown chip on screen](docs/HOME_ASSISTANT.md#blueprints) while you watch.
 
 [Try TV recipes](https://herald.tbrkr.co/recipes) · [Design a Look](https://herald.tbrkr.co/editor?ref=github) · [Browse themes](https://herald.tbrkr.co/themes)

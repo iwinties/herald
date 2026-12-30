@@ -168,7 +168,7 @@ Sideloaded Fire TV APKs activate Herald Pro through web checkout at `herald.tbrk
 
 ## Samsung Tizen
 
-**Preview** · Tizen 4.0 or later (2018+) · Herald `0.6.2` · Installer `0.1.5`
+**Preview** · Tizen 4.0 or later (2018+) · Herald `0.6.3` · Installer `0.1.5`
 
 You’ll need a free Samsung account and a TV on the same network as the installer.
 
@@ -220,7 +220,7 @@ Open **Apps → Herald → Look Gallery** (**Looks** on Tizen 4.0–8.x). Press 
 |---|---|
 | The installer can’t reach the TV | Check **Host PC IP** in Developer Mode, then cold-reboot the TV. SDB uses TCP port 26101. |
 | “Author certificate mismatch” | Restore the certificate backup you used before. The installer reuses your existing author certificate when you add another TV. |
-| Herald is gone after unplugging the TV | Samsung doesn’t start sideloaded apps after a full power cycle. Open Herald once from **Apps**, or run the installer’s **Launch**. Standby keeps Herald running. |
+| Herald is gone after standby or unplugging the TV | Samsung does not auto-start sideloaded apps after a full reboot. Newer TVs usually keep Herald running through standby. On Tizen 4.0-8.x sets that restart during standby, Herald attempts to restart silently in the background when the TV wakes without opening the Herald screen. If Herald is still not running (for example after unplugging the TV, a wake that occurs before the standby timer fires, or a Tizen 9.0+ cold reboot), open Herald once from **Apps**, or run the installer’s **Launch**. |
 | A web card says **This TV can’t show web pages** | Some older Samsung TVs have no browser for apps. Show a picture or a Metrics card instead. |
 | Spoken announcements are silent | Some Samsung TVs report text-to-speech without playing it. Chimes and audio clips still play. |
 | A camera won’t play on Tizen 4.0-8.x | Older TVs lack a built-in browser engine, so Herald bridges WebRTC itself and falls back to `push`. See [camera monitors](HOME_ASSISTANT.md#camera-monitors). |
@@ -237,7 +237,7 @@ Some sets can decode only one video stream at a time. If an image freezes when y
 
 <a id="lg-webos-preview"></a>
 
-**Preview** · webOS TV 22 or later · Herald `0.5.0` · Installer `0.1.10`
+**Preview** · webOS TV 22 or later · Herald `0.5.1` · Installer `0.1.10`
 
 Use the **Overlay** package for alerts, cameras and pairing. It’s the default. **Store Preview** is a separate gallery that replaces the receiver and can’t receive alerts.
 
@@ -334,9 +334,9 @@ Check that the fingerprint matches the one on the TV before you enter the six-di
 Update in place to keep your pairings, settings and [original Free limits](MIGRATION.md#keep-your-original-free-limits).
 
 - Use the installer for [Samsung](#update-samsung) or [LG](#update-lg). [Check daily updates](#samsung-tizen-and-lg-webos-installers).
-- Update the **Home Assistant** integration to `0.14.1` in **Settings → Updates** (2026.11+) or HACS (2026.10), then restart Home Assistant. Updating the integration alone leaves your TV app unchanged.
+- Update the **Home Assistant** integration to `0.15.0` in **Settings → Updates** (2026.11+) or HACS (2026.10), then restart Home Assistant. Updating the integration alone leaves your TV app unchanged.
 
-[What changed in 0.14.1](../CHANGELOG.md#0141)
+[What changed in 0.15.0](../CHANGELOG.md#0150)
 
 ### Android and Fire TV updates
 
@@ -363,7 +363,7 @@ After updating, check one existing automation on each TV. New Free TVs start wit
 
 ### Android TV and Fire TV over ADB
 
-On each paired TV’s Home Assistant entry, open **Configure → TV settings → TV app updates (ADB)**. Turn on **Allow Home Assistant to update this TV over ADB** and [authorize the connection](HOME_ASSISTANT.md#updates-and-recovery). Leave network debugging available on your trusted network.
+On each paired TV’s Home Assistant entry, open **Configure → TV settings → TV app updates (ADB)**. Turn on **Allow Home Assistant to update this TV over ADB**, choose **Classic network debugging** (usually port `5555`) or Android 11+ **Wireless debugging** (integration `0.15.0+`, Wi-Fi required, 6-digit pairing code, automatic mDNS discovery or manual port fallback, TLS 1.3), and [authorize the connection](HOME_ASSISTANT.md#updates-and-recovery). Keep debugging on your trusted network; Android turns Wireless debugging off on Ethernet, may turn it off after a TV restart or Wi-Fi change (choosing a new port when it turns back on), and revokes unused ADB keys after 7 days unless **Disable adb authorization timeout** is on in Developer options.
 
 **Keep Herald updated daily, including prereleases** is on by default for new and existing authorized TVs. Home Assistant checks GitHub about a minute after setup or restart and then daily. It retries offline TVs and temporary download failures after an hour. An update waits while Herald shows a card, camera, HUD or pairing code or plays a sound. It looks again every 10 minutes and installs after 24 hours at the latest. TVs are updated one after another. It installs only a newer official APK for the installed Standard or Remote shortcut edition. A published prerelease can put the TV ahead of the integration. Home Assistant Marketplace or HACS updates the integration separately.
 

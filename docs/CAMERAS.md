@@ -58,6 +58,19 @@ The first valid press Home Assistant receives runs the configured actions and sp
 
 After 15 seconds without confirmation, the TV shows **Reply unconfirmed**. The action may still run. Check the automation trace before trying again. There’s no automatic retry. The result closes after a few seconds. The original timeout or a sensor clear can close it sooner. The shared view waits up to 90 seconds for an answer. Each new ring starts a fresh visit. A TV that is off misses the visit, and the others still show it. A screen that goes offline later can miss the result.
 
+### Ring your phones too
+
+Needs Herald integration `0.15.0` or later and Pro (re-import the doorbell blueprint to get the new options). Someone upstairs or in the garden can answer as well. The phones ring at the same moment as the TVs, also while every TV is off. The first answer on any screen counts.
+
+1. Install the Home Assistant app on each phone, sign in and allow notifications.
+2. In the doorbell blueprint, turn on **One reply across TVs** and select at least one TV under **Herald TVs**. One TV and one phone are enough.
+3. Select the phones under **Phones that can answer too**.
+4. Ring, open the notification and choose a reply. On an iPhone, press and hold the notification to see the live camera and all replies.
+
+The TVs show **Sam is replying…**, then **Sam answered**, with the name of that phone’s Home Assistant user. Every phone then drops its buttons and says who answered and what they chose. If nobody answers within 90 seconds, it says so.
+
+An Android phone has room for the first three replies, so put the most important ones first. If a reply opens a door or a gate, turn on **Unlock the phone to answer**. Away from home, a phone needs its usual remote connection to Home Assistant for the camera picture and the reply. In your own actions, `answered_by` holds the name of the person or room, and `tv_device_id` is the first selected TV when a phone answered.
+
 ## Choose a button layout
 
 | TV | Available on a card or monitor |
@@ -67,7 +80,7 @@ After 15 seconds without confirmation, the TV shows **Reply unconfirmed**. The a
 | Original Free, including Free receivers from 0.7.8 before the change | 4 total. Use two replies with Expand and Dismiss, or three replies with Dismiss. |
 | 0.7.8+ Pro | Up to six buttons. Each camera in a single or rotating monitor can have its own layout. |
 
-The blueprints put navigation before the replies so the first OK press is a navigation action. Both Expand and Dismiss count. On New Free, the first reply replaces the generated Expand button. A second camera reply would require three buttons including Dismiss. Herald asks you to edit the layout and keeps all requested actions intact. Custom button lists keep the layout you chose. Four buttons use two rows of two. Five use three above two. Six use three above three. Use the arrows to move between buttons and OK to press one. On a monitor, press Down to enter the actions. The [monitor guide](HOME_ASSISTANT.md#camera-monitors) explains navigation and focus.
+The blueprints put navigation before the replies so the first OK press is a navigation action. Both Expand and Dismiss count. On New Free, the first reply replaces the generated Expand button. A second camera reply would require three buttons including Dismiss. In integration `0.15.0` and later, Herald shows the buttons that fit, lists what was left out, and adds a repair item explaining how to make the automation fit ([Over a Free limit](HOME_ASSISTANT.md#over-a-free-limit)). Custom button lists keep the layout you chose. Four buttons use two rows of two. Five use three above two. Six use three above three. Use the arrows to move between buttons and OK to press one. On a monitor, press Down to enter the actions. The [monitor guide](HOME_ASSISTANT.md#camera-monitors) explains navigation and focus.
 
 Use the [doorbell camera wall blueprint](../blueprints/automation/herald/doorbell_camera_wall.yaml) for two to four cameras. Choose a binary sensor or event, then match the settings for **Camera 1**, **Camera 2** and so on to your selected order. Add a short label and an HA action for each button you want. **Camera wall** uses one shared row or grid of buttons. **Browse one at a time** shows the current feed’s own button when configured, which requires Pro. Framing and snapshots are independent for each camera.
 
@@ -108,6 +121,25 @@ data:
 ## Toggle from a remote
 
 With Pro, on the Remote shortcut edition or with the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on), assign a supported key to a Home Assistant trigger. Select the resulting Herald remote event entity in the one-camera blueprint. Use `single_press` (default), `multi_press` or `long_press_start` to match the assignment. The first press opens the camera on the originating TV. The next closes that shortcut’s card. A TV selection can restrict which TVs respond. The shortcut does not clear a motion card for the same camera. [Set up a remote key](SETUP.md#remote-keys)
+
+## Move a camera to another TV
+
+You’re watching the driveway in the living room and head for the kitchen. One button sends the camera along (Pro, integration `0.15.0` or later).
+
+- **On a tile:** choose a tile under **Edit a tile**, then **What OK does → Herald action → Move the camera to** and the other TV.
+- **On a remote:** give a [learned key or a remote button](HOME_ASSISTANT.md#events) the same Herald action.
+- **In an automation:** run `herald.move_camera` with the TV that has the camera and the TV that should get it.
+
+```yaml
+- action: herald.move_camera
+  data:
+    device_id: your_living_room_tv
+    to_device_id: your_kitchen_tv
+```
+
+Herald moves the camera that opened last and is still on screen, whether a doorbell, a tile or another automation opened it. A camera wall moves as a whole, and a rotating view starts on the camera you had selected. The other TV shows it with **Expand** and **Dismiss**. Replies, the chime and the timer stay behind, so it remains open until you close it or the TV’s sticky limit ends it.
+
+If the other TV is off, Herald turns it on where [Home Assistant can](HOME_ASSISTANT.md#turn-the-tv-on-for-a-card). If it can’t show the camera, the camera stays where it was. Home Assistant remembers its cameras until it restarts. It can’t move one that a phone or another app opened.
 
 ## Keep the programme playing on LG
 

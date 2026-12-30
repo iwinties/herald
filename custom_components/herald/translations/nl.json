@@ -1,5 +1,13 @@
 {
   "title": "Herald",
+  "selector": {
+    "adb_connection_mode": {
+      "options": {
+        "classic": "Klassieke netwerkfoutopsporing (TCP-poort 5555)",
+        "wireless": "Draadloze foutopsporing (Android 11+, koppelcode en TLS)"
+      }
+    }
+  },
   "entity": {
     "number": {
       "announcement_volume": {
@@ -200,9 +208,25 @@
           "name": "Tv daarna uitzetten",
           "description": "Werkt met Tv aanzetten en een kaart die vanzelf sluit. De tv gaat alleen uit als deze actie hem heeft aangezet en niemand hem daarna heeft gebruikt. Weet Herald het niet zeker, dan blijft de tv aan. Android-tv’s hebben de editie Remote shortcut en ADB nodig. ADB stel je in bij Tv-app bijwerken. Bij Samsung en LG ziet Herald niet elke druk op de afstandsbediening. LG gaat alleen uit vanaf het beginscherm en Samsung blijft aan."
         },
+        "reply_phones": {
+          "name": "Telefoons die kunnen antwoorden (Pro)",
+          "description": "Werkt met One reply across TVs. Deze telefoons gaan over via de Home Assistant-app en tonen de camera en je antwoorden. Op Android is plaats voor de eerste drie."
+        },
+        "phone_message": {
+          "name": "Bericht op de telefoons",
+          "description": "Laat leeg voor “Er staat iemand voor de deur.”"
+        },
+        "phone_unlock": {
+          "name": "Telefoon ontgrendelen om te antwoorden",
+          "description": "Uit: je antwoordt vanaf het vergrendelscherm. Aan: hiervoor is een iPhone of Android 12 of nieuwer nodig."
+        },
         "webos_playback": {
           "name": "Afspeelmodus van webOS",
           "description": "Kies voor deze actie een andere afspeelinstelling op LG webOS."
+        },
+        "toggle": {
+          "name": "Deze kaart wisselen",
+          "description": "Kies één tv en een eigen kaart-ID. Voer de actie opnieuw uit om alleen deze kaart te sluiten."
         }
       }
     },
@@ -309,6 +333,10 @@
     }
   },
   "common": {
+    "phone_someone": "Er staat iemand voor de deur.",
+    "phone_answered": "{name} heeft geantwoord: {reply}",
+    "phone_unconfirmed": "{name} koos {reply}, maar Home Assistant heeft dit niet bevestigd.",
+    "phone_unanswered": "Niemand heeft geantwoord.",
     "pro_all": "Herald Pro is actief op alle ondersteunde tv’s ({count}).",
     "pro_some": "Herald Pro is actief op {count} van de {total} ondersteunde tv’s.",
     "pro_free": "Alle ondersteunde tv’s gebruiken Free ({total}).",
@@ -316,7 +344,7 @@
     "pro_saved": "Huishoudlicentie opgeslagen. Deze wordt gesynchroniseerd zodra je een tv koppelt.",
     "pro_empty": "Nog geen tv’s gekoppeld.",
     "pro_play": "Open Herald op een tv met Google Play en kies Herald Pro om een aankoop te doen of te herstellen. Home Assistant deelt een bestaande offline huishoudlicentie met je gekoppelde tv’s.",
-    "pro_purchase": "[Koop Herald Supporter (eenmalig 19,99 USD, inclusief Herald Complete voor mobiel) of TV Pro (eenmalig 5,99 USD)]({url})",
+    "pro_purchase": "[Koop Herald Supporter (inclusief Herald Complete voor mobiel) of TV Pro met één betaling]({url})",
     "pro_web": "Ontgrendel alle gekoppelde tv’s offline. Kies {purchase} en plak hieronder je gekopieerde HRLD1-huishoudlicentie. Of kies op een tv met de GitHub-versie Herald Pro → Activeren via telefoon. Home Assistant deelt de licentie met je gekoppelde tv’s.",
     "pro_import_play": "Activeer Herald Pro op de tv en kies **Deze tv opnieuw controleren**.",
     "pro_import_web": "Kies {purchase} en dan hieronder **Herald Pro** om je gekopieerde HRLD1-huishoudlicentie te plakken.",
@@ -858,13 +886,20 @@
           "adb_update_enabled": "Home Assistant toestaan deze tv via ADB bij te werken",
           "adb_auto_update_enabled": "Herald dagelijks bijwerken, ook met testversies",
           "adb_restart_enabled": "Herald via ADB herstarten als de app niet meer reageert",
+          "adb_connection_mode": "ADB-verbindingsmodus",
           "adb_port": "TCP-poort voor ADB",
+          "adb_tls_port": "Poort voor Draadloze foutopsporing (optioneel)",
+          "adb_pair_wireless": "Koppelen met 6-cijferige code voor Draadloze foutopsporing",
           "adb_edition": "APK-versie voor handmatige installatie",
           "adb_key_path": "Pad naar de privésleutel voor ADB (laat leeg om /config/.storage/herald_adbkey te maken)"
         },
         "data_description": {
           "adb_auto_update_enabled": "Vereist updates via ADB. Home Assistant controleert officiële GitHub-versies en behoudt de geïnstalleerde editie. Een update kan Herald herstarten. Zet dit uit om alleen handmatig bij te werken.",
-          "adb_restart_enabled": "Vereist updates via ADB. Na 2 minuten zonder reactie vraagt Home Assistant Herald opnieuw te starten. Dit gebeurt hoogstens één keer per 15 minuten."
+          "adb_restart_enabled": "Vereist updates via ADB. Na 2 minuten zonder reactie vraagt Home Assistant Herald opnieuw te starten. Dit gebeurt hoogstens één keer per 15 minuten.",
+          "adb_connection_mode": "Gebruik klassieke netwerkfoutopsporing voor poort 5555, of Draadloze foutopsporing voor tv’s met Android 11+ op wifi die alleen een koppelcode en dynamische poort bieden. Via ethernet is dit niet beschikbaar en Android kan Draadloze foutopsporing uitschakelen na een herstart of wifi-wissel.",
+          "adb_port": "Alleen gebruikt bij klassieke netwerkfoutopsporing (meestal 5555). Wordt genegeerd bij Draadloze foutopsporing.",
+          "adb_tls_port": "Laat leeg om de huidige poort voor Draadloze foutopsporing automatisch via mDNS te vinden. Vul de poort van de tv in als Home Assistant geen mDNS ontvangt (bijvoorbeeld in een container zonder hostnetwerk of op een ander subnet).",
+          "adb_pair_wireless": "Schakel in om deze tv met een 6-cijferige code voor Draadloze foutopsporing te koppelen of opnieuw te koppelen."
         }
       },
       "adb_recovery": {
@@ -873,12 +908,45 @@
         "description": "Android kan de toetsen van Herald uitschakelen, bijvoorbeeld na een update. Met deze optie kan de reparatie Sneltoets staat uit ze opnieuw inschakelen via lokale ADB. Home Assistant installeert of actualiseert geen apps op deze tv. Google Play houdt Herald bij.\n\nVingerafdruk ADB-sleutel (MD5) · {fingerprint}",
         "data": {
           "adb_recovery_enabled": "Home Assistant toestaan de sneltoets via ADB weer in te schakelen",
+          "adb_connection_mode": "ADB-verbindingsmodus",
           "adb_port": "TCP-poort voor ADB",
+          "adb_tls_port": "Poort voor Draadloze foutopsporing (optioneel)",
+          "adb_pair_wireless": "Koppelen met 6-cijferige code voor Draadloze foutopsporing",
           "adb_key_path": "Pad naar de privésleutel voor ADB (laat leeg om /config/.storage/herald_adbkey te maken)"
         },
         "data_description": {
-          "adb_recovery_enabled": "Zet eerst netwerkfoutopsporing aan op de tv. Home Assistant gebruikt ADB alleen als je de reparatie uitvoert."
+          "adb_recovery_enabled": "Schakel eerst netwerkfoutopsporing of Draadloze foutopsporing in op de tv. Home Assistant gebruikt ADB alleen wanneer je de reparatie uitvoert.",
+          "adb_connection_mode": "Gebruik klassieke netwerkfoutopsporing voor poort 5555, of Draadloze foutopsporing voor tv’s met Android 11+ op wifi. Via ethernet is dit niet beschikbaar en Android kan Draadloze foutopsporing uitschakelen na een herstart of wifi-wissel.",
+          "adb_port": "Alleen gebruikt bij klassieke netwerkfoutopsporing (meestal 5555). Wordt genegeerd bij Draadloze foutopsporing.",
+          "adb_tls_port": "Laat leeg om de poort voor Draadloze foutopsporing automatisch via mDNS te vinden, of vul de poort van de tv in als mDNS de tv niet bereikt.",
+          "adb_pair_wireless": "Schakel in om deze tv met een 6-cijferige code voor Draadloze foutopsporing te koppelen of opnieuw te koppelen."
         }
+      },
+      "adb_pair": {
+        "title": "Draadloze foutopsporing koppelen (ADB)",
+        "description": "Verbind de tv ({host}) met wifi en open Instellingen → Systeem → Opties voor ontwikkelaars → Draadloze foutopsporing → Apparaat koppelen met koppelcode. Vul de koppelpoort en 6-cijferige code in die daar staan; de code wordt eenmalig gebruikt en nooit opgeslagen. Android trekt ongebruikte ADB-sleutels na 7 dagen in, tenzij je „Time-out voor ADB-autorisatie uitschakelen” inschakelt in Opties voor ontwikkelaars, en kan Draadloze foutopsporing na een herstart of wifi-wissel uitschakelen (met een nieuwe verbindingspoort bij opnieuw inschakelen).",
+        "data": {
+          "pairing_port": "Koppelpoort",
+          "pairing_code": "6-cijferige koppelcode",
+          "adb_tls_port": "Verbindingspoort (optioneel)"
+        },
+        "data_description": {
+          "pairing_port": "De poort naast het IP-adres in „Apparaat koppelen met koppelcode” op de tv.",
+          "pairing_code": "De 6-cijferige wifi-koppelcode op de tv. Wordt één keer gebruikt en nooit opgeslagen.",
+          "adb_tls_port": "Laat leeg om de poort automatisch via mDNS te vinden. Bereikt mDNS de tv niet, vul dan de poort in onder „IP-adres en poort” op het hoofdscherm van Draadloze foutopsporing."
+        },
+        "submit": "Koppelen en verbinden"
+      },
+      "adb_wireless_port": {
+        "title": "Poort voor Draadloze foutopsporing (ADB)",
+        "description": "Koppelen met {host} is gelukt, dus je hoeft geen nieuwe koppelcode in te voeren. Home Assistant kon niet verbinden via automatische mDNS-detectie. Controleer of Draadloze foutopsporing aan staat en vul de poort onder „IP-adres en poort” in (of laat leeg om mDNS opnieuw te proberen).",
+        "data": {
+          "adb_tls_port": "Poort voor Draadloze foutopsporing (optioneel)"
+        },
+        "data_description": {
+          "adb_tls_port": "De poort onder „IP-adres en poort” op het scherm Draadloze foutopsporing van de tv, of leeg voor automatische mDNS."
+        },
+        "submit": "Verbinden"
       },
       "pro": {
         "title": "Herald Pro",
@@ -1398,18 +1466,36 @@
       },
       "adb_remote": {
         "title": "Afstandsbedieningsknoppen (ADB)",
-        "description": "Gebruik dit alleen op een vertrouwd netwerk. ADB geeft shelltoegang en kan gegevens onversleuteld verzenden. Elke gedetecteerde toets krijgt een gebeurtenisentiteit voor automatiseringen. Met Herald Pro kan een toets via **Toetsacties** ook een tegel van Snelle bediening indrukken of een actie uitvoeren. Android voert de normale toetsactie nog steeds uit. Schakel dit uit om te stoppen.\n\nADB · MD5 · {fingerprint}",
+        "description": "Alleen gebruiken op een vertrouwd netwerk. ADB geeft shell-toegang; klassieke netwerkfoutopsporing is onversleuteld, terwijl Draadloze foutopsporing TLS gebruikt. Elke herkende knop krijgt een gebeurtenisentiteit voor automatiseringen. Met Herald Pro kan **Knopacties** ook op een tegel van Snelle bediening drukken of een actie uitvoeren. Android blijft de normale functie van elke knop uitvoeren. Schakel uit om te stoppen.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Afstandsbediening volgen via ADB toestaan",
-          "port": "TCP-poort voor ADB"
+          "adb_connection_mode": "ADB-verbindingsmodus",
+          "port": "TCP-poort voor ADB",
+          "adb_tls_port": "Poort voor Draadloze foutopsporing (optioneel)",
+          "adb_pair_wireless": "Koppelen met 6-cijferige code voor Draadloze foutopsporing"
+        },
+        "data_description": {
+          "adb_connection_mode": "Gebruik klassieke netwerkfoutopsporing voor poort 5555, of Draadloze foutopsporing voor tv’s met Android 11+ op wifi. Via ethernet is dit niet beschikbaar en Android kan Draadloze foutopsporing uitschakelen na een herstart of wifi-wissel.",
+          "port": "Alleen gebruikt bij klassieke netwerkfoutopsporing (meestal 5555). Wordt genegeerd bij Draadloze foutopsporing.",
+          "adb_tls_port": "Laat leeg om de poort voor Draadloze foutopsporing automatisch via mDNS te vinden, of vul de poort van de tv in als mDNS de tv niet bereikt.",
+          "adb_pair_wireless": "Schakel in om deze tv met een 6-cijferige code voor Draadloze foutopsporing te koppelen of opnieuw te koppelen."
         }
       },
       "adb_remote_setup": {
         "title": "Afstandsbedieningsknoppen (ADB)",
-        "description": "Gebruik dit alleen op een vertrouwd netwerk. ADB geeft shelltoegang en kan gegevens onversleuteld verzenden. Elke gedetecteerde toets krijgt een gebeurtenisentiteit voor automatiseringen. Met Herald Pro kan een toets via **Toetsacties** ook een tegel van Snelle bediening indrukken of een actie uitvoeren. Android voert de normale toetsactie nog steeds uit. Schakel dit uit om te stoppen.\n\nADB · MD5 · {fingerprint}",
+        "description": "Alleen gebruiken op een vertrouwd netwerk. ADB geeft shell-toegang; klassieke netwerkfoutopsporing is onversleuteld, terwijl Draadloze foutopsporing TLS gebruikt. Elke herkende knop krijgt een gebeurtenisentiteit voor automatiseringen. Met Herald Pro kan **Knopacties** ook op een tegel van Snelle bediening drukken of een actie uitvoeren. Android blijft de normale functie van elke knop uitvoeren. Schakel uit om te stoppen.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Afstandsbediening volgen via ADB toestaan",
-          "port": "TCP-poort voor ADB"
+          "adb_connection_mode": "ADB-verbindingsmodus",
+          "port": "TCP-poort voor ADB",
+          "adb_tls_port": "Poort voor Draadloze foutopsporing (optioneel)",
+          "adb_pair_wireless": "Koppelen met 6-cijferige code voor Draadloze foutopsporing"
+        },
+        "data_description": {
+          "adb_connection_mode": "Gebruik klassieke netwerkfoutopsporing voor poort 5555, of Draadloze foutopsporing voor tv’s met Android 11+ op wifi. Via ethernet is dit niet beschikbaar en Android kan Draadloze foutopsporing uitschakelen na een herstart of wifi-wissel.",
+          "port": "Alleen gebruikt bij klassieke netwerkfoutopsporing (meestal 5555). Wordt genegeerd bij Draadloze foutopsporing.",
+          "adb_tls_port": "Laat leeg om de poort voor Draadloze foutopsporing automatisch via mDNS te vinden, of vul de poort van de tv in als mDNS de tv niet bereikt.",
+          "adb_pair_wireless": "Schakel in om deze tv met een 6-cijferige code voor Draadloze foutopsporing te koppelen of opnieuw te koppelen."
         }
       },
       "adb_remote_menu": {
@@ -1537,8 +1623,13 @@
       "cannot_connect": "Kan herald.tbrkr.co niet bereiken om je sleutel te verifiëren. Controleer je internetverbinding of plak een offline HRLD1-token.",
       "storage_failed": "Home Assistant kon je huishoudlicentie niet opslaan. Probeer het opnieuw.",
       "invalid_overrides": "Onbekende sleutel voor aangepaste instellingen. Zie de veldbeschrijving voor ondersteunde sleutels.",
-      "adb_auth_required": "Vergelijk de MD5-vingerafdruk hierboven met die bij ‘USB-foutopsporing toestaan?’ op de tv. Komen ze overeen, kies dan Toestaan en verstuur opnieuw.",
-      "adb_connect_failed": "Kan niet verbinden via ADB. Controleer of netwerkfoutopsporing aanstaat en de TCP-poort overeenkomt met die op de tv.",
+      "adb_auth_required": "De tv heeft de ADB-sleutel van Home Assistant niet goedgekeurd. Vergelijk bij klassieke foutopsporing de MD5-vingerafdruk in de ADB-instellingen met „USB-foutopsporing toestaan?” en kies Toestaan. Koppel bij Draadloze foutopsporing opnieuw met een nieuwe 6-cijferige code (Android trekt ongebruikte ADB-sleutels ook na 7 dagen in als „Time-out voor ADB-autorisatie uitschakelen” uit staat).",
+      "adb_enable_first": "Zet eerst de ADB-schakelaar hierboven aan voordat je Draadloze foutopsporing koppelt.",
+      "adb_connect_failed": "Kan geen ADB-verbinding maken. Controleer of foutopsporing op de tv aan staat en of de verbindingsmodus en poort overeenkomen.",
+      "adb_pair_invalid_code": "Vul de 6-cijferige koppelcode voor Draadloze foutopsporing van de tv in.",
+      "adb_pair_failed": "Koppelen voor Draadloze foutopsporing is door de tv geweigerd. Laat het koppelscherm open, controleer de 6-cijferige code en koppelpoort en probeer het opnieuw.",
+      "adb_wireless_not_found": "Draadloze foutopsporing voor deze tv niet gevonden via mDNS. Controleer of Draadloze foutopsporing aan staat (Android kan dit uitschakelen na een herstart of wifi-wissel) of vul de huidige poort handmatig in.",
+      "invalid_port": "Vul een poortnummer van 1 tot 65535 in, of laat het veld leeg voor automatische mDNS-detectie.",
       "invalid_adb_key": "Controleer het pad naar de ADB-sleutel. Dit moet verwijzen naar een leesbare RSA-privésleutel.",
       "edition_unknown": "Deze tv heeft geen editie doorgegeven. Kies voor deze update Standard of Remote shortcut.",
       "unsupported_edition": "Werk de Google Play-editie bij via Google Play. Updates via ADB zijn niet beschikbaar.",
@@ -1762,15 +1853,28 @@
           "init": {
             "title": "Opnieuw verbinding maken met ADB op {name}?",
             "description": "Home Assistant heeft ADB nodig om Herald te herstarten of machtigingen op {name} te herstellen. Zet bij Ontwikkelaarsopties op de tv netwerk- of ADB-foutopsporing aan en kies hier Verzenden. Verschijnt ‘USB-foutopsporing toestaan?’ op de tv, controleer dan het verzoek, kies ‘Altijd toestaan vanaf deze computer’ en Toestaan en kies opnieuw Verzenden."
+          },
+          "wireless": {
+            "title": "Draadloze foutopsporing op {name} opnieuw verbinden",
+            "description": "Home Assistant kan Draadloze foutopsporing op {name} niet bereiken. Draadloze foutopsporing vereist wifi; Android kan het uitschakelen na een herstart of wifi-wissel en kiest bij opnieuw inschakelen een nieuwe poort. Open op de tv Opties voor ontwikkelaars, zet Draadloze foutopsporing aan en verzend hier opnieuw. Laat de poort leeg voor automatische mDNS of vul de huidige poort op de tv in als mDNS de tv niet bereikt. Vertrouwt de tv deze sleutel niet meer (bijvoorbeeld na 7 dagen zonder gebruik), koppel dan opnieuw onder Configureren → Tv-instellingen.",
+            "data": {
+              "adb_tls_port": "Poort voor Draadloze foutopsporing (optioneel)"
+            },
+            "data_description": {
+              "adb_tls_port": "Laat leeg voor automatische mDNS of vul de poort in die op de tv onder „IP-adres en poort” staat."
+            }
           }
         },
         "error": {
-          "cannot_connect": "Kan ADB op de tv niet bereiken. Controleer of netwerkfoutopsporing aanstaat.",
-          "auth_required": "De tv heeft de ADB-sleutel van Home Assistant nog niet goedgekeurd. Kies bij ‘USB-foutopsporing toestaan?’ op de tv ‘Altijd toestaan’ en Toestaan en kies opnieuw Verzenden."
+          "cannot_connect": "Kan ADB op de tv niet bereiken. Controleer of foutopsporing aan staat en of de poort klopt.",
+          "auth_required": "De tv heeft de ADB-sleutel van Home Assistant niet goedgekeurd. Accepteer bij klassieke foutopsporing „USB-foutopsporing toestaan?” op de tv en verzend opnieuw. Koppel bij Draadloze foutopsporing opnieuw onder Configureren → Tv-instellingen.",
+          "wireless_not_found": "Draadloze foutopsporing niet gevonden via mDNS. Controleer of het aan staat of vul de huidige poort op de tv in.",
+          "invalid_port": "Vul een poortnummer van 1 tot 65535 in, of laat leeg voor automatische mDNS."
         },
         "abort": {
           "unknown_entry": "Deze tv is niet meer ingesteld in Home Assistant.",
-          "unsupported_edition": "Deze tv gebruikt geen Android-reparaties via ADB."
+          "unsupported_edition": "Deze tv gebruikt geen Android-reparaties via ADB.",
+          "settings_changed": "De ADB-instellingen van deze tv zijn gewijzigd tijdens het testen van de verbinding, dus er is niets opgeslagen. Open de reparatie opnieuw of controleer Configureren → Tv-instellingen."
         }
       }
     },
@@ -1812,6 +1916,102 @@
     "camera_failed": {
       "title": "{camera} speelt niet af op Herald-tv’s",
       "description": "Afspelen van {camera} op Herald-tv’s is {count} keer achter elkaar mislukt. Bekijk de laatste poging in de apparaatdiagnostiek van de tv. Deze waarschuwing verdwijnt zodra afspelen lukt."
-    }
+    },
+      "free_limit_buttons": {
+        "title": "Herald heeft knoppen van een kaart weggelaten op {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald heeft knoppen van een kaart weggelaten op {name}",
+              "description": "{action} stuurde {sent} knoppen. Herald Free toont er {kept} op deze tv, dus de kaart verscheen met de eerste {kept}. Maak de kaart korter of activeer Herald Pro onder Configureren.",
+              "submit": "Ik heb de automatisering aangepast"
+            }
+          }
+        }
+      },
+      "free_limit_wall_cameras": {
+        "title": "Herald toonde minder camera’s tegelijk op {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald toonde minder camera’s tegelijk op {name}",
+              "description": "{action} vroeg om {sent} camera’s tegelijk. Herald Free toont er {kept} tegelijk op deze tv, dus de camerawand verscheen met {kept} per pagina. Zet max op {kept} of activeer Herald Pro onder Configureren.",
+              "submit": "Ik heb de automatisering aangepast"
+            }
+          }
+        }
+      },
+      "free_limit_rotation": {
+        "title": "Herald heeft de camera’s niet afgewisseld op {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald heeft de camera’s niet afgewisseld op {name}",
+              "description": "{action} vroeg om af te wisselen tussen {sent} camera’s. Herald Free wisselt camera’s op deze tv niet vanzelf af, dus de monitor verscheen met de eerste camera. Gebruik een enkele monitor of een camerawand, of activeer Herald Pro onder Configureren.",
+              "submit": "Ik heb de automatisering aangepast"
+            }
+          }
+        }
+      },
+      "free_limit_timed_pages": {
+        "title": "Herald bladerde niet vanzelf door de camerawand op {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald bladerde niet vanzelf door de camerawand op {name}",
+              "description": "{action} stelde een interval in voor een camerawand. Herald Free bladert op deze tv alleen met de afstandsbediening, dus de camerawand verscheen zonder de timer. Haal het interval weg of activeer Herald Pro onder Configureren.",
+              "submit": "Ik heb de automatisering aangepast"
+            }
+          }
+        }
+      },
+      "free_limit_camera_buttons": {
+        "title": "Herald heeft knoppen per camera weggelaten van een monitor op {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald heeft knoppen per camera weggelaten van een monitor op {name}",
+              "description": "{action} stuurde {sent} knoppen voor afzonderlijke camera’s. Herald Free heeft op deze tv geen knoppen per camera, dus de monitor verscheen zonder. Gebruik knoppen voor de hele monitor of activeer Herald Pro onder Configureren.",
+              "submit": "Ik heb de automatisering aangepast"
+            }
+          }
+        }
+      },
+      "free_limit_chips": {
+        "title": "Herald heeft een statuslabel weggelaten op {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald heeft een statuslabel weggelaten op {name}",
+              "description": "{action} zette een nieuw statuslabel terwijl er al {kept} te zien waren. Herald Free toont er {kept} op deze tv, dus het nieuwe label kwam er niet bij. Wis een label dat je niet meer nodig hebt of activeer Herald Pro onder Configureren.",
+              "submit": "Ik heb de automatisering aangepast"
+            }
+          }
+        }
+      },
+      "free_limit_quick_controls": {
+        "title": "Herald heeft een snelle bediening weggelaten op {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald heeft een snelle bediening weggelaten op {name}",
+              "description": "{action} zette een nieuw bedieningslabel terwijl er al {kept} snelle bedieningen te zien waren. Herald Free toont er {kept} op deze tv, dus de nieuwe kwam er niet bij. Wis er een die je niet meer nodig hebt of activeer Herald Pro onder Configureren.",
+              "submit": "Ik heb de automatisering aangepast"
+            }
+          }
+        }
+      },
+      "free_limit_pro_only": {
+        "title": "Een actie heeft Herald Pro nodig op {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Een actie heeft Herald Pro nodig op {name}",
+              "description": "{action} is aangeroepen op een manier die Herald Pro nodig heeft op deze tv en is niet verstuurd. Pas de automatisering aan of activeer Herald Pro onder Configureren.",
+              "submit": "Ik heb de automatisering aangepast"
+            }
+          }
+        }
+      }
   }
 }

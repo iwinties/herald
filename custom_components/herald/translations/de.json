@@ -1,5 +1,13 @@
 {
   "title": "Herald",
+  "selector": {
+    "adb_connection_mode": {
+      "options": {
+        "classic": "Klassisches Netzwerk-Debugging (TCP-Port 5555)",
+        "wireless": "Kabelloses Debugging (Android 11+, Kopplungscode und TLS)"
+      }
+    }
+  },
   "entity": {
     "number": {
       "announcement_volume": {
@@ -200,9 +208,25 @@
           "name": "TV danach ausschalten",
           "description": "Braucht TV einschalten und eine Karte, die sich von selbst schließt. Der TV geht nur aus, wenn diese Aktion ihn eingeschaltet und ihn seitdem niemand benutzt hat. Ist Herald nicht sicher, bleibt der TV an. Android-TVs brauchen die Ausgabe Remote shortcut und ADB, das du unter TV-App-Updates einrichtest. Bei Samsung und LG sieht Herald nicht jeden Tastendruck auf der Fernbedienung. LG geht nur vom Startbildschirm aus, Samsung bleibt an."
         },
+        "reply_phones": {
+          "name": "Handys, die antworten können (Pro)",
+          "description": "Braucht One reply across TVs. Diese Handys klingeln über die Home-Assistant-App und zeigen die Kamera und deine Antworten. Auf Android-Handys ist Platz für die ersten drei."
+        },
+        "phone_message": {
+          "name": "Nachricht auf den Handys",
+          "description": "Leer lassen für „Jemand ist an der Tür.“"
+        },
+        "phone_unlock": {
+          "name": "Zum Antworten Handy entsperren",
+          "description": "Ausgeschaltet antwortest du direkt vom Sperrbildschirm. Eingeschaltet braucht es ein iPhone oder Android 12 oder neuer."
+        },
         "webos_playback": {
           "name": "webOS-Wiedergabemodus",
           "description": "Überschreibt die gespeicherte Wiedergabeeinstellung nur auf LG-webOS-TVs. Auf anderen TVs ignoriert."
+        },
+        "toggle": {
+          "name": "Diese Karte umschalten",
+          "description": "Einen Fernseher und eine eigene Karten-ID wählen. Erneutes Ausführen schließt nur diese Karte."
         }
       }
     },
@@ -309,6 +333,10 @@
     }
   },
   "common": {
+    "phone_someone": "Jemand ist an der Tür.",
+    "phone_answered": "{name} hat geantwortet: {reply}",
+    "phone_unconfirmed": "{name} hat {reply} gewählt, aber Home Assistant hat es nicht bestätigt.",
+    "phone_unanswered": "Niemand hat geantwortet.",
     "pro_all": "Herald Pro ist auf allen unterstützten Fernsehern aktiv ({count}).",
     "pro_some": "Herald Pro ist auf {count} von {total} unterstützten Fernsehern aktiv.",
     "pro_free": "Alle unterstützten Fernseher nutzen die kostenlose Version ({total}).",
@@ -316,7 +344,7 @@
     "pro_saved": "Haushaltslizenz gespeichert. Sie wird übertragen, sobald du einen Fernseher koppelst.",
     "pro_empty": "Noch kein Fernseher gekoppelt.",
     "pro_play": "Öffne Herald auf dem Fernseher und wähle „Herald Pro“, um Pro über Google Play zu kaufen oder den Kauf wiederherzustellen. Home Assistant überträgt eine vorhandene Offline-Lizenz auf deine gekoppelten Fernseher.",
-    "pro_purchase": "[Herald Supporter (einmalig 19,99 US-Dollar, inkl. Herald Complete für Mobilgeräte) oder TV Pro (einmalig 5,99 US-Dollar) kaufen]({url})",
+    "pro_purchase": "[Herald Supporter (inkl. Herald Complete für Mobilgeräte) oder TV Pro einmalig kaufen]({url})",
     "pro_web": "{purchase}. Füge dann unten die kopierte Haushaltslizenz (HRLD1) ein. Bei der GitHub-Version kannst du auf dem Fernseher auch „Herald Pro → Per Smartphone aktivieren“ wählen. Home Assistant überträgt die Lizenz auf deine gekoppelten Fernseher. Sie funktioniert offline.",
     "pro_import_play": "Aktiviere Herald Pro auf deinem Fernseher und wähle dann **TV erneut prüfen**.",
     "pro_import_web": "{purchase}. Wähle unten **Herald Pro** und füge die kopierte Haushaltslizenz (HRLD1) ein.",
@@ -858,13 +886,20 @@
           "adb_update_enabled": "Home Assistant darf diesen TV über ADB aktualisieren",
           "adb_auto_update_enabled": "Herald täglich aktualisieren, auch mit Vorabversionen",
           "adb_restart_enabled": "Herald über ADB neu starten, wenn es nicht antwortet",
+          "adb_connection_mode": "ADB-Verbindungsmodus",
           "adb_port": "TCP-Port für ADB",
+          "adb_tls_port": "Port für Kabelloses Debugging (optional)",
+          "adb_pair_wireless": "Mit 6-stelligem Code für Kabelloses Debugging koppeln",
           "adb_edition": "APK-Ausgabe für manuelle Installationen",
           "adb_key_path": "Pfad zum privaten ADB-Schlüssel (leer lassen für /config/.storage/herald_adbkey)"
         },
         "data_description": {
           "adb_auto_update_enabled": "Erfordert ADB-Updates. Home Assistant prüft die offiziellen GitHub-Versionen und behält die installierte Ausgabe bei. Ein Update kann Herald neu starten. Für rein manuelle Updates ausschalten.",
-          "adb_restart_enabled": "Erfordert ADB-Updates. Nach 2 Minuten ohne Antwort fordert Home Assistant einen Neustart von Herald an, höchstens einmal alle 15 Minuten."
+          "adb_restart_enabled": "Erfordert ADB-Updates. Nach 2 Minuten ohne Antwort fordert Home Assistant einen Neustart von Herald an, höchstens einmal alle 15 Minuten.",
+          "adb_connection_mode": "Verwende klassisches Netzwerk-Debugging für Port 5555 oder Kabelloses Debugging für Fernseher ab Android 11 im WLAN, die nur Kopplungscode und dynamischen Port bieten. Über Ethernet ist Kabelloses Debugging nicht verfügbar, und Android kann es nach einem Neustart oder WLAN-Wechsel abschalten.",
+          "adb_port": "Wird nur beim klassischen Netzwerk-Debugging verwendet (meist 5555). Im Modus Kabelloses Debugging ignoriert.",
+          "adb_tls_port": "Leer lassen, um den aktuellen Port für Kabelloses Debugging automatisch per mDNS zu finden. Gib den am Fernseher angezeigten Port ein, falls Home Assistant kein mDNS empfängt (etwa im Container ohne Host-Netzwerk oder in einem anderen Subnetz).",
+          "adb_pair_wireless": "Aktivieren, um diesen Fernseher mit einem 6-stelligen Code für Kabelloses Debugging zu koppeln oder erneut zu koppeln."
         }
       },
       "adb_recovery": {
@@ -873,12 +908,45 @@
         "description": "Android kann die Fernbedienungstasten von Herald nach einem Update deaktivieren. Diese Option erlaubt der Reparatur, sie über lokales ADB wieder einzuschalten. Home Assistant installiert und aktualisiert hier keine Apps. Google Play aktualisiert Herald.\n\nADB-Schlüsselfingerabdruck (MD5) · {fingerprint}",
         "data": {
           "adb_recovery_enabled": "Home Assistant darf das Kürzel über ADB wieder aktivieren",
+          "adb_connection_mode": "ADB-Verbindungsmodus",
           "adb_port": "TCP-Port für ADB",
+          "adb_tls_port": "Port für Kabelloses Debugging (optional)",
+          "adb_pair_wireless": "Mit 6-stelligem Code für Kabelloses Debugging koppeln",
           "adb_key_path": "Pfad zum privaten ADB-Schlüssel (leer lassen für /config/.storage/herald_adbkey)"
         },
         "data_description": {
-          "adb_recovery_enabled": "Aktiviere zunächst das Netzwerk-Debugging am TV. Home Assistant nutzt ADB nur bei dieser Reparatur."
+          "adb_recovery_enabled": "Schalte zuerst Netzwerk-Debugging oder Kabelloses Debugging am Fernseher ein. Home Assistant nutzt ADB nur, wenn du die Reparatur ausführst.",
+          "adb_connection_mode": "Verwende klassisches Netzwerk-Debugging für Port 5555 oder Kabelloses Debugging für Fernseher ab Android 11 im WLAN. Über Ethernet ist Kabelloses Debugging nicht verfügbar, und Android kann es nach einem Neustart oder WLAN-Wechsel abschalten.",
+          "adb_port": "Wird nur beim klassischen Netzwerk-Debugging verwendet (meist 5555). Im Modus Kabelloses Debugging ignoriert.",
+          "adb_tls_port": "Leer lassen, um den Port für Kabelloses Debugging automatisch per mDNS zu finden, oder den am Fernseher angezeigten Port eingeben, wenn mDNS ihn nicht erreicht.",
+          "adb_pair_wireless": "Aktivieren, um diesen Fernseher mit einem 6-stelligen Code für Kabelloses Debugging zu koppeln oder erneut zu koppeln."
         }
+      },
+      "adb_pair": {
+        "title": "Kabelloses Debugging koppeln (ADB)",
+        "description": "Verbinde den Fernseher ({host}) mit WLAN und öffne Einstellungen → System → Entwickleroptionen → Kabelloses Debugging → Gerät mit Kopplungscode koppeln. Gib den dort angezeigten Kopplungsport und den 6-stelligen Code ein; der Code wird einmalig verwendet und nie gespeichert. Android widerruft ungenutzte ADB-Schlüssel nach 7 Tagen, sofern „Zeitlimit für ADB-Autorisierung deaktivieren“ in den Entwickleroptionen nicht aktiv ist, und kann Kabelloses Debugging nach einem Neustart oder WLAN-Wechsel abschalten (mit neuem Port beim Wiedereinschalten).",
+        "data": {
+          "pairing_port": "Kopplungsport",
+          "pairing_code": "6-stelliger Kopplungscode",
+          "adb_tls_port": "Verbindungsport (optional)"
+        },
+        "data_description": {
+          "pairing_port": "Der Port neben der IP-Adresse im Dialog „Gerät mit Kopplungscode koppeln“ am Fernseher.",
+          "pairing_code": "Der 6-stellige WLAN-Kopplungscode vom Fernseher. Wird einmalig verwendet und nie gespeichert.",
+          "adb_tls_port": "Leer lassen, um den Port für Kabelloses Debugging automatisch per mDNS zu finden. Erreicht mDNS den Fernseher nicht, gib den Port unter „IP-Adresse und Port“ im Hauptbildschirm von Kabelloses Debugging ein."
+        },
+        "submit": "Koppeln und verbinden"
+      },
+      "adb_wireless_port": {
+        "title": "Port für Kabelloses Debugging (ADB)",
+        "description": "Die Kopplung mit {host} war erfolgreich; du musst keinen neuen Kopplungscode eingeben. Home Assistant konnte jedoch keine Verbindung über automatisches mDNS herstellen. Prüfe, ob Kabelloses Debugging eingeschaltet ist, und gib den Port unter „IP-Adresse und Port“ ein (oder lasse das Feld leer, um mDNS erneut zu versuchen).",
+        "data": {
+          "adb_tls_port": "Port für Kabelloses Debugging (optional)"
+        },
+        "data_description": {
+          "adb_tls_port": "Der Port unter „IP-Adresse und Port“ im Bildschirm „Kabelloses Debugging“ am Fernseher oder leer für automatisches mDNS."
+        },
+        "submit": "Verbinden"
       },
       "pro": {
         "title": "Herald Pro",
@@ -1398,18 +1466,36 @@
       },
       "adb_remote": {
         "title": "Fernbedienungstasten (ADB)",
-        "description": "Nur in vertrauenswürdigen Netzen verwenden. ADB gewährt Shell-Zugriff und kann Daten unverschlüsselt senden. Jede erkannte Taste erhält eine Ereignisentität für Automationen. Mit Herald Pro kann sie unter **Tastenaktionen** auch eine Quick-Controls-Kachel drücken oder eine Aktion ausführen. Android führt weiterhin die normale Aktion jeder Taste aus. Zum Beenden ausschalten.\n\nADB · MD5 · {fingerprint}",
+        "description": "Nur in einem vertrauenswürdigen Netzwerk verwenden. ADB gewährt Shell-Zugriff; klassisches Netzwerk-Debugging ist unverschlüsselt, während Kabelloses Debugging TLS nutzt. Jede erkannte Taste erhält eine Ereignis-Entität für Automationen. Mit Herald Pro kann **Tastenaktionen** sie zusätzlich eine Schnellsteuerungs-Kachel drücken oder eine Aktion ausführen lassen. Android führt weiterhin die normale Aktion jeder Taste aus. Zum Beenden ausschalten.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Tasten über ADB erkennen",
-          "port": "TCP-Port für ADB"
+          "adb_connection_mode": "ADB-Verbindungsmodus",
+          "port": "TCP-Port für ADB",
+          "adb_tls_port": "Port für Kabelloses Debugging (optional)",
+          "adb_pair_wireless": "Mit 6-stelligem Code für Kabelloses Debugging koppeln"
+        },
+        "data_description": {
+          "adb_connection_mode": "Verwende klassisches Netzwerk-Debugging für Port 5555 oder Kabelloses Debugging für Fernseher ab Android 11 im WLAN. Über Ethernet ist Kabelloses Debugging nicht verfügbar, und Android kann es nach einem Neustart oder WLAN-Wechsel abschalten.",
+          "port": "Wird nur beim klassischen Netzwerk-Debugging verwendet (meist 5555). Im Modus Kabelloses Debugging ignoriert.",
+          "adb_tls_port": "Leer lassen, um den Port für Kabelloses Debugging automatisch per mDNS zu finden, oder den am Fernseher angezeigten Port eingeben, wenn mDNS ihn nicht erreicht.",
+          "adb_pair_wireless": "Aktivieren, um diesen Fernseher mit einem 6-stelligen Code für Kabelloses Debugging zu koppeln oder erneut zu koppeln."
         }
       },
       "adb_remote_setup": {
         "title": "Fernbedienungstasten (ADB)",
-        "description": "Nur in vertrauenswürdigen Netzen verwenden. ADB gewährt Shell-Zugriff und kann Daten unverschlüsselt senden. Jede erkannte Taste erhält eine Ereignisentität für Automationen. Mit Herald Pro kann sie unter **Tastenaktionen** auch eine Quick-Controls-Kachel drücken oder eine Aktion ausführen. Android führt weiterhin die normale Aktion jeder Taste aus. Zum Beenden ausschalten.\n\nADB · MD5 · {fingerprint}",
+        "description": "Nur in einem vertrauenswürdigen Netzwerk verwenden. ADB gewährt Shell-Zugriff; klassisches Netzwerk-Debugging ist unverschlüsselt, während Kabelloses Debugging TLS nutzt. Jede erkannte Taste erhält eine Ereignis-Entität für Automationen. Mit Herald Pro kann **Tastenaktionen** sie zusätzlich eine Schnellsteuerungs-Kachel drücken oder eine Aktion ausführen lassen. Android führt weiterhin die normale Aktion jeder Taste aus. Zum Beenden ausschalten.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Tasten über ADB erkennen",
-          "port": "TCP-Port für ADB"
+          "adb_connection_mode": "ADB-Verbindungsmodus",
+          "port": "TCP-Port für ADB",
+          "adb_tls_port": "Port für Kabelloses Debugging (optional)",
+          "adb_pair_wireless": "Mit 6-stelligem Code für Kabelloses Debugging koppeln"
+        },
+        "data_description": {
+          "adb_connection_mode": "Verwende klassisches Netzwerk-Debugging für Port 5555 oder Kabelloses Debugging für Fernseher ab Android 11 im WLAN. Über Ethernet ist Kabelloses Debugging nicht verfügbar, und Android kann es nach einem Neustart oder WLAN-Wechsel abschalten.",
+          "port": "Wird nur beim klassischen Netzwerk-Debugging verwendet (meist 5555). Im Modus Kabelloses Debugging ignoriert.",
+          "adb_tls_port": "Leer lassen, um den Port für Kabelloses Debugging automatisch per mDNS zu finden, oder den am Fernseher angezeigten Port eingeben, wenn mDNS ihn nicht erreicht.",
+          "adb_pair_wireless": "Aktivieren, um diesen Fernseher mit einem 6-stelligen Code für Kabelloses Debugging zu koppeln oder erneut zu koppeln."
         }
       },
       "adb_remote_menu": {
@@ -1537,8 +1623,13 @@
       "cannot_connect": "herald.tbrkr.co ist nicht erreichbar. Prüfe deine Internetverbindung oder füge einen Offline-Token (HRLD1) ein.",
       "storage_failed": "Home Assistant konnte die Haushaltslizenz nicht speichern. Versuche es erneut.",
       "invalid_overrides": "Unbekannter Schlüssel. Gültige Schlüssel stehen in der Feldbeschreibung.",
-      "adb_auth_required": "Vergleiche den MD5-Fingerabdruck oben mit dem unter „USB-Debugging zulassen?“ auf dem TV. Stimmen beide überein, wähle „Zulassen“ und sende erneut.",
-      "adb_connect_failed": "Keine ADB-Verbindung. Prüfe Netzwerk-Debugging und TCP-Port am TV.",
+      "adb_auth_required": "Der Fernseher hat den ADB-Schlüssel von Home Assistant nicht autorisiert. Vergleiche beim klassischen Debugging den MD5-Fingerabdruck in den ADB-Einstellungen mit „USB-Debugging zulassen?“ und wähle Zulassen. Kopple beim Kabellosen Debugging erneut mit einem neuen 6-stelligen Code (Android widerruft ungenutzte ADB-Schlüssel nach 7 Tagen, falls „Zeitlimit für ADB-Autorisierung deaktivieren“ aus ist).",
+      "adb_enable_first": "Aktiviere zuerst den ADB-Schalter oben, bevor du Kabelloses Debugging koppelst.",
+      "adb_connect_failed": "Keine ADB-Verbindung möglich. Prüfe, ob Debugging am Fernseher aktiviert ist und Verbindungsmodus sowie Port übereinstimmen.",
+      "adb_pair_invalid_code": "Gib den 6-stelligen Kopplungscode für Kabelloses Debugging vom Fernseher ein.",
+      "adb_pair_failed": "Die Kopplung für Kabelloses Debugging wurde vom Fernseher abgelehnt. Lass den Kopplungsdialog geöffnet, prüfe den 6-stelligen Code und den Kopplungsport und versuche es erneut.",
+      "adb_wireless_not_found": "Kabelloses Debugging wurde für diesen Fernseher nicht per mDNS gefunden. Prüfe, ob Kabelloses Debugging eingeschaltet ist (Android kann es nach einem Neustart oder WLAN-Wechsel abschalten), oder gib den aktuellen Port manuell ein.",
+      "invalid_port": "Gib eine Portnummer von 1 bis 65535 ein oder lasse das Feld für automatische mDNS-Suche leer.",
       "invalid_adb_key": "Prüfe den ADB-Schlüsselpfad. Er muss auf einen lesbaren privaten RSA-Schlüssel zeigen.",
       "edition_unknown": "Der TV meldet keine Ausgabe. Wähle Standard oder Remote shortcut für das Update.",
       "unsupported_edition": "Aktualisiere die Google-Play-Ausgabe über Google Play. ADB-Updates sind nicht verfügbar.",
@@ -1762,15 +1853,28 @@
           "init": {
             "title": "ADB auf {name} erneut verbinden?",
             "description": "Für Neustart und Berechtigungen auf {name} benötigt Home Assistant ADB. Aktiviere in den TV-Entwickleroptionen Netzwerk- oder ADB-Debugging und sende das Formular ab. Prüfe die Anfrage „USB-Debugging zulassen?“, wähle „Von diesem Computer immer zulassen“ und „Zulassen“. Sende erneut."
+          },
+          "wireless": {
+            "title": "Kabelloses Debugging auf {name} erneut verbinden",
+            "description": "Home Assistant erreicht Kabelloses Debugging auf {name} nicht. Kabelloses Debugging erfordert WLAN; Android kann es nach einem Neustart oder WLAN-Wechsel abschalten und vergibt beim Wiedereinschalten einen neuen Port. Öffne am Fernseher die Entwickleroptionen, schalte Kabelloses Debugging ein und sende dieses Formular ab. Lasse den Port für automatisches mDNS leer oder gib den aktuell am Fernseher angezeigten Port ein. Falls der Fernseher dem Schlüssel nicht mehr vertraut (z. B. nach 7 Tagen ohne Nutzung), kopple unter Konfigurieren → TV-Einstellungen erneut.",
+            "data": {
+              "adb_tls_port": "Port für Kabelloses Debugging (optional)"
+            },
+            "data_description": {
+              "adb_tls_port": "Leer lassen für automatisches mDNS oder den am Fernseher unter „IP-Adresse und Port“ angezeigten Port eingeben."
+            }
           }
         },
         "error": {
-          "cannot_connect": "ADB am TV nicht erreichbar. Prüfe das Netzwerk-Debugging.",
-          "auth_required": "Der TV hat den ADB-Schlüssel von Home Assistant nicht autorisiert. Prüfe die USB-Debugging-Anfrage am TV, wähle „Immer zulassen“ und „Zulassen“ und sende erneut."
+          "cannot_connect": "ADB auf dem Fernseher nicht erreichbar. Prüfe, ob Debugging eingeschaltet ist und der Port zum Fernseher passt.",
+          "auth_required": "Der Fernseher hat den ADB-Schlüssel von Home Assistant nicht autorisiert. Bestätige beim klassischen Debugging „USB-Debugging zulassen?“ am Fernseher und sende erneut ab. Kopple beim Kabellosen Debugging unter Konfigurieren → TV-Einstellungen erneut.",
+          "wireless_not_found": "Kabelloses Debugging wurde nicht per mDNS gefunden. Prüfe, ob Kabelloses Debugging eingeschaltet ist, oder gib den aktuellen Port vom Fernseher ein.",
+          "invalid_port": "Gib eine Portnummer von 1 bis 65535 ein oder lasse das Feld für automatisches mDNS leer."
         },
         "abort": {
           "unknown_entry": "Dieser TV ist nicht mehr in Home Assistant eingerichtet.",
-          "unsupported_edition": "Auf diesem TV werden keine Android-ADB-Reparaturen verwendet."
+          "unsupported_edition": "Auf diesem TV werden keine Android-ADB-Reparaturen verwendet.",
+          "settings_changed": "Die ADB-Einstellungen dieses Fernsehers wurden während der Verbindungsprüfung geändert, daher wurde nichts gespeichert. Öffne die Reparatur erneut oder prüfe Konfigurieren → TV-Einstellungen."
         }
       }
     },
@@ -1812,6 +1916,102 @@
     "camera_failed": {
       "title": "{camera} läuft nicht auf Herald-TVs",
       "description": "Wiedergabefehler auf Herald-TVs für {camera} in Folge · {count}. Prüfe die Gerätediagnose des TVs für den letzten Versuch. Diese Warnung verschwindet, sobald die Wiedergabe gelingt."
-    }
+    },
+      "free_limit_buttons": {
+        "title": "Herald hat auf {name} Tasten einer Karte weggelassen",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald hat auf {name} Tasten einer Karte weggelassen",
+              "description": "{action} hat {sent} Tasten gesendet. Herald Free zeigt auf diesem Fernseher {kept}, deshalb erschien die Karte mit den ersten {kept}. Kürze die Karte oder aktiviere Herald Pro unter Konfigurieren.",
+              "submit": "Ich habe die Automation geändert"
+            }
+          }
+        }
+      },
+      "free_limit_wall_cameras": {
+        "title": "Herald hat auf {name} weniger Kameras gleichzeitig gezeigt",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald hat auf {name} weniger Kameras gleichzeitig gezeigt",
+              "description": "{action} wollte {sent} Kameras gleichzeitig zeigen. Herald Free zeigt auf diesem Fernseher {kept} gleichzeitig, deshalb erschien die Kamerawand mit {kept} pro Seite. Setze max auf {kept} oder aktiviere Herald Pro unter Konfigurieren.",
+              "submit": "Ich habe die Automation geändert"
+            }
+          }
+        }
+      },
+      "free_limit_rotation": {
+        "title": "Herald hat auf {name} die Kameras nicht gewechselt",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald hat auf {name} die Kameras nicht gewechselt",
+              "description": "{action} wollte zwischen {sent} Kameras wechseln. Herald Free wechselt die Kameras auf diesem Fernseher nicht von selbst, deshalb erschien der Monitor mit der ersten Kamera. Nutze einen einzelnen Monitor oder eine Kamerawand oder aktiviere Herald Pro unter Konfigurieren.",
+              "submit": "Ich habe die Automation geändert"
+            }
+          }
+        }
+      },
+      "free_limit_timed_pages": {
+        "title": "Herald hat auf {name} die Seiten der Kamerawand nicht von selbst gewechselt",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald hat auf {name} die Seiten der Kamerawand nicht von selbst gewechselt",
+              "description": "{action} hat ein Intervall für eine Kamerawand gesetzt. Herald Free wechselt die Seiten auf diesem Fernseher nur mit der Fernbedienung, deshalb erschien die Kamerawand ohne den Timer. Entferne das Intervall oder aktiviere Herald Pro unter Konfigurieren.",
+              "submit": "Ich habe die Automation geändert"
+            }
+          }
+        }
+      },
+      "free_limit_camera_buttons": {
+        "title": "Herald hat auf {name} Tasten für einzelne Kameras weggelassen",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald hat auf {name} Tasten für einzelne Kameras weggelassen",
+              "description": "{action} hat {sent} Tasten für einzelne Kameras gesendet. Herald Free hat auf diesem Fernseher keine Tasten pro Kamera, deshalb erschien der Monitor ohne sie. Nutze Tasten für den ganzen Monitor oder aktiviere Herald Pro unter Konfigurieren.",
+              "submit": "Ich habe die Automation geändert"
+            }
+          }
+        }
+      },
+      "free_limit_chips": {
+        "title": "Herald hat auf {name} einen Status-Chip weggelassen",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald hat auf {name} einen Status-Chip weggelassen",
+              "description": "{action} hat einen neuen Status-Chip gesetzt, als schon {kept} zu sehen waren. Herald Free zeigt auf diesem Fernseher {kept}, deshalb kam der neue Chip nicht dazu. Lösche einen Chip, den du nicht mehr brauchst, oder aktiviere Herald Pro unter Konfigurieren.",
+              "submit": "Ich habe die Automation geändert"
+            }
+          }
+        }
+      },
+      "free_limit_quick_controls": {
+        "title": "Herald hat auf {name} ein Quick Control weggelassen",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald hat auf {name} ein Quick Control weggelassen",
+              "description": "{action} hat einen neuen Steuer-Chip gesetzt, als schon {kept} Quick Controls zu sehen waren. Herald Free zeigt auf diesem Fernseher {kept}, deshalb kam der neue nicht dazu. Lösche einen, den du nicht mehr brauchst, oder aktiviere Herald Pro unter Konfigurieren.",
+              "submit": "Ich habe die Automation geändert"
+            }
+          }
+        }
+      },
+      "free_limit_pro_only": {
+        "title": "Eine Aktion braucht auf {name} Herald Pro",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Eine Aktion braucht auf {name} Herald Pro",
+              "description": "{action} wurde so aufgerufen, dass auf diesem Fernseher Herald Pro nötig ist, und wurde nicht gesendet. Ändere die Automation oder aktiviere Herald Pro unter Konfigurieren.",
+              "submit": "Ich habe die Automation geändert"
+            }
+          }
+        }
+      }
   }
 }

@@ -29,7 +29,7 @@ final class Api {
     private final ImageStore images;
     private final Backend backend;
     private final Auth auth;
-    private final Companion companion;
+    final Companion companion;
     final PhoneLooks phoneLooks;
     final PhoneImages phoneImages;
     private final EventLog events;
@@ -68,6 +68,10 @@ final class Api {
         this.phoneLooks = new PhoneLooks(auth, settings);
         this.phoneImages = new PhoneImages(auth, images.phones);
         this.companion = new Companion(backend, auth, settings, cards, id, this.entitlements, phoneLooks, phoneImages);
+    }
+
+    void attachAway(AwayInbox inbox, AwayLink link) {
+        companion.attachAway(inbox, link);
     }
 
     void handle(InputStream in, OutputStream out) throws IOException {

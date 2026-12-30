@@ -57,7 +57,8 @@ final class Settings {
                         "catch_up", 120, "topics", Collections.emptyList()),
                 "ancs", Json.fields("enabled", false, "mode", "allowlist", "allow_apps", Collections.emptyList(),
                         "blocked_apps", Collections.emptyList(), "app_categories", Collections.emptyMap(),
-                        "default_category", "general", "skip_otp", true, "quiet_hours", true, "auto_pause_calls", false));
+                        "default_category", "general", "skip_otp", true, "quiet_hours", true, "auto_pause_calls", false),
+                "away", Json.fields("server", AwayLink.DEFAULT_SERVER));
         Map<String, Object> doc = Collections.emptyMap();
         boolean unreadable = false;
         if (stored != null) {
@@ -159,6 +160,8 @@ final class Settings {
     synchronized Map<String,Object> ntfyPrivate() { return new LinkedHashMap<>(object(groups.get("ntfy"), "ntfy")); }
 
     synchronized Map<String, Object> ancs() { return object(groups.get("ancs"), "ancs"); }
+
+    synchronized Map<String, Object> away() { return object(groups.get("away"), "away"); }
 
     synchronized Map<String, Object> companionSecrets() {
         Object mqttPass = mqttPrivate().get("password");
@@ -540,6 +543,10 @@ final class Settings {
             Map<String, Category> categories, Map<String, Look> looks, Map<String, String> aliases) {
         Map<String, Object> result = Json.fields("schema", 2, "revision", revision);
         result.putAll(groups);
+        Object away = result.get("away");
+        if (away instanceof Map && AwayLink.DEFAULT_SERVER.equals(((Map<?, ?>) away).get("server"))) {
+            result.remove("away");
+        }
         result.put("categories", rows(categories));
         result.put("looks", lookDocuments(looks));
         if (aliases != null && !aliases.isEmpty()) {
@@ -649,6 +656,7 @@ final class Settings {
         if (!restoring) {
             Map<String, Object> allowedRoot = new LinkedHashMap<>(document(revision, next, entries, looks, finalAliases));
             allowedRoot.put("look_aliases", Collections.emptyMap());
+            allowedRoot.put("away", Collections.emptyMap());
             rejectUnknown(patch, allowedRoot, "");
         }
         if (!restoring && !entitlements.isPro()) {
@@ -774,6 +782,7 @@ final class Settings {
                     case "ancs.mode": v = choice(v, field, "allowlist all_except_blocked"); break;
                     case "ancs.allow_apps": case "ancs.blocked_apps": v = appIds(v, field); break;
                     case "ancs.default_category": v = appCategory(old, v, field, rootPatch); break;
+                    case "away.server": v = AwayLink.canonicalServer((String) v); break;
                 }
             }
             next.put(key, v);

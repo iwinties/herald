@@ -93,6 +93,9 @@ jobs:
       - name: Run Herald Worker and Studio tests
         if: ${{ hashFiles('pro-worker/test/worker.test.mjs') != '' }}
         run: node --test pro-worker/test/*.test.mjs
+      - name: Run shared fixture tests
+        if: ${{ hashFiles('tests/fixtures/*.mjs') != '' }}
+        run: node --test tests/fixtures/*.mjs
       - name: Run LG webOS receiver tests
         if: ${{ hashFiles('webos/receiver/tests/check_node12_compat.js') != '' }}
         run: |

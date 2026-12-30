@@ -26,7 +26,6 @@ final class Entitlements {
     static final String PLAY_BUILD_META = "co.tbrkr.herald.PLAY_BUILD";
     private static volatile boolean playBuild = false;
     static final String PRO_BASE_URL = "https://herald.tbrkr.co";
-    static final String PRO_PRICE = "$5.99";
     final FreePolicy policy;
 
     static boolean isPlayBuild() { return playBuild; }

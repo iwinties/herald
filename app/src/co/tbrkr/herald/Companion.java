@@ -20,6 +20,9 @@ final class Companion {
     private static final String CLIENT = CLIENTS + "/";
     private static final String SECRETS = ROOT + "/secrets";
     private static final String ANCS = ROOT + "/ancs/status";
+    private static final String AWAY = ROOT + "/away";
+    private static final String AWAY_PASS = AWAY + "/pass";
+    private static final String AWAY_LINK = AWAY + "/link";
     private final Backend backend;
     private final Auth auth;
     private final Settings settings;
@@ -28,6 +31,13 @@ final class Companion {
     private final Entitlements license;
     private final PhoneLooks phoneLooks;
     private final PhoneImages photos;
+    private volatile AwayInbox awayInbox;
+    private volatile AwayLink awayLink;
+
+    void attachAway(AwayInbox inbox, AwayLink link) {
+        this.awayInbox = inbox;
+        this.awayLink = link;
+    }
 
     Companion(Backend backend, Auth auth, Settings settings, CardBoard board, String id, Entitlements license, PhoneLooks phoneLooks,
             PhoneImages photos) {
@@ -89,6 +99,8 @@ final class Companion {
                     "outputs", backend.availableOutputs(),
                     "camera_discovery_v1", client.role.canManage(),
                     "ancs_v1", client.role.canManage(),
+                    "away_v1", awayInbox != null ? awayInbox.companionSummary()
+                            : Json.fields("state", "off", "reason", null, "paid_through", null),
                     "looks", looks,
                     "categories", categories);
             if (client.role.canManage()) {
@@ -138,6 +150,35 @@ final class Companion {
             if (!client.role.canManage()) throw denied();
             if (!get) throw method();
             return backend.ancsStatus();
+        }
+        if (AWAY.equals(path)) {
+            if (!client.role.canManage()) throw denied();
+            if (!post) throw method();
+            Map<String, Object> doc = Api.body(req, in);
+            allow(doc, "enabled");
+            if (!(doc.get("enabled") instanceof Boolean)) throw CardSpec.bad("enabled");
+            if (awayInbox == null) throw new Api.Failure(409, "no_pass");
+            return awayInbox.setEnabled((Boolean) doc.get("enabled"));
+        }
+        if (AWAY_PASS.equals(path)) {
+            if (!post) throw method();
+            Map<String, Object> doc = Api.body(req, in);
+            allow(doc, "pass", "ticket");
+            if (!(doc.get("pass") instanceof String) || !(doc.get("ticket") instanceof String)) {
+                throw CardSpec.bad("pass");
+            }
+            if (awayInbox == null) throw new Api.Failure(503, "no_connection");
+            long through = awayInbox.acceptPass((String) doc.get("pass"), (String) doc.get("ticket"));
+            return Json.fields("ok", true, "paid_through", through);
+        }
+        if (AWAY_LINK.equals(path)) {
+            if (delete) {
+                if (awayInbox != null) awayInbox.deleteLinkForOwner(client.opaqueId());
+                return Json.fields("ok", true);
+            }
+            if (!post) throw method();
+            if (awayLink == null) throw new Api.Failure(409, "off");
+            return awayLink.requestLink(client.opaqueId());
         }
         if (SECRETS.equals(path)) {
             if (!client.role.canManage()) throw denied();
@@ -205,7 +246,23 @@ final class Companion {
         return EXPAND_IDS[EXPAND_IDS.length - 1];
     }
 
+    /** Dispatches an already-authorized away request through Companion.send without touching local routes. */
+    String handleAway(Auth.Client client, String method, String path, Map<String, Object> body, long showBefore) {
+        if (client == null) return "owner_removed";
+        if (!"POST".equals(method) || !CARD.equals(path)) return "not_allowed_from_away";
+        try {
+            send(body, client, showBefore);
+            return null;
+        } catch (Api.Failure refused) {
+            return refused.getMessage();
+        }
+    }
+
     private Map<String,Object> send(Map<String,Object> doc, Auth.Client client) {
+        return send(doc, client, 0L);
+    }
+
+    private Map<String,Object> send(Map<String,Object> doc, Auth.Client client, long showBefore) {
         allow(doc, "id", "title", "message", "buttons", "duration", "look", "category", "camera", "image_key", "expandable");
         String phoneId = key(doc.get("id"));
         boolean hasDuration = doc.containsKey("duration");
@@ -276,6 +333,7 @@ final class Companion {
             }
         }
         CardSpec spec = new CardSpec(card, settings, true);
+        if (showBefore > 0) spec = spec.fromAway(showBefore);
         spec.owner = client.opaqueId();
         settings.enforceCard(spec);
         return result(phoneId, board.post(spec));

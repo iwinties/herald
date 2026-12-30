@@ -121,6 +121,26 @@ data:
   style: {duration: 30, sound: none, audio_focus: none}
 ```
 
+## Toggle an image or info card
+
+From integration `0.15.0`, use `toggle: true` with a dedicated `id` on one TV to toggle any card type (image, text, metrics, web or camera) from a dashboard button or remote key. The first tap shows the card and a second tap closes just that card, even if another alert arrived in between.
+
+```yaml
+action: herald.show_card
+data:
+  entity_id: notify.living_room_tv
+  id: energy_chart
+  toggle: true
+  image:
+    path: /config/www/energy_chart.png
+  style:
+    placement: fullscreen
+    size: full
+    media_fit: fit
+    duration: 60
+    sound: none
+```
+
 ## Use different buttons on each camera
 
 On a Pro TV, show separate actions as you browse left and right. This example offers a porch light button on the porch and a driveway light button on the driveway. Each press sends a `herald_event`. The example automation below reports which button you pressed, leaving the lights unchanged.

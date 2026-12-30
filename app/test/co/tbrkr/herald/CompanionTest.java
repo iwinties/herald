@@ -1553,6 +1553,9 @@ final class CompanionTest {
         roundTrip(manager,"ancs",fields("enabled",true,"mode","all_except_blocked","allow_apps",List.of("com.example.chat"),
                 "blocked_apps",List.of("com.example.Game-2"),"app_categories",fields("com.example.bell","doorbell"),
                 "default_category","media","skip_otp",false,"quiet_hours",false,"auto_pause_calls",true));
+        roundTrip(manager,"away",fields("server","https://anywhere.invalid"));
+        ok(call(manager,"PUT","/v1/settings","away",fields("server",AwayLink.DEFAULT_SERVER)));
+        check(!ok(call(manager,"GET","/v1/settings")).containsKey("away"),"default away.server omits away group");
 
         for (String token : List.of(sender,house)) {
             error(call(token,"GET","/v1/settings"),403,"access denied");

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from collections.abc import Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 import hashlib
@@ -59,6 +60,12 @@ ADB_AUTH_TIMEOUT_S = 15.0
 ADB_INSTALL_TIMEOUT_S = 90.0
 POST_INSTALL_WAIT_S = 25.0
 REMOTE_TMP_APK = "/data/local/tmp/herald-update.apk"
+
+ADB_MODE_CLASSIC = "classic"
+ADB_MODE_WIRELESS = "wireless"
+ADB_MODES = frozenset({ADB_MODE_CLASSIC, ADB_MODE_WIRELESS})
+_POST_PAIR_INITIAL_DELAY_S = 1.5
+_POST_PAIR_RETRY_DELAYS = (1.0, 1.5, 2.0)
 
 _VERSION_RE = re.compile(r"^\d{1,4}\.\d{1,4}\.\d{1,4}$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -121,6 +128,101 @@ class AdbUpdateError(Exception):
         super().__init__(message)
         self.code = code
         self.message = message
+
+
+@dataclass(frozen=True)
+class AdbTarget:
+    """Resolved ADB target parameters for classic TCP (5555) or Android 11+ Wireless debugging."""
+
+    host: str
+    mode: str = ADB_MODE_CLASSIC
+    port: int = 5555
+    tls_port: int | None = None
+    tls_guid: str | None = None
+
+
+def normalize_adb_mode(value: object) -> str:
+    return ADB_MODE_WIRELESS if value == ADB_MODE_WIRELESS else ADB_MODE_CLASSIC
+
+
+def parse_optional_port(value: object) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if 1 <= value <= 65535 else None
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped or len(stripped) > 5 or not stripped.isascii() or not stripped.isdigit():
+            return None
+        parsed = int(stripped)
+        return parsed if 1 <= parsed <= 65535 else None
+    return None
+
+
+def adb_target_from_options(host: str, options: Mapping | None) -> AdbTarget:
+    opts = options if isinstance(options, Mapping) else {}
+    raw_mode = opts.get("adb_connection_mode")
+    if raw_mode in ADB_MODES:
+        mode = raw_mode
+    else:
+        remote_cfg = opts.get("adb_remote")
+        # If Remote buttons (ADB) is the only configured ADB feature and uses wireless, repairs share it.
+        if (
+            isinstance(remote_cfg, Mapping)
+            and remote_cfg.get("mode") == ADB_MODE_WIRELESS
+            and not opts.get("adb_update_enabled")
+            and not opts.get("adb_recovery_enabled")
+        ):
+            mode = ADB_MODE_WIRELESS
+        else:
+            mode = ADB_MODE_CLASSIC
+    raw_port = parse_optional_port(opts.get("adb_port"))
+    port = raw_port if raw_port is not None else 5555
+    tls_port = parse_optional_port(opts.get("adb_tls_port"))
+    raw_guid = opts.get("adb_tls_guid")
+    tls_guid = raw_guid.strip() if isinstance(raw_guid, str) and raw_guid.strip() else None
+    return AdbTarget(
+        host=host,
+        mode=mode,
+        port=port,
+        tls_port=tls_port,
+        tls_guid=tls_guid,
+    )
+
+
+def adb_target_from_entry(entry) -> AdbTarget:
+    data = getattr(entry, "data", None) or {}
+    host = data.get("host") if isinstance(data, Mapping) else ""
+    options = getattr(entry, "options", None)
+    return adb_target_from_options(host if isinstance(host, str) else "", options)
+
+
+def wireless_kwargs(target: AdbTarget) -> dict:
+    """Keyword args for adb_updater helpers: empty in classic mode so classic call signatures stay unchanged."""
+    if target.mode != ADB_MODE_WIRELESS:
+        return {}
+    return {
+        "mode": ADB_MODE_WIRELESS,
+        "tls_port": target.tls_port,
+        "tls_guid": target.tls_guid,
+    }
+
+
+async def async_pair_wireless_adb(
+    hass,
+    host: str,
+    pairing_port: int,
+    pairing_code: str,
+    key_path: str,
+    *,
+    timeout_s: float = ADB_AUTH_TIMEOUT_S,
+) -> str:
+    """Pair Herald's ADB RSA key with an Android 11+ TV over Wireless debugging."""
+    from . import adb_tls
+
+    return await adb_tls.async_pair_wireless(
+        hass, host, pairing_port, pairing_code, key_path, timeout_s=timeout_s
+    )
 
 
 def resolve_edition(configured: str, tv_edition: str | None) -> str:
@@ -306,16 +408,23 @@ def _read_existing_key_fingerprint_sync(
     custom_path: str | None,
     is_allowed_path: Callable[[str], bool] | None,
 ) -> str | None:
+    def _fp_for_key(key_path: Path) -> str:
+        pub_path = Path(f"{key_path}.pub")
+        if pub_path.is_file():
+            return key_md5_fingerprint(pub_path)
+        from . import adb_tls
+
+        pub_text = adb_tls.encode_adb_public_key(key_path)
+        return _key_md5_from_b64(pub_text.split()[0])
+
     if custom_path and custom_path.strip():
         key_path = _resolve_allowed_custom_key_path(config_dir, custom_path, is_allowed_path)
-        pub_path = Path(f"{key_path}.pub")
         if not key_path.is_file():
             raise AdbUpdateError("invalid_adb_key", f"ADB private key not found: {key_path}")
-        return key_md5_fingerprint(pub_path) if pub_path.is_file() else "unknown"
+        return _fp_for_key(key_path)
 
-    pub_path = Path(f"{default_key_path}.pub")
-    if default_key_path.is_file() and pub_path.is_file():
-        return key_md5_fingerprint(pub_path)
+    if default_key_path.is_file():
+        return _fp_for_key(default_key_path)
     return None
 
 
@@ -329,21 +438,39 @@ async def read_existing_key_fingerprint(hass, custom_path: str | None = None) ->
     )
 
 
+def _key_md5_from_b64(token: str) -> str:
+    try:
+        key_bytes = base64.b64decode(token, validate=True)
+    except Exception as exc:
+        raise AdbUpdateError("invalid_adb_key", "ADB public key is not valid base64") from exc
+    digest = hashlib.md5(key_bytes).hexdigest().upper()
+    return ":".join(digest[i : i + 2] for i in range(0, len(digest), 2))
+
+
 def _ensure_adb_key_sync(
     config_dir: Path,
     default_key_path: Path,
     custom_path: str | None,
     is_allowed_path: Callable[[str], bool] | None,
     create: bool = True,
+    require_pub: bool = True,
 ) -> tuple[str, str]:
     from adb_shell.auth.keygen import keygen
     from adb_shell.auth.sign_pythonrsa import PythonRSASigner
+
+    def _validate_private_only(key_path: Path) -> str:
+        from . import adb_tls
+
+        pub_text = adb_tls.encode_adb_public_key(key_path)
+        return _key_md5_from_b64(pub_text.split()[0])
 
     if custom_path and custom_path.strip():
         key_path = _resolve_allowed_custom_key_path(config_dir, custom_path, is_allowed_path)
         pub_path = Path(f"{key_path}.pub")
         if not key_path.is_file():
             raise AdbUpdateError("invalid_adb_key", f"ADB private key not found: {key_path}")
+        if not require_pub:
+            return str(key_path), _validate_private_only(key_path)
         try:
             PythonRSASigner.FromRSAKeyPath(str(key_path))
         except Exception as exc:
@@ -354,6 +481,9 @@ def _ensure_adb_key_sync(
     if create:
         default_key_path.parent.mkdir(parents=True, exist_ok=True)
     pub_path = Path(f"{default_key_path}.pub")
+    if not require_pub and default_key_path.is_file():
+        os.chmod(default_key_path, 0o600)
+        return str(default_key_path), _validate_private_only(default_key_path)
     if not default_key_path.is_file() or not pub_path.is_file():
         if not create:
             raise AdbUpdateError("invalid_adb_key", "Configure the TV app update connection again")
@@ -386,14 +516,20 @@ def _ensure_adb_key_sync(
     return str(default_key_path), key_md5_fingerprint(pub_path)
 
 
-async def ensure_adb_key(hass, custom_path: str | None = None, *, create: bool = True) -> tuple[str, str]:
+async def ensure_adb_key(
+    hass,
+    custom_path: str | None = None,
+    *,
+    create: bool = True,
+    require_pub: bool = True,
+) -> tuple[str, str]:
     """Ensure a usable ADB RSA key exists and return (key_path, md5_fingerprint)."""
     default_path = Path(hass.config.path(".storage", "herald_adbkey"))
     config_dir = Path(hass.config.path())
     is_allowed = getattr(hass.config, "is_allowed_path", None)
     async with _get_adb_key_lock(hass):
         return await hass.async_add_executor_job(
-            _ensure_adb_key_sync, config_dir, default_path, custom_path, is_allowed, create
+            _ensure_adb_key_sync, config_dir, default_path, custom_path, is_allowed, create, require_pub
         )
 
 
@@ -1099,7 +1235,119 @@ def _load_signer(key_path: str):
         raise AdbUpdateError("invalid_adb_key", f"Could not load ADB key: {exc}") from exc
 
 
-async def _connect_adb(hass, host: str, port: int, key_path: str, device_factory=None):
+async def _connect_adb_wireless(
+    hass,
+    host: str,
+    key_path: str,
+    *,
+    tls_port: int | None = None,
+    tls_guid: str | None = None,
+    retry_after_pair: bool = False,
+    device_factory=None,
+):
+    from . import adb_tls
+
+    if retry_after_pair and _POST_PAIR_INITIAL_DELAY_S > 0:
+        # Give Android's AdbDebuggingManager time to flush /data/misc/adb/adb_keys before the first TLS connect.
+        await asyncio.sleep(_POST_PAIR_INITIAL_DELAY_S)
+
+    async def _connect_once(exclude_ports: frozenset[int]):
+        resolved_port, source = await adb_tls.async_resolve_wireless_port(
+            hass,
+            host,
+            guid=tls_guid,
+            manual_port=tls_port,
+            exclude_ports=exclude_ports,
+        )
+        try:
+            return await adb_tls.async_connect_stls(
+                hass,
+                host,
+                resolved_port,
+                key_path,
+                transport_timeout_s=10.0,
+                read_timeout_s=15.0,
+                device_factory=device_factory,
+            ), resolved_port
+        except AdbUpdateError as exc:
+            if exc.code == "adb_connect_failed" and not closed_by_peer(exc):
+                # Android changes the port whenever Wireless debugging starts, so a cached or typed port can be dead.
+                # Try one fresh discovery without it, then the manual port.
+                refreshed = await adb_tls.async_discover_wireless_port(
+                    hass,
+                    host,
+                    guid=tls_guid,
+                    exclude_ports=exclude_ports | {resolved_port},
+                )
+                if refreshed is not None:
+                    return await adb_tls.async_connect_stls(
+                        hass,
+                        host,
+                        refreshed,
+                        key_path,
+                        transport_timeout_s=10.0,
+                        read_timeout_s=15.0,
+                        device_factory=device_factory,
+                    ), refreshed
+                if tls_port is not None and tls_port != resolved_port and tls_port not in exclude_ports:
+                    return await adb_tls.async_connect_stls(
+                        hass,
+                        host,
+                        tls_port,
+                        key_path,
+                        transport_timeout_s=10.0,
+                        read_timeout_s=15.0,
+                        device_factory=device_factory,
+                    ), tls_port
+            exc._wireless_port = resolved_port  # internal only, never logged or exposed
+            raise
+
+    delays = _POST_PAIR_RETRY_DELAYS if retry_after_pair else ()
+    failed_mdns_ports: set[int] = set()
+    for idx in range(len(delays) + 1):
+        try:
+            dev, _used = await _connect_once(frozenset(failed_mdns_ports))
+            return dev
+        except AdbUpdateError as exc:
+            if (
+                not retry_after_pair
+                or idx >= len(delays)
+                or exc.code not in ("adb_auth_required", "adb_connect_failed", "adb_wireless_not_found")
+            ):
+                raise
+            failed_port = getattr(exc, "_wireless_port", None)
+            if (
+                exc.code == "adb_connect_failed"
+                and isinstance(failed_port, int)
+                and failed_port != tls_port
+            ):
+                failed_mdns_ports.add(failed_port)
+            await asyncio.sleep(delays[idx])
+
+
+async def _connect_adb(
+    hass,
+    host: str,
+    port: int,
+    key_path: str,
+    device_factory=None,
+    *,
+    mode: str = ADB_MODE_CLASSIC,
+    tls_port: int | None = None,
+    tls_guid: str | None = None,
+    retry_after_pair: bool = False,
+):
+    if normalize_adb_mode(mode) == ADB_MODE_WIRELESS:
+        return await _connect_adb_wireless(
+            hass,
+            host,
+            key_path,
+            tls_port=tls_port,
+            tls_guid=tls_guid,
+            retry_after_pair=retry_after_pair,
+            device_factory=device_factory,
+        )
+
     signer = await hass.async_add_executor_job(_load_signer, key_path)
     factory = device_factory or _default_device_factory
     dev = factory(host, port)
@@ -1132,7 +1380,10 @@ async def _connect_adb(hass, host: str, port: int, key_path: str, device_factory
                 "adb_auth_required",
                 "TV rejected ADB authorization. Accept 'Allow USB debugging?' on your TV and retry.",
             ) from exc
-        raise AdbUpdateError("adb_connect_failed", f"Could not connect to ADB on {host}:{port}: {exc}") from exc
+        raise AdbUpdateError(
+            "adb_connect_failed",
+            f"Could not connect to ADB on {host}:{port}: {exc}. If this TV only offers Wireless debugging, choose Wireless debugging instead.",
+        ) from exc
 
     if not ok:
         await _close_adb(dev)
@@ -1221,16 +1472,36 @@ RESTART_COMMAND = (
 )
 
 
+def _safe_adb_error(exc: Exception, mode: str, prefix: str) -> str:
+    if normalize_adb_mode(mode) != ADB_MODE_WIRELESS:
+        return f"{prefix}: {exc}"
+    if isinstance(exc, AdbConnectionClosed):
+        return f"{prefix}: ADB connection closed"
+    return f"{prefix} ({type(exc).__name__})"
+
+
 async def restart_receiver_over_adb(
     hass,
     host: str,
     port: int,
     key_path: str,
     *,
+    mode: str = ADB_MODE_CLASSIC,
+    tls_port: int | None = None,
+    tls_guid: str | None = None,
     device_factory=None,
 ) -> str:
     """Ask Herald to start receiving again; -f 32 (FLAG_INCLUDE_STOPPED_PACKAGES) reaches a force-stopped app."""
-    dev = await _connect_adb(hass, host, port, key_path, device_factory=device_factory)
+    dev = await _connect_adb(
+        hass,
+        host,
+        port,
+        key_path,
+        device_factory=device_factory,
+        mode=mode,
+        tls_port=tls_port,
+        tls_guid=tls_guid,
+    )
     try:
         await _keep_running(dev)
         out = await dev.shell(RESTART_COMMAND, read_timeout_s=15.0)
@@ -1238,7 +1509,8 @@ async def restart_receiver_over_adb(
     except AdbUpdateError:
         raise
     except Exception as exc:
-        raise AdbUpdateError("adb_connect_failed", f"ADB shell failed: {exc}") from exc
+        cause = exc if isinstance(exc, AdbConnectionClosed) or normalize_adb_mode(mode) != ADB_MODE_WIRELESS else None
+        raise AdbUpdateError("adb_connect_failed", _safe_adb_error(exc, mode, "ADB shell failed")) from cause
     finally:
         await _close_adb(dev)
 
@@ -1250,6 +1522,9 @@ async def enable_shortcut_over_adb(
     key_path: str,
     *,
     provider: str = "builtin",
+    mode: str = ADB_MODE_CLASSIC,
+    tls_port: int | None = None,
+    tls_guid: str | None = None,
     device_factory=None,
 ) -> None:
     """Add the remote shortcut's service to Android's enabled accessibility services (shortcut_off repair).
@@ -1260,7 +1535,16 @@ async def enable_shortcut_over_adb(
     if not isinstance(provider, str) or provider not in _SHORTCUT_COMPONENTS:
         raise AdbUpdateError("invalid_provider", f"Unknown remote shortcut provider: {provider!r}")
     component, short = _SHORTCUT_COMPONENTS[provider]
-    dev = await _connect_adb(hass, host, port, key_path, device_factory=device_factory)
+    dev = await _connect_adb(
+        hass,
+        host,
+        port,
+        key_path,
+        device_factory=device_factory,
+        mode=mode,
+        tls_port=tls_port,
+        tls_guid=tls_guid,
+    )
     try:
         out = await dev.shell("settings get secure enabled_accessibility_services", read_timeout_s=10.0)
         entries = [e for e in (out or "").strip().split(":") if e and e != "null"]
@@ -1283,7 +1567,8 @@ async def enable_shortcut_over_adb(
     except AdbUpdateError:
         raise
     except Exception as exc:
-        raise AdbUpdateError("adb_connect_failed", f"ADB shell failed: {exc}") from exc
+        cause = exc if isinstance(exc, AdbConnectionClosed) or normalize_adb_mode(mode) != ADB_MODE_WIRELESS else None
+        raise AdbUpdateError("adb_connect_failed", _safe_adb_error(exc, mode, "ADB shell failed")) from cause
     finally:
         await _close_adb(dev)
 
@@ -1297,10 +1582,22 @@ async def grant_overlay_over_adb(
     port: int,
     key_path: str,
     *,
+    mode: str = ADB_MODE_CLASSIC,
+    tls_port: int | None = None,
+    tls_guid: str | None = None,
     device_factory=None,
 ) -> None:
     """Allow Herald's overlay over ADB, where Fire OS has no setting for it (overlay_missing repair)."""
-    dev = await _connect_adb(hass, host, port, key_path, device_factory=device_factory)
+    dev = await _connect_adb(
+        hass,
+        host,
+        port,
+        key_path,
+        device_factory=device_factory,
+        mode=mode,
+        tls_port=tls_port,
+        tls_guid=tls_guid,
+    )
     try:
         await dev.shell(OVERLAY_GRANT_COMMAND, read_timeout_s=10.0)
         try:
@@ -1314,7 +1611,8 @@ async def grant_overlay_over_adb(
     except AdbUpdateError:
         raise
     except Exception as exc:
-        raise AdbUpdateError("adb_connect_failed", f"ADB shell failed: {exc}") from exc
+        cause = exc if isinstance(exc, AdbConnectionClosed) or normalize_adb_mode(mode) != ADB_MODE_WIRELESS else None
+        raise AdbUpdateError("adb_connect_failed", _safe_adb_error(exc, mode, "ADB shell failed")) from cause
     finally:
         await _close_adb(dev)
 
@@ -1329,10 +1627,22 @@ async def grant_usage_stats_over_adb(
     port: int,
     key_path: str,
     *,
+    mode: str = ADB_MODE_CLASSIC,
+    tls_port: int | None = None,
+    tls_guid: str | None = None,
     device_factory=None,
 ) -> None:
     """Allow Herald's foreground app tracking over ADB (usage_stats_missing repair)."""
-    dev = await _connect_adb(hass, host, port, key_path, device_factory=device_factory)
+    dev = await _connect_adb(
+        hass,
+        host,
+        port,
+        key_path,
+        device_factory=device_factory,
+        mode=mode,
+        tls_port=tls_port,
+        tls_guid=tls_guid,
+    )
     try:
         await dev.shell(USAGE_STATS_GRANT_COMMAND, read_timeout_s=10.0)
         try:
@@ -1345,7 +1655,8 @@ async def grant_usage_stats_over_adb(
     except AdbUpdateError:
         raise
     except Exception as exc:
-        raise AdbUpdateError("adb_connect_failed", f"ADB shell failed: {exc}") from exc
+        cause = exc if isinstance(exc, AdbConnectionClosed) or normalize_adb_mode(mode) != ADB_MODE_WIRELESS else None
+        raise AdbUpdateError("adb_connect_failed", _safe_adb_error(exc, mode, "ADB shell failed")) from cause
     finally:
         await _close_adb(dev)
 
@@ -1363,10 +1674,22 @@ async def grant_media_listener_over_adb(
     port: int,
     key_path: str,
     *,
+    mode: str = ADB_MODE_CLASSIC,
+    tls_port: int | None = None,
+    tls_guid: str | None = None,
     device_factory=None,
 ) -> None:
     """Allow Herald's media-session listener over ADB (media_listener_missing repair)."""
-    dev = await _connect_adb(hass, host, port, key_path, device_factory=device_factory)
+    dev = await _connect_adb(
+        hass,
+        host,
+        port,
+        key_path,
+        device_factory=device_factory,
+        mode=mode,
+        tls_port=tls_port,
+        tls_guid=tls_guid,
+    )
     try:
         try:
             await dev.shell(f"cmd notification allow_listener {MEDIA_LISTENER_COMPONENT}", read_timeout_s=10.0)
@@ -1402,7 +1725,8 @@ async def grant_media_listener_over_adb(
     except AdbUpdateError:
         raise
     except Exception as exc:
-        raise AdbUpdateError("adb_connect_failed", f"ADB shell failed: {exc}") from exc
+        cause = exc if isinstance(exc, AdbConnectionClosed) or normalize_adb_mode(mode) != ADB_MODE_WIRELESS else None
+        raise AdbUpdateError("adb_connect_failed", _safe_adb_error(exc, mode, "ADB shell failed")) from cause
     finally:
         await _close_adb(dev)
 
@@ -1413,23 +1737,39 @@ async def test_adb_connection(
     port: int,
     key_path: str,
     *,
+    mode: str = ADB_MODE_CLASSIC,
+    tls_port: int | None = None,
+    tls_guid: str | None = None,
+    retry_after_pair: bool = False,
     device_factory=None,
 ) -> str:
     """Verify LAN ADB connectivity and that Herald is installed on the target TV."""
-    dev = await _connect_adb(hass, host, port, key_path, device_factory=device_factory)
+    dev = await _connect_adb(
+        hass,
+        host,
+        port,
+        key_path,
+        device_factory=device_factory,
+        mode=mode,
+        tls_port=tls_port,
+        tls_guid=tls_guid,
+        retry_after_pair=retry_after_pair,
+    )
     try:
         out = await dev.shell(f"pm path {_PACKAGE_ID}", read_timeout_s=15.0)
         line = (out or "").strip().splitlines()[0].strip() if (out or "").strip() else ""
         if not line.startswith("package:/"):
+            peer = host if normalize_adb_mode(mode) == ADB_MODE_WIRELESS else f"{host}:{port}"
             raise AdbUpdateError(
                 "adb_connect_failed",
-                f"Herald package ({_PACKAGE_ID}) was not found on {host}:{port}",
+                f"Herald package ({_PACKAGE_ID}) was not found on {peer}",
             )
         return line[len("package:") :]
     except AdbUpdateError:
         raise
     except Exception as exc:
-        raise AdbUpdateError("adb_connect_failed", f"ADB shell check failed: {exc}") from exc
+        cause = exc if isinstance(exc, AdbConnectionClosed) or normalize_adb_mode(mode) != ADB_MODE_WIRELESS else None
+        raise AdbUpdateError("adb_connect_failed", _safe_adb_error(exc, mode, "ADB shell check failed")) from cause
     finally:
         await _close_adb(dev)
 
@@ -1450,6 +1790,9 @@ async def async_install_release(
     release_tag: str | None = None,
     automatic_allowed: Callable[[], bool] | None = None,
     wait_while_busy: bool = False,
+    mode: str = ADB_MODE_CLASSIC,
+    tls_port: int | None = None,
+    tls_guid: str | None = None,
 ) -> str:
     """Verify paired TV identity, download & verify release APK, install via ADB, and confirm."""
 
@@ -1496,20 +1839,31 @@ async def async_install_release(
             await resources.enter_async_context(monitor.suspend())
             check_permission()
         report(10)
-        dev = await _connect_adb(hass, host, adb_port, key_path, device_factory=device_factory)
+        dev = await _connect_adb(
+            hass,
+            host,
+            adb_port,
+            key_path,
+            device_factory=device_factory,
+            mode=mode,
+            tls_port=tls_port,
+            tls_guid=tls_guid,
+        )
         try:
             # Verify Herald is installed on this ADB peer and re-verify paired TV identity before pushing.
             try:
                 pre_path_out = await dev.shell(f"pm path {_PACKAGE_ID}", read_timeout_s=15.0)
             except Exception as exc:
-                raise AdbUpdateError("adb_connect_failed", f"ADB pre-check failed: {exc}") from exc
+                cause = exc if isinstance(exc, AdbConnectionClosed) or normalize_adb_mode(mode) != ADB_MODE_WIRELESS else None
+                raise AdbUpdateError("adb_connect_failed", _safe_adb_error(exc, mode, "ADB pre-check failed")) from cause
             pre_path_line = (
                 (pre_path_out or "").strip().splitlines()[0].strip() if (pre_path_out or "").strip() else ""
             )
             if not pre_path_line.startswith("package:/"):
+                peer = host if normalize_adb_mode(mode) == ADB_MODE_WIRELESS else f"{host}:{adb_port}"
                 raise AdbUpdateError(
                     "identity_mismatch",
-                    f"Herald package ({_PACKAGE_ID}) is not installed on ADB peer {host}:{adb_port}",
+                    f"Herald package ({_PACKAGE_ID}) is not installed on ADB peer {peer}",
                 )
             recheck_id, recheck_edition = await verify_target()
             if recheck_id != expected_id or recheck_edition != edition:
@@ -1539,7 +1893,8 @@ async def async_install_release(
                         read_timeout_s=30.0,
                     )
                 except Exception as exc:
-                    raise AdbUpdateError("install_failed", f"Failed to push APK to TV: {exc}") from exc
+                    cause = exc if normalize_adb_mode(mode) != ADB_MODE_WIRELESS else None
+                    raise AdbUpdateError("install_failed", _safe_adb_error(exc, mode, "Failed to push APK to TV")) from cause
 
                 report(72)
                 if automatic_allowed is not None and await verify_target() != (expected_id, edition):
@@ -1551,7 +1906,8 @@ async def async_install_release(
                         timeout_s=ADB_INSTALL_TIMEOUT_S,
                     )
                 except Exception as exc:
-                    raise AdbUpdateError("install_failed", f"pm install failed: {exc}") from exc
+                    cause = exc if normalize_adb_mode(mode) != ADB_MODE_WIRELESS else None
+                    raise AdbUpdateError("install_failed", _safe_adb_error(exc, mode, "pm install failed")) from cause
             finally:
                 try:
                     await dev.shell(f"rm -f {REMOTE_TMP_APK}", read_timeout_s=10.0)
@@ -1566,7 +1922,8 @@ async def async_install_release(
             try:
                 path_out = await dev.shell(f"pm path {_PACKAGE_ID}", read_timeout_s=15.0)
             except Exception as exc:
-                raise AdbUpdateError("verify_failed", f"Failed to locate installed APK over ADB: {exc}") from exc
+                cause = exc if normalize_adb_mode(mode) != ADB_MODE_WIRELESS else None
+                raise AdbUpdateError("verify_failed", _safe_adb_error(exc, mode, "Failed to locate installed APK over ADB")) from cause
             path_line = (path_out or "").strip().splitlines()[0].strip() if (path_out or "").strip() else ""
             if not path_line.startswith("package:/"):
                 raise AdbUpdateError("verify_failed", "Could not locate installed Herald APK after update")
@@ -1576,7 +1933,8 @@ async def async_install_release(
             try:
                 sum_out = await dev.shell(f"sha256sum {shlex.quote(remote_apk)}", read_timeout_s=20.0)
             except Exception as exc:
-                raise AdbUpdateError("verify_failed", f"Failed to checksum installed APK over ADB: {exc}") from exc
+                cause = exc if normalize_adb_mode(mode) != ADB_MODE_WIRELESS else None
+                raise AdbUpdateError("verify_failed", _safe_adb_error(exc, mode, "Failed to checksum installed APK over ADB")) from cause
             remote_sha = ((sum_out or "").strip().split() or [""])[0].lower()
             if remote_sha != verified_sha:
                 raise AdbUpdateError(

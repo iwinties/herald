@@ -140,7 +140,8 @@ def main():
         assert "Herald Complete" in loc["common.pro_purchase"], lang
         assert "HRLD1" in loc["common.pro_web"], lang
         assert "Supporter" in loc["common.pro_purchase"] and "TV Pro" in loc["common.pro_purchase"], lang
-        assert re.findall(r"\d+\.\d+", loc["common.pro_purchase"].replace(",", ".")) == ["19.99", "5.99"], lang
+        # The page behind the link names the price. An installed text would keep an old one.
+        assert not re.search(r"\d", loc["common.pro_purchase"]), lang
         if lang != "en":
             assert loc["config.step.user.title"] != ha["config.step.user.title"], lang
             for service in ha_tree["services"]:
@@ -229,7 +230,7 @@ def main():
             assert "Google Play" in android[key] and "$" not in android[key]
         for offer in (android["pro_qr_help"], android["pro_choose"], catalog["common.pro_purchase"]):
             assert "Supporter" in offer and "TV Pro" in offer
-            assert re.findall(r"\d+\.\d+", offer.replace(",", ".")) == ["19.99", "5.99"]
+            assert not re.search(r"\d+[.,]\d", offer), (language, offer)
         assert android["pro_free"] != android["pro_free_existing"], language
         for key in ("pro_free", "pro_free_existing"):
             stripped = re.sub(r"%\d+\$d", "", android[key])

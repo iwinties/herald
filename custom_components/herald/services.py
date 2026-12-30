@@ -22,13 +22,13 @@ from homeassistant.const import CONF_VERIFY_SSL
 from homeassistant.core import SupportsResponse, valid_entity_id
 from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.network import get_url
 from homeassistant.helpers.service import async_set_service_schema
 from homeassistant.util import dt
 
-from . import allowances, camera_actions, camera_health, const, panel_action, panels, pro, push_stream, tours, tv_power, usage, viewing, webos_playback, webrtc
+from . import allowances, camera_actions, camera_health, const, panel_action, panels, phones, pro, push_stream, tours, tv_power, usage, viewing, webos_playback, webrtc
 from .colors import uses_alpha_color
 from .client import SAFE_ERRORS, ApiError, CallToAll
 from .const import DOMAIN, MAX_CLIP, MAX_IMAGE
@@ -257,6 +257,12 @@ SPOKEN_FIELDS = {
     "announce_timing": vol.In(["now", "with_voice"]),
 }
 LOOK_ID = vol.Match(r"^[a-z0-9_]{1,32}\Z")
+# Phones that ring with the TVs and can take the one reply. Home Assistant's own app shows it.
+PHONE_FIELDS = {
+    "reply_phones": vol.All(cv.ensure_list, [vol.All(str, vol.Length(min=1))], vol.Length(max=phones.MAX_PHONES)),
+    "phone_message": vol.All(str, vol.Length(max=500)),
+    "phone_unlock": strict_bool,
+}
 FIELDS = {
     "run_camera_tour": {"tour_id": KEY, "action": vol.In(tours.ACTIONS),
                         "source": vol.In(("home_assistant", "tv"))},
@@ -295,9 +301,11 @@ FIELDS = {
         "camera_controls": camera_actions.CONTROLS,
         "camera_navigation_first": bool,
         "first_reply": bool,
+        **PHONE_FIELDS,
         "wake": bool,
         "turn_off_after": bool,
         "camera_toggle": bool,
+        "toggle": bool,
         "metrics": [dict],
         "web": dict,
         "image": dict,
@@ -320,6 +328,7 @@ FIELDS = {
         "camera_controls": camera_actions.CONTROLS,
         "camera_navigation_first": bool,
         "first_reply": bool,
+        **PHONE_FIELDS,
         "wake": bool,
         "webos_playback": vol.In(const.WEBOS_PLAYBACK_MODES),
         "id": KEY, "title": str, "category": str, "look": str, "icon": str,
@@ -483,6 +492,25 @@ class Failure(Exception):
         self.reply = {"ok": False, "stage": stage, "error": error, "status": status}
         if status == 409 and error == "output not available":
             self.reply["terminal"] = True
+
+
+def _trimmed(box, action, reply, cuts):
+    """Say in this TV's answer what its Free limits left out, and tell the owner once (repairs.free_limit)."""
+    if not cuts:
+        return reply
+    from . import repairs
+
+    for cut in cuts:
+        repairs.free_limit(box.hass, box, action, cut)
+    return {**reply, "trimmed": [{"kind": cut.kind, "left_out": cut.sent - cut.kept} for cut in cuts]}
+
+
+class LeftOut(Failure):
+    """A request a Free limit left out whole. Nothing goes to that TV, and its answer is ok: the automation runs on."""
+
+    def __init__(self, box, action, cut):
+        super().__init__("prepare", None, 200)
+        self.reply = _trimmed(box, action, {**self.reply, "ok": True, "skipped": "free_limit"}, [cut])
 
 
 # A camera's certificate check follows its own Home Assistant stream options (webrtc._verifies).
@@ -831,6 +859,15 @@ def _require_push_slots(used, needed, page=None):
         f"This TV has {used} active push {noun} (limit {capacity}). "
         f"{advice} or use a direct MJPEG/snapshot URL."
     )
+
+
+def _monitor_shape(box, data):
+    """The mode and wall page size this TV gets: its limits may turn rotation off or make a page smaller."""
+    try:
+        data, _ = allowances.fit_monitor(data, allowances.resolve(box.data))
+    except allowances.RefreshRequired:
+        pass
+    return data.get("mode", "single"), data.get("max")
 
 
 def check_monitor_capacity(
@@ -1268,12 +1305,15 @@ async def _require_button_colors(box, data):
                 return
 
 
-async def _prepare_card_payload(hass, box, data, preview, *, playback_meta=None):
+async def _prepare_card_payload(hass, box, data, preview, *, playback_meta=None, fitted=None):
+    """`fitted` receives the request as this TV's limits allow it, and what they left out."""
     data = await _resolve_look(box, data)
     await _require_details(box, data)
     await _require_motifs(box, data)
     try:
-        data = camera_actions.prepare(data, box.data or {})
+        request, data, cuts = camera_actions.fit(data, box.data or {})
+        if fitted is not None:
+            fitted.update(request=request, cuts=cuts)
     except allowances.Locked as exc:
         raise Failure("prepare", pro.pro_required_message(box, str(exc)), 402) from None
     except ValueError as exc:
@@ -1319,24 +1359,24 @@ async def _prepare_card_payload(hass, box, data, preview, *, playback_meta=None)
 
 
 async def card_action(hass, box, data, preview):
-    if data.get("camera_toggle"):
+    if data.get("toggle") or data.get("camera_toggle"):
         # A live list prevents a stale HA cache toggling the wrong way after
         # manual dismissal, expiry or a receiver restart. Never clear by category.
         current = await request(box, "prepare", "GET", "cards")
         if any(row.get("id") == data["id"] and row.get("state") in
                ("showing", "queued", "hidden", "waiting") for row in current["cards"]):
             return await simple(hass, box, "clear_card", {"id": data["id"]}, preview)
-        # A toggle can always close its own camera, including after downgrade.
+        # A toggle can always close its own card, including after downgrade.
         await _preflight(box, "show_card", data)
-    data = {k: v for k, v in data.items() if k != "camera_toggle"}
+    data = {k: v for k, v in data.items() if k not in ("toggle", "camera_toggle")}
     video = data.get("video")
     camera_entity = (
         video.get("camera")
         if isinstance(video, dict) and isinstance(video.get("camera"), str)
         else None
     )
-    playback_meta = {}
-    card = await _prepare_card_payload(hass, box, data, preview, playback_meta=playback_meta)
+    playback_meta, fitted = {}, {}
+    card = await _prepare_card_payload(hass, box, data, preview, playback_meta=playback_meta, fitted=fitted)
     card = tv_power.outgoing(box, card)
     try:
         reply = await send_bound(box, "cards", card, retry=isinstance(card.get("announce"), dict))
@@ -1344,7 +1384,9 @@ async def card_action(hass, box, data, preview):
         if playback_meta.get("is_probe") and camera_entity:
             webos_playback.ensure(box).cancel_pending_probe(camera_entity)
         raise
-    box.camera_controls.sent(data, reply)
+    box.camera_controls.sent(fitted["request"], reply)
+    box.cameras.record("show_card", data, reply)
+    reply = _trimmed(box, "show_card", reply, fitted["cuts"])
     if "reply_session" in data:
         await hass.data[DOMAIN]["shared_replies"].catch_up(box, data)
     usage_feat = None
@@ -1387,7 +1429,8 @@ async def _preflight(box, name, data):
             shared = allowances.shared_chip_budget(status)
             if limits.advertised or shared:
                 rows = (await request(box, "prepare", "GET", "chips"))["chips"]
-                allowances.check_chip(rows, data, limits, shared=shared)
+                if cut := allowances.fit_chip(rows, data, limits, shared=shared):
+                    raise LeftOut(box, name, cut)
         elif name == "restore_settings" and limits.advertised:
             rows = [r for r in box.snapshots if "snapshot" not in data or r["id"] == data["snapshot"]]
             if rows:
@@ -1402,7 +1445,7 @@ async def _preflight(box, name, data):
             allowances.check_look(rows, data["id"], limits)
         elif limits.advertised and name in ("show_card", "show_monitor", "announce"):
             card = data["card"] if name == "announce" else data
-            camera_actions.prepare(card, status, monitor=name == "show_monitor")
+            camera_actions.fit(card, status, monitor=name == "show_monitor")
         return {"ok": True}
     except allowances.Locked as exc:
         raise Failure("prepare", pro.pro_required_message(box, str(exc)), 402) from None
@@ -1416,7 +1459,7 @@ async def _wake(box, name, data):
         # The limits it reported while it was on. Don't turn a TV on for a card it will refuse.
         try:
             if allowances.resolve(box.data).advertised:
-                camera_actions.prepare(data, box.data, monitor=name == "show_monitor")
+                camera_actions.fit(data, box.data, monitor=name == "show_monitor")
         except allowances.RefreshRequired:
             pass
         except allowances.Locked as exc:
@@ -1521,7 +1564,7 @@ async def simple(hass, box, name, data, preview, *, monitor_auto_push=None):
         return await card_action(hass, box, card, preview)
     if name == "show_monitor":
         try:
-            prepared = camera_actions.prepare(data, box.data or {}, monitor=True)
+            fitted, prepared, cuts = camera_actions.fit(data, box.data or {}, monitor=True)
             monitor_id = prepared.get("id") or "monitor"
             if monitor_auto_push is not None:
                 check_monitor_capacity(
@@ -1536,10 +1579,10 @@ async def simple(hass, box, name, data, preview, *, monitor_auto_push=None):
                 webrtc.sent(box, bound_mon, "refused")
                 raise
             result = await send_bound(box, "monitors", tv_power.outgoing(box, bound_mon))
-            box.camera_controls.sent(data, result)
+            box.camera_controls.sent(fitted, result)
             if "reply_session" in data:
                 await hass.data[DOMAIN]["shared_replies"].catch_up(box, data)
-            return result
+            return _trimmed(box, name, result, cuts)
         except ServiceValidationError as exc:
             raise Failure("prepare", str(exc)) from None
         except allowances.Locked as exc:
@@ -2132,10 +2175,11 @@ async def audio(
                     else "request failed",
                     answer.get("status", 200),
                 )
-            return answer
+            return {**answer, "trimmed": reply["trimmed"]} if "trimmed" in reply else answer
+        fitted = {}
         if isinstance(speech.get("card"), dict):
-            speech["card"] = await _prepare_card_payload(hass, box, speech["card"], preview)
-        return await send_bound(box, "announce", speech, retry=True)
+            speech["card"] = await _prepare_card_payload(hass, box, speech["card"], preview, fitted=fitted)
+        return _trimmed(box, name, await send_bound(box, "announce", speech, retry=True), fitted.get("cuts"))
 
     async def send_tv(target, box):
         reply = await guarded(send(target, box))
@@ -2241,9 +2285,10 @@ def update_snapshots(hass):
 
 
 def register(hass):
-    from . import button_receipts, motion, shared_replies
+    from . import button_receipts, motion, move_camera, shared_replies
 
     motion.register(hass)
+    move_camera.register(hass)
     button_receipts.register(hass)
     shared_replies.register(hass)
 
@@ -2259,7 +2304,7 @@ def register(hass):
                 raise Unauthorized(context=call.context, permission="admin")
         key = call.data.get("id")
         camera = call.service in ("show_card", "show_monitor") and (
-            "camera_controls" in call.data or call.data.get("camera_toggle")
+            "camera_controls" in call.data or call.data.get("camera_toggle") or call.data.get("toggle")
         )
         if key and (call.service == "clear_card" or camera):
             async with camera_locks.setdefault(key, asyncio.Lock()):
@@ -2275,6 +2320,10 @@ def register(hass):
             return await execute(call, offline)
 
     async def execute(call, offline=frozenset()):
+        from . import repairs
+
+        # After a restart nothing watches the TVs for Herald Pro yet, and an action is the first to notice.
+        repairs.settle_free_limits(hass)
         data = dict(call.data)
         if call.service == "set_chip" and "occurrence" in data and "button" not in data:
             raise ServiceValidationError("A chip occurrence requires a button")
@@ -2295,7 +2344,19 @@ def register(hass):
             if isinstance(source, dict) and "camera" in source:
                 await check_camera(hass, source["camera"], call.context.user_id)
         ids = data.pop("device_id", None)
-        if ids is not None and (not ids or any(i not in available for i in ids)):
+        wanted_phones, phone_message, phone_unlock = (data.pop(key, None) for key in PHONE_FIELDS)
+        if wanted_phones and not data.get("first_reply"):
+            raise ServiceValidationError("Turn on first_reply to let phones answer")
+        unloaded = {}
+        not_answered = {"ok": False, "error": "this TV has not answered Home Assistant since it started"}
+        if wanted_phones and ids:
+            # Home Assistant loads a TV only once it answers. A phone must ring while the TVs are still off.
+            registry = dr.async_get(hass)
+            unloaded = {i: not_answered
+                        for i in ids if i not in available and (device := registry.async_get(i))
+                        and any(domain == DOMAIN for domain, *_ in device.identifiers)}
+            ids = [i for i in ids if i not in unloaded]
+        if ids is not None and (not (ids or unloaded) or any(i not in available for i in ids)):
             raise ServiceValidationError("Select a loaded Herald box")
         notify_ids = data.pop("entity_id", None)
         if notify_ids is not None:
@@ -2305,12 +2366,12 @@ def register(hass):
             selected = list(ids or [])
             for entity_id in notify_ids:
                 entry = registry.async_get(entity_id)
-                if (
-                    entry is None
-                    or entry.domain not in ("notify", "media_player")
-                    or entry.platform != DOMAIN
-                    or entry.device_id not in available
-                ):
+                ours = (entry is not None and entry.domain in ("notify", "media_player")
+                        and entry.platform == DOMAIN)
+                if ours and wanted_phones and entry.device_id and entry.device_id not in available:
+                    unloaded[entry.device_id] = not_answered
+                    continue
+                if not ours or entry.device_id not in available:
                     raise ServiceValidationError(
                         "Select a notification or media player entity from a connected Herald TV"
                     )
@@ -2334,7 +2395,7 @@ def register(hass):
         if call.service == "show_card":
             delayed = data.get("delivery", "now") != "now"
             if (not delayed and "wait_s" in data or delayed and any(data.get(k) for k in (
-                    "announce", "video", "buttons", "first_reply", "web", "metrics", "camera_controls", "camera_toggle"))):
+                    "announce", "video", "buttons", "first_reply", "web", "metrics", "camera_controls", "camera_toggle", "toggle"))):
                 raise viewing.invalid("viewing_delivery")
         if call.service == "announce" and isinstance(card, dict) and ("wait_s" in card or card.get("delivery", "now") != "now"):
             raise viewing.invalid("viewing_delivery")
@@ -2355,6 +2416,9 @@ def register(hass):
         if call.service == "show_card" and data.get("camera_toggle"):
             if len(boxes) != 1 or not ids or not data.get("id") or not data.get("video") or data.get("announce"):
                 raise ServiceValidationError("Choose one TV, a dedicated ID and a video to toggle a camera")
+        elif call.service == "show_card" and data.get("toggle"):
+            if len(boxes) != 1 or not ids or not data.get("id") or data.get("announce"):
+                raise ServiceValidationError("Select one TV and a dedicated ID without an announcement to toggle a card")
         if data.get("announce") and "camera_controls" in data:
             raise ServiceValidationError("Use a camera card without a spoken announcement for camera controls")
         monitor_webos_override = None
@@ -2394,6 +2458,16 @@ def register(hass):
                 raise ServiceValidationError("turn_off_after needs a card that closes by itself")
             data.setdefault("id", "wake_" + uuid4().hex)
 
+        ring = None
+        if wanted_phones:
+            if not any(map(pro.box_has_pro, boxes.values())) and not await pro.async_household_token(hass):
+                raise ServiceValidationError("One reply across TVs and phones needs Herald Pro")
+            ring = await phones.prepare(
+                hass, data, sources if call.service == "show_monitor" else [data.get("video")],
+                wanted_phones, phone_message, phone_unlock is True)
+            # Before anything a TV can hold up: whoever is away from the TV has to get to the door.
+            hass.data[DOMAIN]["shared_replies"].start(data, boxes, bool(ids or unloaded),
+                                                      call.service == "show_monitor", ring, len(unloaded))
         all_boxes = boxes
         tv_power.touched(boxes.values())
         checked = (call.service in ("show_card", "show_monitor", "save_look", "restore_settings", "set_quick_controls")
@@ -2441,15 +2515,17 @@ def register(hass):
             boxes = {key: boxes[key] for key in wakes}
             # The person asked for these TVs, on or off, so a failure is worth a warning.
             offline = frozenset()
-        denied = {}
+        denied, left_out = {}, {}
         if checked:
-            if not data.get("camera_toggle"):
+            if not (data.get("camera_toggle") or data.get("toggle")):
                 checks = await asyncio.gather(*(guarded(_preflight(box, call.service, data))
                                                 for box in boxes.values()))
                 denied = {key: reply for key, reply in zip(boxes, checks, strict=True) if not reply["ok"]}
-            if data.get("first_reply") and (error := _refusal(denied)):
+                # A Free limit left the whole request out on these TVs. That is their answer, and no failure.
+                left_out = {key: reply for key, reply in zip(boxes, checks, strict=True) if reply.get("skipped")}
+            if data.get("first_reply") and ring is None and (error := _refusal(denied)):
                 raise ServiceValidationError(error)
-            boxes = {key: box for key, box in boxes.items() if key not in denied}
+            boxes = {key: box for key, box in boxes.items() if key not in denied and key not in left_out}
 
         if (boxes or late) and call.service == "show_card":
             data, preview = await prepare_preview(hass, data, call.context.user_id)
@@ -2473,12 +2549,12 @@ def register(hass):
                 "streams": len(sources),
             }
             monitor_id = data.get("id") or "monitor"
-            monitor_mode = data.get("mode", "single")
             monitor_visibility = data.get("visibility", "independent")
 
             async def own_streams(key, box):
                 mon_report = dict(base_report)
                 mon_start = monotonic()
+                monitor_mode, wall_max = _monitor_shape(box, data)
                 try:
                     prepared_streams = await prepare_monitor(
                         hass,
@@ -2489,7 +2565,7 @@ def register(hass):
                         box=box,
                         webos_playback_override=monitor_webos_override,
                         mode=monitor_mode,
-                        wall_max=data.get("max"),
+                        wall_max=wall_max,
                         monitor_id=monitor_id,
                         visibility=monitor_visibility,
                     )
@@ -2525,7 +2601,7 @@ def register(hass):
                     except Failure as exc:
                         denied[key] = exc.reply
                         del boxes[key]
-                if data.get("first_reply") and (error := _refusal(denied)):
+                if data.get("first_reply") and ring is None and (error := _refusal(denied)):
                     raise ServiceValidationError(error)
             elif boxes:
                 mon_report = dict(base_report)
@@ -2561,7 +2637,7 @@ def register(hass):
                 raise ServiceValidationError("Select at least one TV target when run_probe is true")
             if not boxes:
                 raise ServiceValidationError("No loaded Herald TVs were selected")
-        if data.pop("first_reply", False) and boxes:
+        if data.pop("first_reply", False) and boxes and ring is None:
             # Also with one TV left: the listener for one reply ignores a press on an ordinary card.
             hass.data[DOMAIN]["shared_replies"].start(data, all_boxes, bool(ids), call.service == "show_monitor")
         if turn_off_after:
@@ -2582,7 +2658,7 @@ def register(hass):
         elif call.service == "show_card" and "announce" not in data:
             excluded_visual = (
                 data.get("delivery") in ("on_pause", "next_available")
-                or bool(data.get("camera_toggle"))
+                or bool(data.get("camera_toggle") or data.get("toggle"))
                 or "camera_controls" in data
                 or not _has_spoken_text(data)
             )
@@ -2660,14 +2736,25 @@ def register(hass):
         if turn_off_after:
             for key, box in boxes.items():
                 box.power.delivered(data["id"], result[key].get("ok") is True)
-        if denied or asleep:
-            result = {**asleep, **denied, **result}
+        if call.service in ("show_card", "show_monitor"):
+            for key, box in boxes.items():
+                box.cameras.record(call.service, call.data, result[key])
+        if denied or asleep or left_out:
+            result = {**asleep, **denied, **left_out, **result}
+        if call.service not in ("save_look", "restore_settings"):
+            # Home Assistant refused these before sending: nothing to cut. The owner hears of it once all the same.
+            for key, reply in result.items():
+                if (key in all_boxes and reply.get("ok") is False
+                        and (reply.get("stage"), reply.get("status")) == ("prepare", 402)):
+                    repairs.free_limit(hass, all_boxes[key], call.service, allowances.Cut("pro_only", 1, 0))
         if all_boxes:
             result = {
                 key: result[key]
                 for key in dict.fromkeys([*all_boxes, *result])
                 if key in result
             }
+        if ring:
+            result = {**result, **unloaded, **await phones.results(ring)}
         if call.return_response:
             return result
         if not result:
@@ -2677,7 +2764,8 @@ def register(hass):
         failures = []
         for target, reply in result.items():
             if reply.get("ok") is False:
-                name = all_boxes[target].entry.title if target in all_boxes else target
+                name = (all_boxes[target].entry.title if target in all_boxes
+                        else phones.name(hass, target) if ring else target)
                 failures.append(f"{name} ({reply['error']})")
         expected = all(target in offline for target, reply in result.items() if reply.get("ok") is False)
         if failures:

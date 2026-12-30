@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.15.0
+
+<!-- release:v0.15.0 -->
+### Doorbells on phones, cameras that move rooms, and Wireless debugging
+
+- **Your doorbell can ring on your phones too (Pro).** Turn on **One reply across TVs** in a doorbell blueprint and pick Home Assistant phones; they ring even with every TV off, and the first answer wins. [Set it up](https://github.com/iwinties/herald/blob/v0.15.0/docs/CAMERAS.md#ring-your-phones-too)
+- **Move an open camera to another TV (Pro).** Set **Move the camera to** on a tile or remote key, or call `herald.move_camera`, to switch rooms. [How it works](https://github.com/iwinties/herald/blob/v0.15.0/docs/CAMERAS.md#move-a-camera-to-another-tv)
+- **Pair Android 11+ TVs over Wi-Fi for ADB.** Connect via Wireless debugging with a 6-digit code for updates, restarts, repairs, power-off and remote keys ([@djevrek](https://github.com/djevrek), [#22](https://github.com/iwinties/herald/issues/22)). [Setup](https://github.com/iwinties/herald/blob/v0.15.0/docs/HOME_ASSISTANT.md#updates-and-recovery)
+- **Open and close any card with one button.** Pass `toggle: true` and an `id` to `herald.show_card` on one TV so a second press closes it. [Example](https://github.com/iwinties/herald/blob/v0.15.0/examples/home-assistant.md#toggle-an-image-or-info-card)
+- **Cards over a Free limit still appear.** Home Assistant shows what fits, notes what was left out and adds a repair with a fix; Free limits stay unchanged. [Limits](https://github.com/iwinties/herald/blob/v0.15.0/docs/HOME_ASSISTANT.md#over-a-free-limit)
+- **Samsung Tizen 4.0-8.x stays out of the way.** After **Home**, a card could bring the whole Herald app back over live TV; that is fixed, and TVs rebooting in standby try to wake Herald silently ([@Hausmeister486](https://github.com/Hausmeister486), [#23](https://github.com/iwinties/herald/issues/23)). [Recovery](https://github.com/iwinties/herald/blob/v0.15.0/docs/SETUP.md#samsung-tizen)
+
+**Other changes and fixes**
+
+- **Privacy:** activation requests note which screen started them (Pro page, reminder or locked feature); TVs contact the site only when asked. [Privacy](https://github.com/iwinties/herald/blob/v0.15.0/docs/PRIVACY.md#herald-pro-on-the-website)
+- **Pro reminders and price (Samsung `0.6.3`, LG `0.5.1`):** reminders open **Activate by phone** directly (on LG when main video is idle), and TVs show the same price as the website.
+- **Google Play:** reminders wait up to 3s for Play, **Unlock Pro** focuses **Buy Herald Pro**, and **About** adds a rating link.
+- **Message my TV:** defaults to **Yes** and **No** on Free TVs, with optional **Call me**.
+- **`sensor.<tv>_last_card`:** separates `state` (`showing`, `ended`, `skipped`) and `visible` from `media_state` and `media_kind`.
+- **Android and Fire TV MQTT:** commands no longer drop the broker or lose follow-ups.
+- **Samsung diagnostics:** records the last opening app (`launch_caller`) in memory.
+
+**Updating** · Update the TV app and the Home Assistant integration to `0.15.0` in any order, then restart Home Assistant. Import a blueprint again to get its new options. On Samsung (`0.6.3`) and LG (`0.5.1`), choose **Install / Update Latest Release** in the installer, or leave daily updates on. Daily automatic TV updates are on by default for eligible TVs and can interrupt Herald briefly ([how to opt out](https://github.com/iwinties/herald/blob/v0.15.0/docs/SETUP.md#automatic-tv-updates)). Installers stay on `0.1.5` for Samsung and `0.1.10` for LG. Google Play follows its own schedule and shows its own price.
+
+**Testing scope.** Automated tests passed. Wireless debugging, MQTT and the Pro reminder ran on an Android TV emulator, the LG reminder on webOS 24/26 emulators, and Tizen 4.0 recovery on an emulator and an earlier 2018 Samsung build. Phone replies and Wireless debugging await physical hardware.
+
+Like Herald? A [GitHub star](https://github.com/iwinties/herald) moves it up the Marketplace list.
+<!-- /release -->
+
 ## 0.14.1
 
 <!-- release:v0.14.1 -->

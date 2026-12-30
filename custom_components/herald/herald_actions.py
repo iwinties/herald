@@ -7,6 +7,7 @@ PLAN-20261224-quick-controls-more. An action is a short value string:
 - ``set_viewing_mode:<mode>`` runs ``herald.set_viewing_mode`` (Pro, except ``normal``). It never leaves a
   locked Guest mode: ending Guest takes a separate choice.
 - ``focus_monitor`` runs ``herald.focus_monitor``
+- ``move_camera:<device id>`` runs ``herald.move_camera`` to that other TV (Pro)
 
 Nothing here changes Quick Controls themselves: a tile that switched its own panel would reload the panel
 that is running the press.
@@ -19,15 +20,16 @@ import re
 
 from homeassistant.core import Context
 
-from . import viewing
+from . import phones, viewing
 from .const import DOMAIN
 from .tour_catalog import TOUR_ID_RE, TourError, collection
 
 _LOGGER = logging.getLogger(__name__)
 
-SERVICES = ("launch_app", "run_camera_tour", "set_viewing_mode", "focus_monitor")
+SERVICES = ("launch_app", "run_camera_tour", "set_viewing_mode", "focus_monitor", "move_camera")
 # These services already answer 402 on Free, so their tiles show as Pro previews there.
-PRO_SERVICES = frozenset({f"{DOMAIN}.launch_app", f"{DOMAIN}.run_camera_tour"})
+PRO_SERVICES = frozenset({f"{DOMAIN}.launch_app", f"{DOMAIN}.run_camera_tour", f"{DOMAIN}.move_camera"})
+_DEVICE = re.compile(r"[0-9a-f]{32}")
 _PACKAGE = re.compile(r"[A-Za-z0-9._-]{1,160}")
 _MAX_VALUE = 200
 _MAX_APPS = 40
@@ -49,6 +51,8 @@ def parse(value) -> tuple[str, dict] | None:
         return "run_camera_tour", {"tour_id": arg, "action": "start"}
     if kind == "set_viewing_mode" and arg in viewing.MODES:
         return "set_viewing_mode", {"mode": arg}
+    if kind == "move_camera" and _DEVICE.fullmatch(arg):
+        return "move_camera", {"to_device_id": arg}
     return None
 
 
@@ -61,6 +65,8 @@ def _value(service: str, data: dict) -> str | None:
         value = f"run_camera_tour:{data.get('tour_id')}"
     elif service == "set_viewing_mode":
         value = f"set_viewing_mode:{data.get('mode')}"
+    elif service == "move_camera":
+        value = f"move_camera:{data.get('to_device_id')}"
     else:
         return None
     parsed = parse(value)
@@ -104,20 +110,25 @@ def choices(box, keep=None) -> list[tuple[str, str]]:
         for mode in viewing.MODES:
             value = f"set_viewing_mode:{mode}"
             out.append((value, f"Viewing mode: {mode.title()}{PRO_SUFFIX if is_pro(value) else ''}"))
+    others = {key: other for key, other in box.hass.data[DOMAIN]["boxes"].items() if key != box.device_id}
+    for key, other in sorted(others.items(), key=lambda item: item[1].entry.title.casefold()):
+        out.append((f"move_camera:{key}", f"Move the camera to {other.entry.title}{PRO_SUFFIX}"))
     out.append(("focus_monitor", "Focus the camera monitor"))
     if parse(keep) is not None and keep not in {value for value, _ in out}:
         # An app or tour that this TV does not list now stays selected until the user picks something else.
-        out.append((keep, _plain_label(keep) + (PRO_SUFFIX if is_pro(keep) else "")))
+        out.append((keep, _plain_label(box, keep) + (PRO_SUFFIX if is_pro(keep) else "")))
     return out
 
 
-def _plain_label(value) -> str:
+def _plain_label(box, value) -> str:
     """A label from the value alone, for an app or tour the TV does not list now."""
     service, data = parse(value)
     if service == "launch_app":
         return f"Open {data['package']}"
     if service == "run_camera_tour":
         return f"Start camera tour: {data['tour_id']}"
+    if service == "move_camera":
+        return f"Move the camera to {phones.name(box.hass, data['to_device_id'])}"
     return f"Viewing mode: {data['mode'].title()}" if service == "set_viewing_mode" else "Focus the camera monitor"
 
 

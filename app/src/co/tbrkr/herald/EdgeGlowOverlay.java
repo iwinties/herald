@@ -28,6 +28,18 @@ import java.util.Map;
  * texture alpha with zero per-frame redraws.
  */
 final class EdgeGlowOverlay {
+    /** Which card owns the attached edge light after prepare(), or which card's light failed to attach. */
+    static final class Result {
+        static final Result NONE = new Result(null, null);
+        final CardSpec up;
+        final CardSpec failed;
+
+        Result(CardSpec up, CardSpec failed) {
+            this.up = up;
+            this.failed = failed;
+        }
+    }
+
     /** Cap window alpha so Android 12+ untrusted-touch rules keep pointer input flowing through the bezel glow. */
     static final float MAX_WINDOW_ALPHA = 0.35f;
     private final WindowManager windows;
@@ -60,8 +72,8 @@ final class EdgeGlowOverlay {
     }
 
     /** faces holds the resting place of every click-through card, so the glow can stay clear of them. */
-    void prepare(List<CardBoard.Entry> visible, boolean enabled, boolean pairing, Point size, List<int[]> faces) {
-        if (!enabled || pairing) { dismiss(false); return; }
+    Result prepare(List<CardBoard.Entry> visible, boolean enabled, boolean pairing, Point size, List<int[]> faces) {
+        if (!enabled || pairing) { dismiss(false); return Result.NONE; }
         CardBoard.Entry winner = null;
         String winnerMode = "none";
         for (CardBoard.Entry card : visible) {
@@ -74,7 +86,7 @@ final class EdgeGlowOverlay {
                 winnerMode = mode;
             }
         }
-        if (winner == null) { dismiss(true); return; }
+        if (winner == null) { dismiss(true); return Result.NONE; }
         int nextColor = Color.parseColor((String) winner.appearance.fields.get("accent"));
         activeMode = winnerMode;
         if (fade != null) { fade.cancel(); fade = null; }
@@ -86,10 +98,19 @@ final class EdgeGlowOverlay {
             for (int side = 0; side < 4; side++) place(side, next[side], depths, size, nextColor);
         } catch (WindowManager.BadTokenException | SecurityException denied) {
             close();
-            return;
+            return new Result(null, winner.spec);
+        }
+        boolean any = false;
+        for (int[] strip : strips) if (strip != null) { any = true; break; }
+        attached = any;
+        if (!any) {
+            stopAnimators();
+            activeMode = "none";
+            return Result.NONE;
         }
         if (entering) startEntranceAndPulse();
         else if (pulse == null) startPulse();
+        return new Result(winner.spec, null);
     }
 
     private void place(int side, int[] next, int[] depths, Point size, int color) {

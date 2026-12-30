@@ -14,9 +14,9 @@ import java.util.Map;
  * Zero-dependency HTTPS client for Herald Pro QR phone activation and explicit
  * About -> Update Herald -> Check for update lookups ({@code herald.tbrkr.co}).
  *
- * <p>Called only when the user explicitly opens Settings -> Herald Pro -> Unlock / Activate
- * on phone or clicks About -> Update Herald -> Check for update. Normal Herald operation
- * makes zero calls to this service.
+ * <p>Called only when the user explicitly asks for an activation code (Activate by phone on the
+ * Herald Pro page, on a reminder or after picking a locked item) or clicks About -> Update Herald
+ * -> Check for update. Normal Herald operation makes zero calls to this service.
  */
 final class ProClient {
     static final int MAX_QR_URL_BYTES = 106;
@@ -35,12 +35,14 @@ final class ProClient {
         final String pollToken;
         final String url;
         final int expiresIn;
+        final String price; // as the website shows it, such as "$5.99", or null if absent
 
-        StartResult(String code, String pollToken, String url, int expiresIn) {
+        StartResult(String code, String pollToken, String url, int expiresIn, String price) {
             this.code = code;
             this.pollToken = pollToken;
             this.url = url;
             this.expiresIn = expiresIn;
+            this.price = price;
         }
     }
 
@@ -96,13 +98,21 @@ final class ProClient {
         return new LatestRelease(ver, rel, apk);
     }
 
-    static String startBody(String deviceId, String platform) {
-        return Json.stringify(Json.fields("device_id", deviceId == null ? "" : deviceId, "platform", platform));
+    /** Where a code request started. The website keeps a daily total per word (docs/PRIVACY.md). */
+    static final String SCREEN_PRO_PAGE = "pro_page", SCREEN_REMINDER = "reminder", SCREEN_LIMIT = "limit";
+
+    static String startBody(String deviceId, String platform, String screen) {
+        return Json.stringify(Json.fields("device_id", deviceId == null ? "" : deviceId, "platform", platform,
+                "screen", screen));
     }
 
-    /** {@code platform} is one of the names {@link UsageReporter#detectPlatform} returns. */
-    static StartResult startDevice(String deviceId, String platform) throws IOException {
-        Map<String, Object> res = request("POST", Entitlements.PRO_BASE_URL + "/v1/device/start", startBody(deviceId, platform), null);
+    /**
+     * {@code platform} is one of the names {@link UsageReporter#detectPlatform} returns,
+     * {@code screen} one of the three SCREEN words.
+     */
+    static StartResult startDevice(String deviceId, String platform, String screen) throws IOException {
+        Map<String, Object> res = request("POST", Entitlements.PRO_BASE_URL + "/v1/device/start",
+                startBody(deviceId, platform, screen), null);
         return parseStartResult(res);
     }
 
@@ -129,7 +139,9 @@ final class ProClient {
         }
         int expires = expObj instanceof Number ? ((Number) expObj).intValue() : 600;
         expires = Math.max(60, Math.min(1800, expires));
-        return new StartResult(code, pollToken, url, expires);
+        Object priceObj = res.get("price");
+        String price = priceObj instanceof String && ((String) priceObj).matches("\\$\\d{1,3}\\.\\d{2}") ? (String) priceObj : null;
+        return new StartResult(code, pollToken, url, expires, price);
     }
 
     static PollResult pollDevice(String code, String pollToken) throws IOException {

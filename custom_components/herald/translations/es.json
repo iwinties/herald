@@ -1,5 +1,13 @@
 {
   "title": "Herald",
+  "selector": {
+    "adb_connection_mode": {
+      "options": {
+        "classic": "Depuración clásica por red (puerto TCP 5555)",
+        "wireless": "Depuración inalámbrica (Android 11+, código de vinculación y TLS)"
+      }
+    }
+  },
   "entity": {
     "number": {
       "announcement_volume": {
@@ -200,9 +208,25 @@
           "name": "Apagar el televisor después",
           "description": "Necesita Encender el televisor y una tarjeta que se cierre sola. El televisor solo se apaga si esta acción lo encendió y nadie lo ha usado desde entonces. Si Herald no está seguro, se queda encendido. Los televisores Android necesitan la edición Remote shortcut y ADB, que se configura en las actualizaciones de la aplicación del televisor. En Samsung y LG, Herald no ve todas las pulsaciones del mando. LG solo se apaga desde su pantalla de inicio y Samsung se queda encendido."
         },
+        "reply_phones": {
+          "name": "Teléfonos que pueden responder (Pro)",
+          "description": "Necesita One reply across TVs. Estos teléfonos suenan con la app de Home Assistant y muestran la cámara y tus respuestas. En Android caben las tres primeras."
+        },
+        "phone_message": {
+          "name": "Mensaje en los teléfonos",
+          "description": "Déjalo vacío para “Hay alguien en la puerta.”"
+        },
+        "phone_unlock": {
+          "name": "Desbloquear el teléfono para responder",
+          "description": "Desactivado, respondes desde la pantalla de bloqueo. Activado, necesita un iPhone o Android 12 o posterior."
+        },
         "webos_playback": {
           "name": "Modo de reproducción webOS",
           "description": "Anula la preferencia de reproducción guardada solo en televisores LG webOS. Se ignora en otros televisores."
+        },
+        "toggle": {
+          "name": "Alternar esta tarjeta",
+          "description": "Elige un televisor y un ID propio para la tarjeta. Vuelve a ejecutarla para cerrar solo esta tarjeta."
         }
       }
     },
@@ -309,6 +333,10 @@
     }
   },
   "common": {
+    "phone_someone": "Hay alguien en la puerta.",
+    "phone_answered": "{name} respondió: {reply}",
+    "phone_unconfirmed": "{name} eligió {reply}, pero Home Assistant no lo confirmó.",
+    "phone_unanswered": "Nadie respondió.",
     "pro_all": "Herald Pro está activo en todos los televisores compatibles ({count}).",
     "pro_some": "Herald Pro está activo en {count} de {total} televisores compatibles.",
     "pro_free": "Todos los televisores compatibles usan la versión gratuita ({total}).",
@@ -316,7 +344,7 @@
     "pro_saved": "Licencia del hogar guardada. Se sincronizará cuando vincules un televisor.",
     "pro_empty": "Aún no hay televisores vinculados.",
     "pro_play": "En un televisor con Google Play, abre Herald y elige Herald Pro para comprar o restaurar tu compra. Home Assistant comparte una licencia del hogar sin conexión existente con tus televisores vinculados.",
-    "pro_purchase": "[Comprar Herald Supporter (19,99 USD en un pago único, incluye Herald Complete móvil) o TV Pro (5,99 USD en un pago único)]({url})",
+    "pro_purchase": "[Comprar Herald Supporter (incluye Herald Complete móvil) o TV Pro en un pago único]({url})",
     "pro_web": "Desbloquea todos los televisores vinculados sin conexión: {purchase} y pega abajo la licencia del hogar (HRLD1) copiada. También puedes elegir Herald Pro → Activate by phone en un televisor con la edición de GitHub. Home Assistant comparte la licencia con tus televisores vinculados.",
     "pro_import_play": "Activa Herald Pro en el televisor y elige **Volver a comprobar este televisor**.",
     "pro_import_web": "{purchase} y elige **Herald Pro** abajo para pegar la licencia del hogar (HRLD1) copiada.",
@@ -858,13 +886,20 @@
           "adb_update_enabled": "Permitir que Home Assistant actualice este televisor por ADB",
           "adb_auto_update_enabled": "Actualizar Herald a diario, incluidas las versiones preliminares",
           "adb_restart_enabled": "Reiniciar Herald mediante ADB si deja de responder",
+          "adb_connection_mode": "Modo de conexión ADB",
           "adb_port": "Puerto TCP de ADB",
+          "adb_tls_port": "Puerto de depuración inalámbrica (opcional)",
+          "adb_pair_wireless": "Vincular con código de 6 dígitos de depuración inalámbrica",
           "adb_edition": "Edición del APK para instalaciones manuales",
           "adb_key_path": "Ruta de la clave privada de ADB (déjala en blanco para crear /config/.storage/herald_adbkey)"
         },
         "data_description": {
           "adb_auto_update_enabled": "Requiere actualizaciones por ADB. Home Assistant busca versiones oficiales en GitHub y mantiene la edición instalada. Una actualización puede reiniciar Herald. Desactiva esta opción para actualizar solo de forma manual.",
-          "adb_restart_enabled": "Requiere las actualizaciones por ADB. Tras 2 minutos sin respuesta, Home Assistant solicita el reinicio de Herald. Lo intenta como máximo una vez cada 15 minutos."
+          "adb_restart_enabled": "Requiere las actualizaciones por ADB. Tras 2 minutos sin respuesta, Home Assistant solicita el reinicio de Herald. Lo intenta como máximo una vez cada 15 minutos.",
+          "adb_connection_mode": "Usa depuración clásica por red para el puerto 5555, o depuración inalámbrica para televisores con Android 11 o superior conectados por Wi-Fi que solo ofrecen código de vinculación y puerto dinámico. No está disponible por Ethernet y Android puede desactivarla tras reiniciar el televisor o cambiar de Wi-Fi.",
+          "adb_port": "Solo se usa con depuración clásica por red (normalmente 5555). Se ignora en modo de depuración inalámbrica.",
+          "adb_tls_port": "Déjalo vacío para descubrir automáticamente el puerto de depuración inalámbrica por mDNS. Escribe el puerto que muestra el televisor si Home Assistant no recibe mDNS (por ejemplo, en un contenedor sin red de host o en otra subred).",
+          "adb_pair_wireless": "Actívalo para vincular o volver a vincular este televisor con un código de 6 dígitos de depuración inalámbrica."
         }
       },
       "adb_recovery": {
@@ -873,12 +908,45 @@
         "description": "Android puede desactivar los botones del mando de Herald, por ejemplo, tras una actualización. Si activas esta opción, la reparación del acceso directo del mando podrá reactivarlos mediante ADB en la red local. Home Assistant nunca instala ni actualiza aplicaciones en este televisor. Google Play mantiene Herald al día.\n\nHuella digital de la clave ADB (MD5) · {fingerprint}",
         "data": {
           "adb_recovery_enabled": "Permitir que Home Assistant reactive el acceso directo del mando mediante ADB",
+          "adb_connection_mode": "Modo de conexión ADB",
           "adb_port": "Puerto TCP de ADB",
+          "adb_tls_port": "Puerto de depuración inalámbrica (opcional)",
+          "adb_pair_wireless": "Vincular con código de 6 dígitos de depuración inalámbrica",
           "adb_key_path": "Ruta de la clave privada de ADB (déjala en blanco para crear /config/.storage/herald_adbkey)"
         },
         "data_description": {
-          "adb_recovery_enabled": "Primero activa la depuración por red en el televisor. Home Assistant solo usa ADB cuando ejecutas la reparación."
+          "adb_recovery_enabled": "Activa primero la depuración por red o la depuración inalámbrica en el televisor. Home Assistant solo usa ADB cuando ejecutas la reparación.",
+          "adb_connection_mode": "Usa depuración clásica por red para el puerto 5555, o depuración inalámbrica en televisores con Android 11+ conectados por Wi-Fi. No está disponible por Ethernet y Android puede desactivarla tras reiniciar el televisor o cambiar de Wi-Fi.",
+          "adb_port": "Solo se usa con depuración clásica por red (normalmente 5555). Se ignora en modo de depuración inalámbrica.",
+          "adb_tls_port": "Déjalo vacío para encontrar el puerto de depuración inalámbrica por mDNS, o introduce el puerto que muestra el televisor si mDNS no llega.",
+          "adb_pair_wireless": "Actívalo para vincular o volver a vincular este televisor con un código de 6 dígitos de depuración inalámbrica."
         }
+      },
+      "adb_pair": {
+        "title": "Vincular depuración inalámbrica (ADB)",
+        "description": "En el televisor ({host}), conéctalo a Wi-Fi y abre Ajustes → Sistema → Opciones para desarrolladores → Depuración inalámbrica → Vincular dispositivo con código de vinculación. Introduce el puerto de vinculación y el código de 6 dígitos que aparecen allí; el código se usa una vez y nunca se guarda. Android revoca las claves ADB sin uso tras 7 días salvo que actives «Inhabilitar tiempo de espera de autorización de ADB» en Opciones para desarrolladores, y puede desactivar la depuración inalámbrica tras reiniciar o cambiar de Wi-Fi (asignando un puerto nuevo al reactivarla).",
+        "data": {
+          "pairing_port": "Puerto de vinculación",
+          "pairing_code": "Código de vinculación de 6 dígitos",
+          "adb_tls_port": "Puerto de conexión (opcional)"
+        },
+        "data_description": {
+          "pairing_port": "El puerto que aparece junto a la dirección IP dentro de «Vincular dispositivo con código de vinculación» en el televisor.",
+          "pairing_code": "El código Wi-Fi de 6 dígitos que muestra el televisor. Se usa una vez y nunca se almacena.",
+          "adb_tls_port": "Déjalo vacío para descubrir el puerto por mDNS. Si mDNS no llega al televisor, escribe el puerto que aparece en «Dirección IP y puerto» en la pantalla principal de Depuración inalámbrica."
+        },
+        "submit": "Vincular y conectar"
+      },
+      "adb_wireless_port": {
+        "title": "Puerto de depuración inalámbrica (ADB)",
+        "description": "La vinculación con {host} se completó correctamente, así que no necesitas volver a introducir el código. Home Assistant no pudo conectar mediante mDNS automático. Comprueba que la depuración inalámbrica esté activada e introduce el puerto mostrado en «Dirección IP y puerto» (o déjalo vacío para reintentar mDNS).",
+        "data": {
+          "adb_tls_port": "Puerto de depuración inalámbrica (opcional)"
+        },
+        "data_description": {
+          "adb_tls_port": "El puerto mostrado en «Dirección IP y puerto» en la pantalla de Depuración inalámbrica del televisor, o vacío para mDNS automático."
+        },
+        "submit": "Conectar"
       },
       "pro": {
         "title": "Herald Pro",
@@ -1398,18 +1466,36 @@
       },
       "adb_remote": {
         "title": "Botones del mando (ADB)",
-        "description": "Úsalo solo en una red de confianza. ADB da acceso a la consola y puede enviar datos sin cifrar. Cada botón detectado recibe una entidad de evento para automatizaciones. Con Herald Pro, en **Acciones de botones** también puede pulsar un mosaico de controles rápidos o ejecutar una acción. Android sigue realizando la acción habitual de cada botón. Desactiva la opción para detenerlo.\n\nADB · MD5 · {fingerprint}",
+        "description": "Úsalo solo en una red de confianza. ADB da acceso al shell; la depuración clásica por red no está cifrada, mientras que la depuración inalámbrica usa TLS. Cada botón detectado crea una entidad de evento para automatizaciones. Con Herald Pro, **Acciones de botón** también permite pulsar un botón de Controles rápidos o ejecutar una acción. Android sigue realizando la acción normal de cada botón. Desactívalo para detenerlo.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Permitir la detección de botones por ADB",
-          "port": "Puerto TCP de ADB"
+          "adb_connection_mode": "Modo de conexión ADB",
+          "port": "Puerto TCP de ADB",
+          "adb_tls_port": "Puerto de depuración inalámbrica (opcional)",
+          "adb_pair_wireless": "Vincular con código de 6 dígitos de depuración inalámbrica"
+        },
+        "data_description": {
+          "adb_connection_mode": "Usa depuración clásica por red para el puerto 5555, o depuración inalámbrica en televisores con Android 11+ conectados por Wi-Fi. No está disponible por Ethernet y Android puede desactivarla tras reiniciar el televisor o cambiar de Wi-Fi.",
+          "port": "Solo se usa con depuración clásica por red (normalmente 5555). Se ignora en modo de depuración inalámbrica.",
+          "adb_tls_port": "Déjalo vacío para encontrar el puerto de depuración inalámbrica por mDNS, o introduce el puerto que muestra el televisor si mDNS no llega.",
+          "adb_pair_wireless": "Actívalo para vincular o volver a vincular este televisor con un código de 6 dígitos de depuración inalámbrica."
         }
       },
       "adb_remote_setup": {
         "title": "Botones del mando (ADB)",
-        "description": "Úsalo solo en una red de confianza. ADB da acceso a la consola y puede enviar datos sin cifrar. Cada botón detectado recibe una entidad de evento para automatizaciones. Con Herald Pro, en **Acciones de botones** también puede pulsar un mosaico de controles rápidos o ejecutar una acción. Android sigue realizando la acción habitual de cada botón. Desactiva la opción para detenerlo.\n\nADB · MD5 · {fingerprint}",
+        "description": "Úsalo solo en una red de confianza. ADB da acceso al shell; la depuración clásica por red no está cifrada, mientras que la depuración inalámbrica usa TLS. Cada botón detectado crea una entidad de evento para automatizaciones. Con Herald Pro, **Acciones de botón** también permite pulsar un botón de Controles rápidos o ejecutar una acción. Android sigue realizando la acción normal de cada botón. Desactívalo para detenerlo.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Permitir la detección de botones por ADB",
-          "port": "Puerto TCP de ADB"
+          "adb_connection_mode": "Modo de conexión ADB",
+          "port": "Puerto TCP de ADB",
+          "adb_tls_port": "Puerto de depuración inalámbrica (opcional)",
+          "adb_pair_wireless": "Vincular con código de 6 dígitos de depuración inalámbrica"
+        },
+        "data_description": {
+          "adb_connection_mode": "Usa depuración clásica por red para el puerto 5555, o depuración inalámbrica en televisores con Android 11+ conectados por Wi-Fi. No está disponible por Ethernet y Android puede desactivarla tras reiniciar el televisor o cambiar de Wi-Fi.",
+          "port": "Solo se usa con depuración clásica por red (normalmente 5555). Se ignora en modo de depuración inalámbrica.",
+          "adb_tls_port": "Déjalo vacío para encontrar el puerto de depuración inalámbrica por mDNS, o introduce el puerto que muestra el televisor si mDNS no llega.",
+          "adb_pair_wireless": "Actívalo para vincular o volver a vincular este televisor con un código de 6 dígitos de depuración inalámbrica."
         }
       },
       "adb_remote_menu": {
@@ -1537,8 +1623,13 @@
       "cannot_connect": "No se puede conectar con herald.tbrkr.co para verificar la clave. Comprueba tu conexión a internet o pega un token HRLD1 sin conexión.",
       "storage_failed": "Home Assistant no ha podido guardar la licencia del hogar. Vuelve a intentarlo.",
       "invalid_overrides": "Clave de configuración desconocida. Consulta las claves admitidas en la descripción del campo.",
-      "adb_auth_required": "Compara la huella digital MD5 que aparece arriba con la del aviso «¿Permitir depuración USB?» del televisor. Si coinciden, elige Permitir y vuelve a enviar la solicitud.",
-      "adb_connect_failed": "No se puede conectar mediante ADB. Comprueba que la depuración por red esté activada y que el puerto TCP coincida con el del televisor.",
+      "adb_auth_required": "El televisor no ha autorizado la clave ADB de Home Assistant. En depuración clásica, compara la huella MD5 en los ajustes de ADB con «¿Permitir depuración por USB?» y selecciona Permitir. En depuración inalámbrica, vuelve a vincular con un nuevo código de 6 dígitos (Android revoca las claves ADB sin uso tras 7 días si no activas «Inhabilitar tiempo de espera de autorización de ADB»).",
+      "adb_enable_first": "Activa primero el interruptor de ADB de arriba antes de vincular la depuración inalámbrica.",
+      "adb_connect_failed": "No se puede conectar por ADB. Comprueba que la depuración esté activada en el televisor y que el modo de conexión y el puerto coincidan.",
+      "adb_pair_invalid_code": "Introduce el código de 6 dígitos de depuración inalámbrica que muestra el televisor.",
+      "adb_pair_failed": "El televisor rechazó la vinculación de depuración inalámbrica. Mantén abierta la pantalla de vinculación, comprueba el código de 6 dígitos y el puerto e inténtalo de nuevo.",
+      "adb_wireless_not_found": "No se encontró la depuración inalámbrica de este televisor por mDNS. Comprueba que esté activada (Android puede desactivarla tras reiniciar o cambiar de Wi-Fi) o escribe manualmente el puerto actual.",
+      "invalid_port": "Introduce un puerto entre 1 y 65535, o deja el campo vacío para detección automática por mDNS.",
       "invalid_adb_key": "Comprueba la ruta de la clave ADB. Debe apuntar a una clave privada RSA que se pueda leer.",
       "edition_unknown": "El televisor no ha indicado su edición. Elige Standard o Remote shortcut para esta actualización.",
       "unsupported_edition": "Actualiza la edición de Google Play desde Google Play. Las actualizaciones mediante ADB no están disponibles.",
@@ -1762,15 +1853,28 @@
           "init": {
             "title": "¿Volver a conectar con ADB en {name}?",
             "description": "Home Assistant necesita ADB para reiniciar Herald o corregir los permisos en {name}. En las opciones de desarrollador del televisor, activa la depuración por red o por ADB y elige Enviar aquí. Si aparece «¿Permitir depuración USB?» en el televisor, verifica la solicitud, marca «Permitir siempre desde este ordenador», elige Permitir y vuelve a seleccionar Enviar."
+          },
+          "wireless": {
+            "title": "Reconectar depuración inalámbrica en {name}",
+            "description": "Home Assistant no puede conectar con la depuración inalámbrica en {name}. Requiere Wi-Fi; Android puede desactivarla tras reiniciar el televisor o cambiar de Wi-Fi y asigna un nuevo puerto al volver a activarla. En el televisor, abre Opciones para desarrolladores, activa Depuración inalámbrica y envía este formulario. Deja el puerto vacío para mDNS automático o escribe el puerto actual mostrado en el televisor si mDNS no llega. Si el televisor ya no confía en esta clave (por ejemplo tras 7 días sin uso), vuelve a vincularla en Configurar → Ajustes del televisor.",
+            "data": {
+              "adb_tls_port": "Puerto de depuración inalámbrica (opcional)"
+            },
+            "data_description": {
+              "adb_tls_port": "Déjalo vacío para mDNS automático o escribe el puerto mostrado en «Dirección IP y puerto» en el televisor."
+            }
           }
         },
         "error": {
-          "cannot_connect": "No se puede conectar con ADB en el televisor. Comprueba que la depuración por red esté activada.",
-          "auth_required": "El televisor no ha autorizado la clave ADB de Home Assistant. En el aviso «¿Permitir depuración USB?» del televisor, marca «Permitir siempre», elige Permitir y vuelve a seleccionar Enviar."
+          "cannot_connect": "No se puede conectar a ADB en el televisor. Comprueba que la depuración esté activada y que el puerto coincida.",
+          "auth_required": "El televisor no ha autorizado la clave ADB de Home Assistant. En depuración clásica, acepta «¿Permitir depuración por USB?» en el televisor y vuelve a enviar. En depuración inalámbrica, vuelve a vincularla en Configurar → Ajustes del televisor.",
+          "wireless_not_found": "No se encontró la depuración inalámbrica por mDNS. Comprueba que esté activada o introduce el puerto actual que muestra el televisor.",
+          "invalid_port": "Introduce un puerto entre 1 y 65535, o déjalo vacío para mDNS automático."
         },
         "abort": {
           "unknown_entry": "Este televisor ya no está configurado en Home Assistant.",
-          "unsupported_edition": "Este televisor no utiliza reparaciones ADB de Android."
+          "unsupported_edition": "Este televisor no utiliza reparaciones ADB de Android.",
+          "settings_changed": "Los ajustes de ADB de este televisor cambiaron mientras se probaba la conexión, así que no se guardó nada. Vuelve a abrir la reparación o revisa Configurar → Ajustes del televisor."
         }
       }
     },
@@ -1812,6 +1916,102 @@
     "camera_failed": {
       "title": "La cámara {camera} no se reproduce en los televisores con Herald",
       "description": "La reproducción de {camera} en televisores con Herald ha fallado en {count} intentos consecutivos. Consulta el diagnóstico del dispositivo del televisor para ver el último intento. El aviso desaparecerá cuando se reproduzca el vídeo."
-    }
+    },
+      "free_limit_buttons": {
+        "title": "Herald omitió botones de una tarjeta en {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald omitió botones de una tarjeta en {name}",
+              "description": "{action} envió {sent} botones. La versión gratuita de Herald muestra {kept} en este televisor, así que la tarjeta apareció con los primeros {kept}. Acorta la tarjeta o activa Herald Pro en Configurar.",
+              "submit": "He cambiado la automatización"
+            }
+          }
+        }
+      },
+      "free_limit_wall_cameras": {
+        "title": "Herald mostró menos cámaras a la vez en {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald mostró menos cámaras a la vez en {name}",
+              "description": "{action} pidió {sent} cámaras a la vez. La versión gratuita de Herald muestra {kept} a la vez en este televisor, así que el muro apareció con {kept} por página. Pon max en {kept} o activa Herald Pro en Configurar.",
+              "submit": "He cambiado la automatización"
+            }
+          }
+        }
+      },
+      "free_limit_rotation": {
+        "title": "Herald no rotó las cámaras en {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald no rotó las cámaras en {name}",
+              "description": "{action} pidió rotar entre {sent} cámaras. La versión gratuita de Herald no rota las cámaras por sí sola en este televisor, así que el monitor apareció con la primera cámara. Usa un monitor de una sola cámara o un muro, o activa Herald Pro en Configurar.",
+              "submit": "He cambiado la automatización"
+            }
+          }
+        }
+      },
+      "free_limit_timed_pages": {
+        "title": "Herald no pasó solo las páginas del muro en {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald no pasó solo las páginas del muro en {name}",
+              "description": "{action} fijó un intervalo para un muro de cámaras. La versión gratuita de Herald pasa las páginas solo con el mando en este televisor, así que el muro apareció sin el temporizador. Quita el intervalo o activa Herald Pro en Configurar.",
+              "submit": "He cambiado la automatización"
+            }
+          }
+        }
+      },
+      "free_limit_camera_buttons": {
+        "title": "Herald omitió los botones por cámara de un monitor en {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald omitió los botones por cámara de un monitor en {name}",
+              "description": "{action} envió {sent} botones para cámaras concretas. La versión gratuita de Herald no tiene botones por cámara en este televisor, así que el monitor apareció sin ellos. Usa botones para todo el monitor o activa Herald Pro en Configurar.",
+              "submit": "He cambiado la automatización"
+            }
+          }
+        }
+      },
+      "free_limit_chips": {
+        "title": "Herald omitió un chip de estado en {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald omitió un chip de estado en {name}",
+              "description": "{action} puso un chip de estado nuevo cuando ya se veían {kept}. La versión gratuita de Herald muestra {kept} en este televisor, así que el chip nuevo no se añadió. Borra un chip que ya no necesites o activa Herald Pro en Configurar.",
+              "submit": "He cambiado la automatización"
+            }
+          }
+        }
+      },
+      "free_limit_quick_controls": {
+        "title": "Herald omitió un control rápido en {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Herald omitió un control rápido en {name}",
+              "description": "{action} puso un chip de control nuevo cuando ya se veían {kept} controles rápidos. La versión gratuita de Herald muestra {kept} en este televisor, así que el nuevo no se añadió. Borra uno que ya no necesites o activa Herald Pro en Configurar.",
+              "submit": "He cambiado la automatización"
+            }
+          }
+        }
+      },
+      "free_limit_pro_only": {
+        "title": "Una acción necesita Herald Pro en {name}",
+        "fix_flow": {
+          "step": {
+            "confirm": {
+              "title": "Una acción necesita Herald Pro en {name}",
+              "description": "{action} se llamó de una forma que necesita Herald Pro en este televisor y no se envió. Cambia la automatización o activa Herald Pro en Configurar.",
+              "submit": "He cambiado la automatización"
+            }
+          }
+        }
+      }
   }
 }

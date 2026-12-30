@@ -21,7 +21,7 @@ from homeassistant.helpers.update_coordinator import (
 from homeassistant.util import dt
 
 from .client import RETRYABLE, ApiError, HeraldClient
-from . import allowances, adb_remote, button_receipts, camera_actions, camera_health, const, lg_wake, pages, pro, push_stream, remote_actions, tours, tv_power, viewing, webos_playback, webrtc
+from . import allowances, adb_remote, button_receipts, camera_actions, camera_health, const, lg_wake, move_camera, pages, pro, push_stream, remote_actions, tours, tv_power, viewing, webos_playback, webrtc
 from .const import DOMAIN
 from .diagnostics import receiver_status, visible_tv
 from .monitor_setup import MonitorReport
@@ -71,6 +71,115 @@ def remote_keys_signal(entry_id):
 
 
 SHORTCUT_PROVIDERS = ("builtin", "addon")
+
+CARD_LIFECYCLE_STATES = ("showing", "ended", "skipped", "queued", "waiting", "hidden")
+_LAST_CARD_EVENT_ONLY_KEYS = (
+    "type",
+    "reason",
+    "media_kind",
+    "media_state",
+    "ms",
+    "failure",
+    "fallback",
+    "after_first_frame",
+    "button",
+    "mode",
+    "stream_index",
+    "cell_index",
+    "diagnostic_seq",
+)
+_LAST_CARD_MEDIA_TRANSIENT_KEYS = (
+    "ms",
+    "failure",
+    "fallback",
+    "after_first_frame",
+    "stream_index",
+    "cell_index",
+    "diagnostic_seq",
+)
+
+
+def _merge_last_card_event(current, event):
+    """Keep last_card lifecycle state and media stage separate across card.* events."""
+    current = current if isinstance(current, dict) else {}
+    kind = event.get("type")
+    cid = event.get("id")
+    same_id = isinstance(cid, str) and bool(cid) and current.get("id") == cid
+    payload = {k: v for k, v in event.items() if k not in {"time", "seq", "camera"}}
+    if kind == "card.shown":
+        card = dict(payload)
+        card["state"] = "showing"
+        card["visible"] = True
+        return card
+    if kind == "card.updated":
+        card = {"category": current["category"]} if same_id and isinstance(current.get("category"), str) else {}
+        card.update(payload)
+        card["state"] = "showing"
+        card["visible"] = True
+        return card
+    if kind == "card.media":
+        card = dict(current) if same_id else {}
+        card.pop("kind", None)
+        for key in _LAST_CARD_MEDIA_TRANSIENT_KEYS:
+            card.pop(key, None)
+        card["type"] = "card.media"
+        if "kind" in payload:
+            card["media_kind"] = payload["kind"]
+        if "state" in payload:
+            card["media_state"] = payload["state"]
+        for key, value in payload.items():
+            if key not in {"type", "kind", "state"}:
+                card[key] = value
+        lifecycle = current["state"] if same_id and current.get("state") in CARD_LIFECYCLE_STATES else "showing"
+        card["state"] = lifecycle
+        card["visible"] = lifecycle == "showing"
+        return card
+    if kind == "card.button":
+        card = dict(current) if same_id else {}
+        card.update(payload)
+        lifecycle = current["state"] if same_id and current.get("state") in CARD_LIFECYCLE_STATES else "showing"
+        card["state"] = lifecycle
+        card["visible"] = lifecycle == "showing"
+        return card
+    if kind == "card.ended":
+        card = (
+            {k: current[k] for k in ("category", "media_kind", "media_state") if k in current}
+            if same_id
+            else {}
+        )
+        card.update(payload)
+        card["state"] = "ended"
+        card["visible"] = False
+        return card
+    if kind == "card.skipped":
+        card = {"category": current["category"]} if same_id and isinstance(current.get("category"), str) else {}
+        card.update(payload)
+        card["state"] = "skipped"
+        card["visible"] = False
+        return card
+    return payload
+
+
+def _merge_last_card_status(previous, incoming, *, same_stream):
+    """Derive visible from /v1/status last_card and retain matching event-only metadata."""
+    if not isinstance(incoming, dict) or not incoming:
+        return incoming
+    merged = dict(incoming)
+    state = merged.get("state")
+    if isinstance(state, str) and state in CARD_LIFECYCLE_STATES:
+        merged["visible"] = state == "showing"
+    if (
+        same_stream
+        and isinstance(previous, dict)
+        and isinstance(merged.get("id"), str)
+        and merged["id"]
+        and previous.get("id") == merged["id"]
+        and previous.get("state") == merged.get("state")
+    ):
+        for key in _LAST_CARD_EVENT_ONLY_KEYS:
+            if key in previous and key not in merged:
+                merged[key] = previous[key]
+    return merged
 
 
 def shortcut_provider(data):
@@ -139,6 +248,7 @@ class Box(DataUpdateCoordinator):
         self._allowance_task = None
         self.camera_events = CameraEvents()
         self.camera_controls = camera_actions.CameraControls()
+        self.cameras = move_camera.Shown()
         self.camera_cards = OrderedDict()
         self.camera_prepare = None
         self.last_camera_test = None
@@ -197,6 +307,7 @@ class Box(DataUpdateCoordinator):
         # Monotonic status read ordering: a slower concurrent status fetch never regresses a newer one.
         self._status_seq = 0
         self._applied_status_seq = 0
+        self._last_card_seq = (None, 0)
         self.tv_apps = []
         self._tv_apps_at = 0.0
         self._tv_apps_task = None
@@ -280,14 +391,22 @@ class Box(DataUpdateCoordinator):
         options = self.entry.options or {}
         if (
             not isinstance(exc, adb_updater.AdbUpdateError)
-            or exc.code not in ("adb_auth_required", "adb_connect_failed")
+            or exc.code not in ("adb_auth_required", "adb_connect_failed", "adb_wireless_not_found")
             or not options.get("adb_update_enabled")
         ):
             return
         try:
-            reach = await adb_updater.probe_tcp(
-                self.entry.data["host"], int(options.get("adb_port") or 5555)
-            )
+            target = adb_updater.adb_target_from_entry(self.entry)
+            if target.mode == adb_updater.ADB_MODE_WIRELESS:
+                herald_port = int(self.entry.data.get("port") or const.PORT)
+                if target.tls_port is not None:
+                    reach = await adb_updater.probe_tcp(self.entry.data["host"], target.tls_port)
+                    if reach == "unreachable":
+                        reach = await adb_updater.probe_tcp(self.entry.data["host"], herald_port)
+                else:
+                    reach = await adb_updater.probe_tcp(self.entry.data["host"], herald_port)
+            else:
+                reach = await adb_updater.probe_tcp(self.entry.data["host"], target.port)
             if reach == "unreachable":
                 return
             ir.async_create_issue(
@@ -332,9 +451,17 @@ class Box(DataUpdateCoordinator):
         from . import adb_updater
 
         try:
-            key_path, _ = await adb_updater.ensure_adb_key(self.hass, options.get("adb_key_path") or None)
+            target = adb_updater.adb_target_from_options(self.entry.data["host"], options)
+            key_kwargs = {"require_pub": False} if target.mode == adb_updater.ADB_MODE_WIRELESS else {}
+            key_path, _ = await adb_updater.ensure_adb_key(
+                self.hass, options.get("adb_key_path") or None, **key_kwargs
+            )
             result = await adb_updater.restart_receiver_over_adb(
-                self.hass, self.entry.data["host"], int(options.get("adb_port") or 5555), key_path
+                self.hass,
+                target.host,
+                target.port,
+                key_path,
+                **adb_updater.wireless_kwargs(target),
             )
         except adb_updater.AdbUpdateError as exc:
             result = "failed"
@@ -370,6 +497,20 @@ class Box(DataUpdateCoordinator):
             self._check_shortcut(data)
             # Include manual probes and in-place TV upgrades with no license event.
             previous = self.data if isinstance(self.data, dict) else {}
+            same_stream = previous.get("stream") == data.get("stream")
+            if (
+                same_stream
+                and self._last_card_seq[0] is not None
+                and self._last_card_seq[0] == data.get("stream")
+                and type(data.get("event_seq")) is int
+                and data["event_seq"] < self._last_card_seq[1]
+                and "last_card" in previous
+            ):
+                data["last_card"] = previous["last_card"]
+            elif "last_card" in data:
+                data["last_card"] = _merge_last_card_status(
+                    previous.get("last_card"), data.get("last_card"), same_stream=same_stream
+                )
             changed = ("allowances_v1" in previous) != ("allowances_v1" in data) or (
                 previous.get("allowances_v1") != data.get("allowances_v1")
             )
@@ -939,6 +1080,8 @@ class Box(DataUpdateCoordinator):
                 self.health.events_at = time.monotonic()
                 if batch["stream"] != stream or batch["gap"] or batch["reset"]:
                     restarted = batch["stream"] != stream
+                    if restarted or batch["reset"]:
+                        self._last_card_seq = (None, 0)
                     offered = dict(self.camera_controls.active) if restarted else {}
                     fresh = await self._async_update_data()
                     # Before anything else changes: when this fails, the next poll finds the restart again.
@@ -994,6 +1137,8 @@ class Box(DataUpdateCoordinator):
                                            event["type"] == "chip.button" and "generation" in event):
                             continue
                         await self.process_event(event, recovering=recovering)
+                        if event["type"].startswith("card.") and type(event.get("seq")) is int:
+                            self._last_card_seq = (stream, event["seq"])
                         cursor = event["seq"]
                     cursor = batch["seq"]
                 if recovering:
@@ -1056,6 +1201,8 @@ class Box(DataUpdateCoordinator):
         event.pop("button_receipt", None)
         session = event.pop("reply_session", None)
         event.pop("first_reply", None)
+        event.pop("phone", None)
+        event.pop("answered_by", None)
         event.pop("camera_control", None)
         event.pop("camera_offered_at", None)
         kind = event["type"]
@@ -1116,9 +1263,7 @@ class Box(DataUpdateCoordinator):
                     data["last_camera"] = event["camera"]
             elif "last_camera" not in data:
                 self.camera_events.record(event)
-            data["last_card"] = {
-                k: v for k, v in event.items() if k not in {"time", "seq", "camera"}
-            }
+            data["last_card"] = _merge_last_card_event(data.get("last_card"), event)
             if kind == "card.ended" and self.quick_controls:
                 self.quick_controls.on_card_ended(event.get("id"), event.get("reason"))
             if kind == "card.shown" and self.quick_controls:
