@@ -24,6 +24,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
@@ -36,6 +37,7 @@ import javax.net.ssl.SSLSocketFactory;
  */
 final class AwaySocket implements Closeable {
     static final int MOST = 64 * 1024;
+    static final long DEFAULT_WRITE_TIMEOUT_MS = 30_000L;
     private static final int HEAD = 16 * 1024, CONNECT_MS = 10_000, ANSWER_MS = 15_000;
     private static final int MORE = 0, TEXT = 1, CLOSE = 8, PING = 9, PONG = 10;
     private static final List<Cidr> LOOPBACK = List.of(Cidr.parse("127.0.0.0/8"), Cidr.parse("::1/128"));
@@ -57,14 +59,27 @@ final class AwaySocket implements Closeable {
     private final DataInputStream in;
     private final OutputStream out;
     private final Closeable socket;
+    private final int pingSeconds;
+    private final long writeTimeoutMs;
+    private final long frameTimeoutMs;
     private boolean asked;
+    private volatile boolean closed;
     private volatile int closeCode;
+    private volatile long writeStartedNanos;
+    private volatile long replyDeadlineNanos;
 
     /** A line that is open already. [socket] is what closes it. */
     AwaySocket(InputStream in, OutputStream out, Closeable socket) {
+        this(in, out, socket, 0, DEFAULT_WRITE_TIMEOUT_MS, ANSWER_MS);
+    }
+
+    private AwaySocket(InputStream in, OutputStream out, Closeable socket, int pingSeconds, long writeTimeoutMs, long frameTimeoutMs) {
         this.in = new DataInputStream(new BufferedInputStream(in));
         this.out = out;
         this.socket = socket;
+        this.pingSeconds = Math.max(0, pingSeconds);
+        this.writeTimeoutMs = Math.max(100L, writeTimeoutMs);
+        this.frameTimeoutMs = Math.max(100L, frameTimeoutMs);
     }
 
     /**
@@ -73,6 +88,14 @@ final class AwaySocket implements Closeable {
      * without an answer it gives the line up.
      */
     static AwaySocket open(String url, String authorization, int pingSeconds, SSLSocketFactory factory) throws IOException {
+        return open(url, authorization, pingSeconds, DEFAULT_WRITE_TIMEOUT_MS, factory);
+    }
+
+    static AwaySocket open(String url, String authorization, int pingSeconds, long writeTimeoutMs, SSLSocketFactory factory) throws IOException {
+        return open(url, authorization, pingSeconds, writeTimeoutMs, ANSWER_MS, factory);
+    }
+
+    static AwaySocket open(String url, String authorization, int pingSeconds, long writeTimeoutMs, long frameTimeoutMs, SSLSocketFactory factory) throws IOException {
         URI at = URI.create(url);
         if (!"wss".equalsIgnoreCase(at.getScheme()) || at.getHost() == null) {
             throw new IllegalArgumentException("not a wss address");
@@ -89,14 +112,14 @@ final class AwaySocket implements Closeable {
             tls.setSSLParameters(rules);
             tls.setSoTimeout(ANSWER_MS);
             tls.startHandshake();
-            AwaySocket line = new AwaySocket(tls.getInputStream(), tls.getOutputStream(), tls);
+            AwaySocket line = new AwaySocket(tls.getInputStream(), tls.getOutputStream(), tls, pingSeconds, writeTimeoutMs, frameTimeoutMs);
             String path = at.getRawPath() == null || at.getRawPath().isEmpty() ? "/" : at.getRawPath();
             line.shakeHands(at.getHost() + (port == 443 ? "" : ":" + port),
                     path + (at.getRawQuery() == null ? "" : "?" + at.getRawQuery()), authorization);
-            tls.setSoTimeout(pingSeconds * 1000);
+            tls.setSoTimeout(pollTimeoutMs(pingSeconds, writeTimeoutMs));
             return line;
         } catch (IOException | RuntimeException failure) {
-            try { raw.close(); } catch (IOException ignored) { }
+            try { raw.close(); } catch (IOException | RuntimeException ignored) { }
             throw failure;
         }
     }
@@ -106,6 +129,14 @@ final class AwaySocket implements Closeable {
      * testing). Public hosts and DNS names are always rejected.
      */
     static AwaySocket openPlain(String url, String authorization, int pingSeconds) throws IOException {
+        return openPlain(url, authorization, pingSeconds, DEFAULT_WRITE_TIMEOUT_MS);
+    }
+
+    static AwaySocket openPlain(String url, String authorization, int pingSeconds, long writeTimeoutMs) throws IOException {
+        return openPlain(url, authorization, pingSeconds, writeTimeoutMs, ANSWER_MS);
+    }
+
+    static AwaySocket openPlain(String url, String authorization, int pingSeconds, long writeTimeoutMs, long frameTimeoutMs) throws IOException {
         URI at = URI.create(url);
         if (!"ws".equalsIgnoreCase(at.getScheme()) || at.getHost() == null || !isLocalLiteral(at.getHost())) {
             throw new IllegalArgumentException("not a local ws address");
@@ -117,16 +148,22 @@ final class AwaySocket implements Closeable {
         Socket raw = connect(host, port);
         try {
             raw.setSoTimeout(ANSWER_MS);
-            AwaySocket line = new AwaySocket(raw.getInputStream(), raw.getOutputStream(), raw);
+            AwaySocket line = new AwaySocket(raw.getInputStream(), raw.getOutputStream(), raw, pingSeconds, writeTimeoutMs, frameTimeoutMs);
             String path = at.getRawPath() == null || at.getRawPath().isEmpty() ? "/" : at.getRawPath();
             line.shakeHands(at.getHost() + (port == 80 ? "" : ":" + port),
                     path + (at.getRawQuery() == null ? "" : "?" + at.getRawQuery()), authorization);
-            raw.setSoTimeout(pingSeconds * 1000);
+            raw.setSoTimeout(pollTimeoutMs(pingSeconds, writeTimeoutMs));
             return line;
         } catch (IOException | RuntimeException failure) {
-            try { raw.close(); } catch (IOException ignored) { }
+            try { raw.close(); } catch (IOException | RuntimeException ignored) { }
             throw failure;
         }
+    }
+
+    private static int pollTimeoutMs(int pingSeconds, long writeTimeoutMs) {
+        long pingMs = Math.max(100L, pingSeconds * 1000L);
+        long halfWrite = Math.max(100L, Math.min(5_000L, writeTimeoutMs / 2));
+        return (int) Math.min(pingMs, halfWrite);
     }
 
     static boolean isLocalLiteral(String rawHost) {
@@ -228,26 +265,26 @@ final class AwaySocket implements Closeable {
     String read() throws IOException {
         ByteArrayOutputStream text = null;
         while (true) {
-            int first = next(), second = in.readUnsignedByte();
+            int first = next(), second = rest(1)[0] & 255;
             int kind = first & 0x0f;
             boolean last = (first & 0x80) != 0, control = kind >= CLOSE;
             if ((first & 0x70) != 0 || (second & 0x80) != 0) throw broken(1002, "frame");
             long size = second & 0x7f;
             if (size == 126) {
-                size = in.readUnsignedShort();
+                size = ByteBuffer.wrap(rest(2)).getShort() & 0xffff;
                 if (size < 126) throw broken(1002, "length");
             } else if (size == 127) {
-                size = in.readLong();
+                size = ByteBuffer.wrap(rest(8)).getLong();
                 if (size >= 0 && size < 65536) throw broken(1002, "length");
             }
             if (control && (!last || size > 125)) throw broken(1002, "control frame");
             if (size < 0 || size + (text == null ? 0 : text.size()) > MOST) throw broken(1009, "too long");
-            byte[] body = new byte[(int) size];
-            in.readFully(body);
+            byte[] body = rest((int) size);
             switch (kind) {
                 case PING: frame(PONG, body); continue;
                 case PONG: continue;
                 case CLOSE:
+                    replyDeadlineNanos = 0L;
                     if (body.length == 1) throw broken(1002, "close frame");
                     closeCode = body.length == 0 ? 1005 : (body[0] & 255) << 8 | body[1] & 255;
                     try {
@@ -267,6 +304,7 @@ final class AwaySocket implements Closeable {
             }
             text.write(body);
             if (!last) continue;
+            replyDeadlineNanos = 0L;
             try {
                 return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(text.toByteArray())).toString();
             } catch (CharacterCodingException bad) {
@@ -284,45 +322,139 @@ final class AwaySocket implements Closeable {
         frame(TEXT, body);
     }
 
+    /** Test-only accessor for verifying TLS/plain frameTimeoutMs configuration without a 15 s sleep. */
+    long frameTimeoutMsForTest() { return frameTimeoutMs; }
+
+    /** Elapsed milliseconds of an in-progress write, or 0 if no write is currently executing. */
+    long writeAgeMs() {
+        long s = writeStartedNanos;
+        return s == 0L ? 0L : Math.max(0L, (System.nanoTime() - s) / 1_000_000L);
+    }
+
+    /** D5: sets a bounded deadline for the peer to reply (e.g. after sending `off`), cleared on next frame. */
+    void expectReplyWithin(long ms) {
+        if (ms <= 0) return;
+        long deadline = System.nanoTime() + Math.max(100L, ms) * 1_000_000L;
+        if (replyDeadlineNanos == 0L || deadline < replyDeadlineNanos) {
+            replyDeadlineNanos = deadline;
+        }
+    }
+
     /**
      * Closes the underlying TCP socket immediately without sending a CLOSE frame or waiting for an
-     * active writer. Safe from onDestroy, the main thread, or when the peer has stopped reading.
+     * active writer. Safe from onDestroy, the main thread (catches NetworkOnMainThreadException from
+     * SSLSocket.close on older Android), or when the peer has stopped reading.
      */
     void closeImmediate() {
-        try { socket.close(); } catch (IOException ignored) { }
+        closed = true;
+        try { socket.close(); } catch (IOException | RuntimeException ignored) { }
     }
 
     @Override public void close() {
+        closed = true;
         if (writeLock.tryLock()) {
             try {
+                writeStartedNanos = System.nanoTime();
                 writeLocked(buildFrame(CLOSE, new byte[]{1000 >> 8, (byte) 1000}));
             } catch (IOException | RuntimeException gone) { /* Nobody left or main thread. */ }
             finally {
+                writeStartedNanos = 0L;
                 writeLock.unlock();
             }
         }
-        try { socket.close(); } catch (IOException ignored) { }
+        try { socket.close(); } catch (IOException | RuntimeException ignored) { }
+    }
+
+    /** F2: enforces writeTimeoutMs even when the peer keeps sending frames or trickling bytes. */
+    private void checkWriteStall() throws SocketTimeoutException {
+        long wStart = writeStartedNanos;
+        if (wStart != 0L && (System.nanoTime() - wStart) >= writeTimeoutMs * 1_000_000L) {
+            closeImmediate();
+            throw new SocketTimeoutException("write stalled");
+        }
+    }
+
+    /**
+     * E3: reads the remainder of a frame after its first byte. The short poll timeout wakes the
+     * reader to enforce close, write-stall, and reply ("off") deadlines immediately, while a
+     * mid-frame network pause may last up to frameTimeoutMs (15 s) without a byte.
+     */
+    private byte[] rest(int size) throws IOException {
+        byte[] body = new byte[size];
+        long sinceNanos = System.nanoTime();
+        for (int at = 0; at < size; ) {
+            if (closed) throw new EOFException("closed");
+            checkWriteStall();
+            try {
+                int got = in.read(body, at, size - at);
+                if (got < 0) throw new EOFException("line ended");
+                at += got;
+                sinceNanos = System.nanoTime();
+            } catch (SocketTimeoutException pause) {
+                if (closed) throw new EOFException("closed");
+                checkWriteStall();
+                long nowNanos = System.nanoTime();
+                long rDeadline = replyDeadlineNanos;
+                if (rDeadline != 0L && nowNanos >= rDeadline) {
+                    closeImmediate();
+                    throw new SocketTimeoutException("reply timeout");
+                }
+                if (nowNanos - sinceNanos >= frameTimeoutMs * 1_000_000L) {
+                    closeImmediate();
+                    throw pause;
+                }
+            }
+        }
+        return body;
     }
 
     /** The first byte of a frame. Only here may the line be silent, so a time-out never falls into a frame. */
     private int next() throws IOException {
+        long lastActivityNanos = System.nanoTime();
         while (true) {
+            if (closed) throw new EOFException("closed");
+            checkWriteStall();
             try {
                 int b = in.read();
                 if (b < 0) throw new EOFException("line ended");
                 asked = false;
                 return b;
             } catch (SocketTimeoutException silent) {
+                if (closed) throw new EOFException("closed");
+                checkWriteStall();
+                long nowNanos = System.nanoTime();
+                // D5: hard-close when an expected reply (e.g. off_done) did not arrive in time.
+                long rDeadline = replyDeadlineNanos;
+                if (rDeadline != 0L && nowNanos >= rDeadline) {
+                    closeImmediate();
+                    throw new SocketTimeoutException("reply timeout");
+                }
+                long pingNanos = pingSeconds * 1_000_000_000L;
+                if (pingSeconds > 0 && (nowNanos - lastActivityNanos) < pingNanos) {
+                    continue;
+                }
                 if (asked) throw new SocketTimeoutException("no answer to a ping");
+                if (!writeLock.tryLock()) {
+                    // D5: never hang the reader on a stalled writer while attempting to ping.
+                    closeImmediate();
+                    throw new SocketTimeoutException("write stalled");
+                }
                 asked = true;
-                frame(PING, new byte[0]);
+                try {
+                    writeStartedNanos = System.nanoTime();
+                    writeLocked(buildFrame(PING, new byte[0]));
+                    lastActivityNanos = System.nanoTime();
+                } finally {
+                    writeStartedNanos = 0L;
+                    writeLock.unlock();
+                }
             }
         }
     }
 
     private IOException broken(int code, String what) {
-        try { frame(CLOSE, new byte[]{(byte) (code >> 8), (byte) code}); } catch (IOException gone) { /* Broken. */ }
-        try { socket.close(); } catch (IOException ignored) { }
+        try { frame(CLOSE, new byte[]{(byte) (code >> 8), (byte) code}); } catch (IOException | RuntimeException gone) { /* Broken. */ }
+        try { socket.close(); } catch (IOException | RuntimeException ignored) { }
         return new IOException(what);
     }
 
@@ -349,10 +481,21 @@ final class AwaySocket implements Closeable {
     }
 
     private void write(byte[] bytes) throws IOException {
-        writeLock.lock();
+        boolean mine = false;
+        try {
+            mine = writeLock.tryLock(writeTimeoutMs, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException stop) {
+            Thread.currentThread().interrupt();
+        }
+        if (!mine) {
+            closeImmediate();
+            throw new SocketTimeoutException("write stalled");
+        }
+        writeStartedNanos = System.nanoTime();
         try {
             writeLocked(bytes);
         } finally {
+            writeStartedNanos = 0L;
             writeLock.unlock();
         }
     }

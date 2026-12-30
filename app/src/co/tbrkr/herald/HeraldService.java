@@ -790,44 +790,16 @@ public class HeraldService extends Service implements Backend {
                 DecoderPolicy::codecSummary);
         diagnosticsProbeGate = new MediaDiagnostics.ProbeGate(mediaDiagnostics, SystemClock::elapsedRealtime);
         overlay = new Overlay(this, settings, events, chips, images);
-        pairingWindow.setOnChanged(overlay::changed);
+        pairingWindow.setOnChanged(() -> {
+            overlay.changed();
+            // A glow from away does not come up beside the pairing window. Offer it again now, not at the next minute.
+            if (!pairingVisible() && awayInbox != null) awayInbox.onScreenOn();
+        });
         api = new Api(this, auth, events, settings, this::rebind, id, Build.MODEL, VERSION, overlay.cards, chips, images, requestIds, entitlements);
-        File awayFile = new File(getFilesDir(), "away.json");
-        AwayInbox.Store awayStore = new AwayInbox.Store() {
-            @Override public String load() {
-                if (!awayFile.exists()) return null;
-                try {
-                    byte[] bytes = java.nio.file.Files.readAllBytes(awayFile.toPath());
-                    return new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
-                } catch (IOException | RuntimeException unreadable) {
-                    Log.w(TAG, "away: unreadable store put aside (" + unreadable.getClass().getSimpleName() + ")");
-                    putAside();
-                    return null;
-                }
-            }
-            @Override public void putAside() {
-                if (!awayFile.exists()) return;
-                File aside = new File(getFilesDir(), "away.json.corrupt");
-                aside.delete();
-                if (!awayFile.renameTo(aside)) awayFile.delete();
-            }
-            @Override public synchronized void save(String json) throws IOException {
-                File tmp = File.createTempFile("away-", ".tmp", getFilesDir());
-                try {
-                    try (java.io.FileOutputStream fos = new java.io.FileOutputStream(tmp)) {
-                        fos.write(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                        fos.getFD().sync();
-                    }
-                    if (!tmp.renameTo(awayFile)) {
-                        throw new IOException("away store rename failed");
-                    }
-                } finally {
-                    if (tmp.exists()) tmp.delete();
-                }
-            }
-        };
+        AwayInbox.Store awayStore = AwayInbox.fileStore(getFilesDir(), msg -> Log.w(TAG, msg));
         awayInbox = new AwayInbox(overlay.cards, auth, awayStore, () -> System.currentTimeMillis() / 1000L,
-                this::screenOn, settings::name, () -> AwayLink.serverFrom(settings.away()), AwayKeys::forServer,
+                () -> SystemClock.elapsedRealtime() / 1000L, this::screenOn, settings::name,
+                () -> AwayLink.serverFrom(settings.away()), AwayKeys::forServer,
                 msg -> Log.w(TAG, msg), true);
         awayLink = new AwayLink(awayInbox, settings::away, () -> System.currentTimeMillis() / 1000L, msg -> Log.i(TAG, msg));
         awayInbox.setSender(awayLink);
@@ -876,9 +848,9 @@ public class HeraldService extends Service implements Backend {
         ntfy.configure(settings.ntfyPrivate());
         ancs = new AncsBridge(this, new AncsProtocol(ancsHost, System::currentTimeMillis));
         ancs.configure(Boolean.TRUE.equals(settings.ancs().get("enabled")));
-        new Thread(this::listen, "herald-http").start();
         awayInbox.start();
         awayLink.start();
+        new Thread(this::listen, "herald-http").start();
     }
 
     @Override public void onTrimMemory(int level) {

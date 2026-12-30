@@ -561,6 +561,7 @@ final class AncsProtocolTest implements AncsProtocol.Host {
         check(SettingsModel.ancsStatus(named, rules, true).contains("choose this TV."), "blank Bluetooth name falls back cleanly");
         eq(null, AncsProtocol.cleanName(null), "null Bluetooth name");
         eq(null, AncsProtocol.cleanName(" \u00A0\u2000\u3000\t\n "), "Unicode-only whitespace Bluetooth name is blank");
+        // good-test: 2026-12-15 — saved device names must strip directional and control characters.
         eq("Living Room TV", AncsProtocol.cleanName("\u202ELiving\u0007 Room\u00A0TV\u2000"), "controls and bidi stripped");
         String withEmoji = "a".repeat(63) + "\uD83D\uDE00";
         String cleaned = AncsProtocol.cleanName(withEmoji);

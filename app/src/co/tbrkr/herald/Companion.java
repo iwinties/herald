@@ -152,7 +152,7 @@ final class Companion {
             return backend.ancsStatus();
         }
         if (AWAY.equals(path)) {
-            if (!client.role.canManage()) throw denied();
+            if (client.role != Auth.Role.MANAGER) throw denied();
             if (!post) throw method();
             Map<String, Object> doc = Api.body(req, in);
             allow(doc, "enabled");
@@ -162,13 +162,17 @@ final class Companion {
         }
         if (AWAY_PASS.equals(path)) {
             if (!post) throw method();
+            if (req.contentLength > AwaySeal.MAX_PASS_BODY_BYTES) throw new Api.Failure(400, "bad pass");
             Map<String, Object> doc = Api.body(req, in);
             allow(doc, "pass", "ticket");
             if (!(doc.get("pass") instanceof String) || !(doc.get("ticket") instanceof String)) {
                 throw CardSpec.bad("pass");
             }
+            String rawPass = (String) doc.get("pass");
+            String rawTicket = (String) doc.get("ticket");
+            if (!AwaySeal.passFrameFits(rawPass, rawTicket)) throw new Api.Failure(400, "bad pass");
             if (awayInbox == null) throw new Api.Failure(503, "no_connection");
-            long through = awayInbox.acceptPass((String) doc.get("pass"), (String) doc.get("ticket"));
+            long through = awayInbox.acceptPass(rawPass, rawTicket);
             return Json.fields("ok", true, "paid_through", through);
         }
         if (AWAY_LINK.equals(path)) {

@@ -511,6 +511,7 @@ test("scanNetwork discovers loopback mock SSDP + mDNS responders, enforces priva
 // 2. Loopback mock TV probes & all 6 TV_READINESS_STATES classifications
 // ---------------------------------------------------------------------------
 
+// good-test: 2026-12-18 — discovery must still work with the TV session and key servers.
 test("loopback mock TV servers exercise SSAP, key server, SSH banners, Herald cert pinning, and all 6 readiness states", async () => {
   // Generate runtime-only AES-128-CBC encrypted RSA PEM & self-signed HTTPS certs
   const rsaKp = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });

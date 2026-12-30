@@ -969,6 +969,7 @@ describe("homebrew_scripts", () => {
     const hook = path.join(dir, "boot");
     const log = path.join(runDir, "herald-receiver.log");
     const calls = path.join(dir, "calls");
+    const delays = path.join(dir, "delays");
     const readCalls = () => fs.readFileSync(calls, "utf8").trim().split("\n").filter(Boolean);
     const run = (action, env = {}) => promisify(execFile)(hook, action ? [action] : [], {
       env: { ...process.env, PATH: dir + ":" + process.env.PATH, ...env }, timeout: 24_000,
@@ -989,7 +990,19 @@ describe("homebrew_scripts", () => {
         'if [ "$(wc -l < "' + calls + '")" -lt "${READY_ON_CALL:-0}" ]; then exit 1; fi',
         'cat "' + dir + '/reply"',
       ].join("\n"), { mode: 0o755 });
+      // The fake bus is ready on a given attempt. Advance just its retry
+      // clock, recording the requested delays. The TLS server and the
+      // per-attempt timeouts still use real time.
       const shell = INITD_HERALD_RECEIVER_SCRIPT
+        .replace('const { performance } = require("perf_hooks");', [
+          'const clock = require("perf_hooks").performance;',
+          'let elapsed = 0;',
+          'const performance = { now: () => clock.now() + elapsed };',
+          'Atomics.wait = (_, index, value, ms) => {',
+          '  elapsed += ms;',
+          '  fs.appendFileSync(' + JSON.stringify(delays) + ', ms + "\\n");',
+          '};',
+        ].join("\n"))
         .replace(/^SERVICE_DIR=.*$/m, 'SERVICE_DIR="' + service + '"')
         .replace(/^HBC_RUNNER=.*$/m, 'HBC_RUNNER="' + wrapper + '"')
         .replace(/^RUNNER=.*$/m, 'RUNNER="' + dir + '/missing"')
@@ -1064,11 +1077,15 @@ describe("homebrew_scripts", () => {
       const before = readCalls().length;
       await assert.rejects(run("start"), { code: 1 });
       assert.equal(readCalls().length, before + 5, "denied activation is bounded");
+      assert.deepEqual(fs.readFileSync(delays, "utf8").trim().split("\n").map(Number),
+        [1000, 2000, 3000, 4000], "the retries back off");
+      fs.writeFileSync(delays, "");
       assert.doesNotMatch(fs.readFileSync(log, "utf8"), /test bus details/);
       respond(reply);
       const ready = readCalls().length + 4;
       await run("start", { READY_ON_CALL: String(ready) });
       assert.equal(readCalls().length, ready, "retry through three immediate bus failures");
+      assert.deepEqual(fs.readFileSync(delays, "utf8").trim().split("\n").map(Number), [1000, 2000, 3000]);
       assert.equal(fs.statSync(path.join(runDir, "luna.json")).mode & 0o777, 0o600);
       await new Promise(resolve => server.close(resolve));
       await assert.rejects(run("status"), { code: 3 });

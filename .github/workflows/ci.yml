@@ -53,17 +53,17 @@ jobs:
         run: tests/tools/adb_start.sh
       - name: Check that the build fits a small machine
         run: tests/tools/build_limits.sh
-      # The APK build and the Home Assistant tests are skipped when no file they can read differs
-      # from the newest green run on this branch. The script holds the rule and answers `run`
-      # whenever it cannot tell; without the script both always run.
-      - name: Check whether this push needs the APK build and the Home Assistant tests
+      # Compare with the latest green push once. The public export omits the
+      # selectors. A missing answer runs every corresponding suite present.
+      - name: Select APK, Home Assistant, Studio and LG checks
         id: suites
-        if: ${{ hashFiles('pro-worker/test/suites-needed.py') != '' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          answers=$(python3 pro-worker/test/suites-needed.py | grep -x -E '(apk|ha)=(run|skip)') || true
-          echo "$answers" | tee -a "$GITHUB_OUTPUT"
+          if [[ -f pro-worker/test/suites-needed.py && -f pro-worker/test/smoke-needed.py ]] &&
+             answers=$(python3 pro-worker/test/suites-needed.py); then
+            printf '%s\n' "$answers" | grep -x -E '(apk|ha|browser|lg)=(run|skip)' >> "$GITHUB_OUTPUT" || true
+          fi
       - name: Build APK and run JVM and packaging checks
         if: ${{ steps.suites.outputs.apk != 'skip' }}
         run: |
@@ -92,32 +92,66 @@ jobs:
           echo "$!" >"$RUNNER_TEMP/ha.pid"
       - name: Run Herald Worker and Studio tests
         if: ${{ hashFiles('pro-worker/test/worker.test.mjs') != '' }}
-        run: node --test pro-worker/test/*.test.mjs
+        run: node --test --test-concurrency=4 pro-worker/test/*.test.mjs
+      - name: Run Herald Anywhere server tests
+        if: ${{ hashFiles('anywhere-worker/test/helpers.mjs') != '' }}
+        run: |
+          node --test --test-concurrency=4 anywhere-worker/test/*.test.mjs
+          if [ -f anywhere-worker/test/whole.test.mjs ]; then HERALD_DOOR=handle node --test --test-concurrency=4 anywhere-worker/test/*.test.mjs; fi
+      - name: Run Herald staging shop tests
+        if: ${{ hashFiles('shop-staging/test/*.test.mjs') != '' }}
+        run: node --test --test-concurrency=4 shop-staging/test/*.test.mjs
       - name: Run shared fixture tests
         if: ${{ hashFiles('tests/fixtures/*.mjs') != '' }}
-        run: node --test tests/fixtures/*.mjs
+        run: node --test --test-concurrency=4 tests/fixtures/*.mjs
+      - name: Run Herald Anywhere stub relay tests
+        if: ${{ hashFiles('tests/away/*.test.mjs') != '' }}
+        run: node --test --test-concurrency=4 tests/away/*.test.mjs
+      - name: Run Herald Anywhere key and evidence checker tests
+        if: ${{ hashFiles('tests/away/check_keys_same.py') != '' && hashFiles('tests/away/check_evidence_test.py') != '' }}
+        run: |
+          python3 tests/away/check_keys_same.py
+          python3 tests/away/check_evidence_test.py
       - name: Run LG webOS receiver tests
         if: ${{ hashFiles('webos/receiver/tests/check_node12_compat.js') != '' }}
         run: |
           node webos/receiver/tests/check_node12_compat.js
           node webos/receiver/ui/build-look-engine.mjs
-          node --test webos/receiver/tests/*.test.js
+          node --test --test-concurrency=4 webos/receiver/tests/*.test.js
           rm -rf webos/receiver/ui/dist
       - name: Run LG installer tests
         run: bash webos/installer/build.sh
-      # The LG receiver's web cards and cameras, with local sites and cameras standing in for the real ones.
-      # A step of its own: the Studio browser suites below are skipped when only a receiver changed.
-      - name: Check LG web cards and cameras in a browser
-        if: ${{ hashFiles('webos/receiver/tests/verify_web_cards.py') != '' }}
+      - name: Prepare shared browser environment
+        id: browsers
         shell: bash
+        env:
+          LG: ${{ hashFiles('webos/receiver/tests/verify_web_cards.py') != '' && steps.suites.outputs.lg != 'skip' }}
+          STUDIO: ${{ hashFiles('pro-worker/test/*-smoke.py') != '' && steps.suites.outputs.browser != 'skip' }}
         run: |
+          if [[ $LG != true && $STUDIO != true ]]; then exit 0; fi
           export TMPDIR="$RUNNER_TEMP"
-          venv=$(mktemp -d)
-          trap 'rm -rf -- "$venv" webos/receiver/ui/dist' EXIT
+          venv=$(mktemp -d "$RUNNER_TEMP/herald-browser.XXXXXXXX")
+          trap 'rm -rf -- "$venv"' EXIT
           python3 -m venv "$venv"
           export PATH="$venv/bin:$PATH"
-          python -m pip install --only-binary=:all: playwright==1.66.0
-          python -m playwright install chromium
+          packages=(playwright==1.66.0)
+          engines=(chromium)
+          if [[ $STUDIO == true ]]; then
+            packages+=(Pillow==13.0.0 zxing-cpp==3.2.2)
+            engines+=(firefox webkit)
+          fi
+          python -m pip install --only-binary=:all: "${packages[@]}"
+          python -m playwright install "${engines[@]}"
+          printf 'venv=%s\nlg=%s\nstudio=%s\n' "$venv" "$LG" "$STUDIO" >> "$GITHUB_OUTPUT"
+          trap - EXIT
+      - name: Check LG web cards and cameras in a browser
+        if: steps.browsers.outputs.lg == 'true'
+        shell: bash
+        env:
+          VENV: ${{ steps.browsers.outputs.venv }}
+        run: |
+          export TMPDIR="$RUNNER_TEMP" PATH="$VENV/bin:$PATH"
+          trap 'rm -rf -- webos/receiver/ui/dist' EXIT
           node webos/receiver/ui/build-look-engine.mjs
           python webos/receiver/tests/verify_web_cards.py --jobs 3
           python webos/receiver/tests/verify_cameras.py
@@ -129,30 +163,22 @@ jobs:
             dotnet run -c Release --project tizen/receiver/tests/Herald.Receiver.Tests.csproj
           fi
           bash tizen/installer/build.sh
-      # The browser suites take longer than everything else together. They are skipped when no
-      # file they can read differs from the newest green run on this branch; the script holds
-      # the rule and answers `run` whenever it cannot tell.
-      - name: Check whether this push needs the Studio browser tests
-        id: scope
-        if: ${{ hashFiles('pro-worker/test/smoke-needed.py') != '' }}
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          answer=$(python3 pro-worker/test/smoke-needed.py | grep -x -E 'browser=(run|skip)' | tail -n 1) || true
-          echo "${answer:-browser=run}" | tee -a "$GITHUB_OUTPUT"
       - name: Run Studio browser tests
-        if: ${{ hashFiles('pro-worker/test/*-smoke.py') != '' && steps.scope.outputs.browser != 'skip' }}
+        if: steps.browsers.outputs.studio == 'true'
         shell: bash
+        env:
+          VENV: ${{ steps.browsers.outputs.venv }}
         run: |
-          export TMPDIR="$RUNNER_TEMP"
-          venv=$(mktemp -d)
-          trap 'rm -rf -- "$venv"' EXIT
-          python3 -m venv "$venv"
-          export PATH="$venv/bin:$PATH"
-          python -m pip install --only-binary=:all: playwright==1.66.0 Pillow==13.0.0 zxing-cpp==3.2.2
-          python -m playwright install chromium firefox webkit
-          # Four suites at a time: one at a time took 25 minutes.
+          export TMPDIR="$RUNNER_TEMP" PATH="$VENV/bin:$PATH"
           HERALD_SMOKE_JOBS=4 pro-worker/test/run-smoke.sh chromium firefox webkit
+      - name: Remove shared browser environment
+        if: always() && steps.browsers.outputs.venv != ''
+        shell: bash
+        env:
+          VENV: ${{ steps.browsers.outputs.venv }}
+        run: |
+          [[ $VENV == "$RUNNER_TEMP"/herald-browser.???????? && ${VENV%/*} == "$RUNNER_TEMP" ]]
+          rm -rf -- "$VENV"
       - name: Home Assistant results
         if: ${{ !cancelled() && steps.suites.outputs.ha != 'skip' }}
         run: |

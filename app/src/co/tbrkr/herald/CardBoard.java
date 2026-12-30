@@ -16,6 +16,9 @@ final class CardBoard {
 
     interface Away {
         boolean active(String cardId);
+        default boolean expired(String cardId, long showBefore, long wallNowSec) { return wallNowSec >= showBefore; }
+        /** A clock that never jumps, in ms. */
+        default long elapsedMs() { return 0; }
         void shown(String cardId);
         void ended(String cardId, String reason, String button);
     }
@@ -36,6 +39,8 @@ final class CardBoard {
         long turn;
         String state, reason;
         long spaceUntil, retryAt;
+        /** Monotonic ms until which an away card may hold its place without being on the screen. */
+        long revealUntil;
         /** Monotonic ms until which this card waits for the screen it asked for; 0 without a wake. */
         long wakeUntil;
         Style appearance;
@@ -92,6 +97,7 @@ final class CardBoard {
             spaceUntil = e.spaceUntil;
             retryAt = e.retryAt;
             wakeUntil = e.wakeUntil;
+            revealUntil = e.revealUntil;
             quietFallback = e.quietFallback;
             attached = e.attached;
             expanded = e.expanded;
@@ -510,6 +516,13 @@ final class CardBoard {
     synchronized void noSafeSlot(CardSpec spec) {
         Entry e = active.get(spec.id);
         if (e == null || e.spec != spec || !"showing".equals(e.state) || !needsSafePlacement(e)) return;
+        if (e.spec.showBefore > 0 && !e.attached) {
+            // The inbox keeps this card and offers it again within a minute. Cards from home go on meanwhile.
+            finish(e, "skipped", "no_safe_slot");
+            promote();
+            reconcileHud();
+            return;
+        }
         if (in("queued").size() >= 32) { finish(e, "skipped", "no_safe_slot"); return; }
         if (!e.attached) {
             if (e.spaceUntil == 0) e.spaceUntil = viewing.elapsed() + spec.waitSeconds * 1000L;
@@ -560,6 +573,7 @@ final class CardBoard {
             if (!"showing".equals(entry.state)) continue;
             appearance(entry);
             if ("night".equals(next) && !entry.spec.sticky()
+                    && (entry.spec.showBefore == 0 || entry.attached)
                     && entry.audioHoldUntil == 0 && entry.minimumDurationMs == 0)
                 entry.deadline = Math.min(entry.deadline, clock.getAsLong() + 6000L);
         }
@@ -730,7 +744,8 @@ final class CardBoard {
         return "showing";
     }
 
-    private static final long WAKE_WAIT_MS = 15_000, WAKE_AGAIN_MS = 10_000;
+    private static final long WAKE_WAIT_MS = 15_000, WAKE_AGAIN_MS = 10_000, REVEAL_WAIT_MS = 10_000;
+    private long awayElapsed() { return away == null ? 0 : away.elapsedMs(); }
     private long lastWake = Long.MIN_VALUE;
 
     /** One start serves every card that waits for the screen. A start that did nothing is repeated once. */
@@ -894,12 +909,15 @@ final class CardBoard {
                 if (e.retryAt > 0) e.reason = old.reason;
             }
             if ("showing".equals(state) && (waitForPlayer(e, old) || e.retryAt > viewing.elapsed()
-                    || (e.waitUntil > 0 || e.spaceUntil > 0) && visible.size() >= setting("max_visible"))) state = "queued";
+                    || (e.waitUntil > 0 || e.spaceUntil > 0 || layoutPreset != null && unseen(e))
+                    && visible.size() >= setting("max_visible"))) state = "queued";
             if ("showing".equals(state)) {
                 Object mode = e.spec.style.fields.get("stacking");
                 boolean urgent = layoutPreset != null && e.spec.immediate();
                 if (urgent || "queue".equals(mode) && e.spec.immediate()
                         && (e.spec.urgent || e.spec.deferred() || !"normal".equals(activeMode))) mode = "stack";
+                // It may find no safe place, and then the card it replaced would be gone for nothing.
+                if (layoutPreset != null && e.spec.showBefore > 0 && !e.attached && "replace".equals(mode)) mode = "queue";
                 for (Entry v : visible) {
                     if (!v.spec.category.equals(e.spec.category)) continue;
                     if (together(e, v)) { state = "queued"; break; }
@@ -938,6 +956,11 @@ final class CardBoard {
                         }
                         victims.add(weakest);
                     }
+                }
+                if ("showing".equals(state) && unseen(e) && glowOnly(e) && !glowFree(e, visible)) {
+                    // Nobody would see it, so nobody makes room for it. The inbox offers it again within a minute.
+                    victims.clear();
+                    state = "no_safe_slot";
                 }
             }
             if ("queued".equals(state) && groups(e) && e.spaceUntil == 0 && !e.attached) {
@@ -986,7 +1009,8 @@ final class CardBoard {
             }
             e.state = state;
             if ("showing".equals(state)) {
-                if (!e.spec.sticky() && e.waitUntil == 0 && e.spaceUntil == 0 && !e.attached) e.deadline = clock.getAsLong() + duration(e);
+                if (e.spec.showBefore > 0 && !e.attached) e.revealUntil = awayElapsed() + REVEAL_WAIT_MS;
+                if (!e.spec.sticky() && e.spec.showBefore == 0 && e.waitUntil == 0 && e.spaceUntil == 0 && !e.attached) e.deadline = clock.getAsLong() + duration(e);
                 if (update) {
                     e.position = old.position;
                     e.attached = old.attached;
@@ -1157,6 +1181,7 @@ final class CardBoard {
         String sound = (String) e.appearance.fields.get("sound");
         if (!sound.equals("none")) backend.playCardSound(sound, (int) e.appearance.fields.get("sound_volume"),
                 (String) e.appearance.fields.get("audio_focus"), spec.immediate());
+        if (spec.showBefore > 0) reconcileHud(); // Only now it can take the remote from the open HUD.
     }
 
     synchronized void failed(CardSpec spec) {
@@ -1280,8 +1305,26 @@ final class CardBoard {
         return newest == null ? null : newest.spec;
     }
 
+    /** A card from away that is not on the screen yet. It takes neither the remote nor a place from the cards there. */
+    private static boolean unseen(Entry e) { return e.spec.showBefore > 0 && !e.attached; }
+
+    private static boolean glowOnly(Entry e) { return "edge_glow".equals(e.appearance.fields.get("layout")); }
+
+    /** EdgeGlowOverlay draws one glow, the strongest and then the newest, and none beside the pairing window. */
+    private boolean glowFree(Entry e, List<Entry> others) {
+        if (backend.pairingVisible()) return false;
+        for (Entry v : others) {
+            Map<String,Object> look = v.appearance.fields;
+            if (!"none".equals(SurfaceStyle.edgeGlowMode((String)look.get("layout"), (String)look.get("edge_glow")))
+                    && (v.spec.rank() > e.spec.rank() || v.spec.rank() == e.spec.rank() && v.order > e.order)) return false;
+        }
+        return true;
+    }
+
     private static boolean usable(Entry entry) {
-        return entry != null && (entry.shared == null || !entry.shared.busy())
+        // A glow has no window, so nobody can press its buttons.
+        return entry != null && !unseen(entry) && !(entry.spec.showBefore > 0 && glowOnly(entry))
+                && (entry.shared == null || !entry.shared.busy())
                 && "showing".equals(entry.state) && !entry.spec.buttons.isEmpty()
                 && "auto".equals(entry.spec.style.fields.get("focus"));
     }
@@ -2129,13 +2172,19 @@ final class CardBoard {
 
     private boolean expiredHold(Entry e) {
         if (e.spec.showBefore > 0 && !e.attached) {
-            if (clock.getAsLong() / 1000L >= e.spec.showBefore) {
+            long wallNowSec = clock.getAsLong() / 1000L;
+            if (away != null ? away.expired(e.spec.id, e.spec.showBefore, wallNowSec) : wallNowSec >= e.spec.showBefore) {
                 finish(e, "skipped", "message_expired");
                 return true;
             }
             if ((away != null && !away.active(e.spec.id))
                     || (clients != null && !e.spec.owner.isEmpty() && !ownerActive(e.spec.owner))) {
                 finish(e, "skipped", "owner_removed");
+                return true;
+            }
+            // Another glow, or the pairing window, can keep it off the screen for hours. The inbox offers it again.
+            if ("showing".equals(e.state) && awayElapsed() >= e.revealUntil) {
+                finish(e, "skipped", "wait_expired");
                 return true;
             }
         }

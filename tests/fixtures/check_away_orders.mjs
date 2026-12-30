@@ -196,12 +196,14 @@ function walk(ref, { window = 1, most = 9, b = 0, breaks = 1, replays = 0, air =
   const L = { window, most, waiting: 20 }, first = newWorld(ref);
   first.phone.messages.push(ref.newMessage("A", 1, END, ["yes"]));
   if (b) first.phone.messages.push(ref.newMessage("B", b, END));
-  const from = new Map([[keyOf(first), null]]);
-  let layer = [first];
+  // Reuse the exact key computed when a state was discovered. Only a
+  // copy is mutated as we follow an edge, so it remains valid on dequeue.
+  const initial = keyOf(first);
+  const from = new Map([[initial, null]]);
+  let layer = [[first, initial]];
   while (layer.length) {
     const later = [];
-    for (const w of layer) {
-      const here = keyOf(w);
+    for (const [w, here] of layer) {
       for (const [name, act] of steps(w, ref, L, { breaks, replays, air, slow })) {
         const n = copy(w);
         act(n);
@@ -214,7 +216,7 @@ function walk(ref, { window = 1, most = 9, b = 0, breaks = 1, replays = 0, air =
           for (let at = from.get(key); at; at = from.get(at[0])) path.unshift(at[1]);
           return { bad, path, count: from.size };
         }
-        later.push(n);
+        later.push([n, key]);
       }
     }
     layer = later;

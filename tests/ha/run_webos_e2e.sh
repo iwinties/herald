@@ -52,7 +52,7 @@ fi
 
 chmod 644 "$tmp/ready.json"
 echo "E2E IMAGE $image"
-$DOCKER run --rm --network host --entrypoint python \
+$DOCKER run --rm --network host --memory 2g --cpus 2 --entrypoint python \
     -v "$repo:/fixture:ro" \
     -v "$tmp/ready.json:/run/herald-webos-ready.json:ro" \
     "$image" /fixture/tests/ha/webos_receiver_e2e.py /run/herald-webos-ready.json

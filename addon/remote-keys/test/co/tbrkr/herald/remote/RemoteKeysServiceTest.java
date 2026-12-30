@@ -426,6 +426,7 @@ public final class RemoteKeysServiceTest {
                         183, 0, 0, REMOTE, 0, KeyEvent.FLAG_CANCELED)), "canceled up consumed");
                 Handler.advance(600);
                 pump();
+                // good-test: 2026-12-17 — a cancelled press must not dispatch a learned shortcut.
                 eq(0, h[0].remoteKeyEventsForTest().size(), "canceled press must not emit");
                 eq(0, h[0].hudOpened, "canceled press must not open HUD");
             }

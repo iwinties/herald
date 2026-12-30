@@ -8,10 +8,23 @@ trap 'rm -rf -- "$tmp"' EXIT
 src=$tmp/src
 mkdir -p "$tmp/bin" "$src/tools" "$src/out" "$src/app/src/co/tbrkr/herald" "$src/tests"
 cp "$root/tools/emulator.sh" "$src/tools/"
+mkdir -p "$src/addon" "$src/docs" "$src/tools/node_modules" "$src/tools/.venv" "$src/unrelated"
+touch "$src/docs/WITHOUT_HOME_ASSISTANT.md" "$src/tools/Dockerfile" "$src/tools/deps.lock"
+touch "$src/addon/marker" "$src/tools/node_modules/large" "$src/tools/.venv/large" "$src/unrelated/large"
 cp -r "$root/tests/away" "$root/tests/fixtures" "$src/tests/"
 echo 'PUBLIC_KEY_B64 = "AAAA"' > "$src/app/src/co/tbrkr/herald/LicenseToken.java"
 cat > "$src/tools/build.sh" <<'STUB'
 #!/bin/sh
+set -eu
+base=$(dirname "$0")/..
+for input in app/src/co/tbrkr/herald/LicenseToken.java addon/marker tools/Dockerfile tools/deps.lock \
+    tests/fixtures/look_states.csv docs/WITHOUT_HOME_ASSISTANT.md; do
+    test -f "$base/$input"
+done
+for extra in tools/node_modules tools/.venv unrelated out; do
+    test ! -e "$base/$extra"
+done
+echo build >> "$FIXTURE/events"
 echo built >> "$FIXTURE/builds"
 out=$(dirname "$0")/../out
 mkdir -p "$out"
@@ -24,7 +37,13 @@ cat > "$tmp/bin/sudo" <<'STUB'
 shift 2                              # -n docker
 line="$*"
 case $line in
-    'network create'*|create*) echo fixture ;;
+    run*)
+        [[ $line == *'--memory 1g --cpus 1 '* && $line == *'--network none '* ]] || exit 1
+        echo ocr >> "$FIXTURE/events" ;;
+    create*)
+        [[ $line == *'--cpus 4 --memory 6g '* ]] || exit 1
+        echo create >> "$FIXTURE/events"; echo fixture ;;
+    'network create'*) echo fixture ;;
     cp*) echo "$line" >> "$FIXTURE/copies" ;;
     *' python3 - '*) cat > "$FIXTURE/program"; echo "${line##* - }" > "$FIXTURE/arguments" ;;
     *accel-check) echo 'KVM is usable' ;;
@@ -32,11 +51,29 @@ case $line in
     *' test -s '*) exit 1 ;;
 esac
 STUB
-printf '#!/bin/sh\necho "Mem: 30 1 1 1 1 30"\n' > "$tmp/bin/free"
-chmod +x "$tmp/bin/sudo" "$tmp/bin/free"
+cat > "$tmp/bin/free" <<'STUB'
+#!/bin/sh
+available=30
+case "${PRESSURE:-}" in
+    low) available=7 ;;
+    recover) [ -e "$FIXTURE/slept" ] || available=7 ;;
+    after) [ ! -s "$FIXTURE/builds" ] || available=7 ;;
+esac
+echo "memory $available" >> "$FIXTURE/events"
+echo "Mem: 30 1 1 1 1 $available"
+STUB
+cat > "$tmp/bin/sleep" <<'STUB'
+#!/bin/sh
+if [ "$1" = 30 ]; then
+    echo wait >> "$FIXTURE/slept"
+else
+    exec /bin/sleep "$@"
+fi
+STUB
+chmod +x "$tmp/bin/sudo" "$tmp/bin/free" "$tmp/bin/sleep"
 export FIXTURE=$tmp PATH="$tmp/bin:$PATH" TMPDIR=$tmp
 checks() {
-    rm -f "$tmp/builds" "$tmp/copies" "$tmp/arguments"
+    rm -f "$tmp/events" "$tmp/slept" "$tmp/builds" "$tmp/copies" "$tmp/arguments"
     touch "$tmp/builds"
     "$src/tools/emulator.sh" checks "$src/out/herald.apk" "$tmp/evidence.md" "$@" > "$tmp/log" 2>&1
 }
@@ -59,6 +96,20 @@ checks E32 || fail "E32: $(cat "$tmp/log")"
 
 checks E35 || fail "E35: $(cat "$tmp/log")"
 [[ -s $tmp/builds ]] || fail 'E35 alone built no Pro fixture'
+
+for scene in E32 E35; do
+    if PRESSURE=low checks "$scene"; then fail "$scene built on a busy host"; fi
+    [[ ! -s $tmp/builds && ! -e $tmp/arguments && $(wc -l < "$tmp/slept") == 20 ]] || fail 'busy launch'
+    PRESSURE=recover checks "$scene" || fail "recovery: $(cat "$tmp/log")"
+    [[ $(head -n 5 "$tmp/events") == $'memory 7\nmemory 30\nbuild\nmemory 30\ncreate' ]] || fail 'admission order'
+done
+if PRESSURE=after checks E32; then fail 'started an emulator after a build used available memory'; fi
+[[ -s $tmp/builds && ! -e $tmp/arguments && $(wc -l < "$tmp/slept") == 20 ]] || fail 'post-build pressure'
+! grep -q create "$tmp/events" || fail 'created a container before the second memory check'
+touch "$tmp/a.png" "$tmp/b.png"
+"$src/tools/emulator.sh" ocr-pair --layout 1920 1080
+"$src/tools/emulator.sh" ocr-pair "$tmp/a.png" "$tmp/b.png"
+[[ $(grep -c '^ocr$' "$tmp/events") == 2 ]] || fail 'missing OCR runs'
 
 for wrong in E99 E.. e28 '' 'E28 E04'; do
     rc=0; checks "$wrong" || rc=$?

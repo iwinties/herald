@@ -27,6 +27,7 @@ final class AwaySeal {
     static final int MOST = 1000;
     static final int WAITING = 20;
     static final int PLAIN_LIMIT = 2048;
+    static final int MAX_BODY_DEPTH = 8;
     static final long DAY = 24L * 3600L;
     static final long MAX_SAFE_INT = (1L << 53) - 1;
     static final int BLOCK = 256;
@@ -365,7 +366,26 @@ final class AwaySeal {
         return text.substring(0, end);
     }
 
+    /** Replaces any unpaired UTF-16 surrogate with U+FFFD so UTF-8 encoding is lossless and uniform. */
+    static String wholeText(String s) {
+        if (s == null) return null;
+        StringBuilder b = null;
+        int n = s.length();
+        for (int i = 0; i < n; i++) {
+            char c = s.charAt(i);
+            if (Character.isHighSurrogate(c) && i + 1 < n && Character.isLowSurrogate(s.charAt(i + 1))) {
+                i++;
+                continue;
+            }
+            if (!Character.isSurrogate(c)) continue;
+            if (b == null) b = new StringBuilder(s);
+            b.setCharAt(i, '\uFFFD');
+        }
+        return b == null ? s : b.toString();
+    }
+
     private static String quoteUtf8(String s) {
+        s = wholeText(s);
         StringBuilder b = new StringBuilder(s.length() + 2).append('"');
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
@@ -390,9 +410,29 @@ final class AwaySeal {
 
     // ---- Policy rules
 
+    /** True when value has at most [levels] nested JSON objects/lists (counting a container itself as 1). */
+    static boolean notDeeperThan(Object value, int levels) {
+        if (value instanceof Map) {
+            if (levels <= 0) return false;
+            for (Object v : ((Map<?, ?>) value).values()) {
+                if (!notDeeperThan(v, levels - 1)) return false;
+            }
+            return true;
+        }
+        if (value instanceof List) {
+            if (levels <= 0) return false;
+            for (Object v : (List<?>) value) {
+                if (!notDeeperThan(v, levels - 1)) return false;
+            }
+            return true;
+        }
+        return true;
+    }
+
     static boolean allowed(String method, String path, Map<String, Object> body) {
         return "POST".equals(method) && "/v1/companion/cards".equals(path)
-                && body != null && CARD_FIELDS.containsAll(body.keySet());
+                && body != null && CARD_FIELDS.containsAll(body.keySet())
+                && notDeeperThan(body, MAX_BODY_DEPTH);
     }
 
     static boolean isFinal(String state) {
@@ -419,6 +459,11 @@ final class AwaySeal {
 
     // ---- Pass and ticket validation
 
+    static final int MAX_PASS_CHARS = 1024;
+    static final int MAX_TICKET_CHARS = 4096;
+    static final int MAX_PASS_BODY_BYTES = 8192;
+    static final int MAX_PASS_FRAME_BYTES = 8192;
+
     static boolean passCounts(Plan stored, Plan next, long now) {
         if (next == null || next.end <= now) return false;
         if (stored == null) return true;
@@ -426,8 +471,15 @@ final class AwaySeal {
         return next.end > stored.end;
     }
 
+    static boolean passFrameFits(String rawPass, String rawTicket) {
+        if (rawPass == null || rawTicket == null) return false;
+        if (rawPass.length() > MAX_PASS_CHARS || rawTicket.length() > MAX_TICKET_CHARS) return false;
+        String frame = Json.stringify(Json.fields("t", "pass", "pass", rawPass, "ticket", rawTicket));
+        return frame.getBytes(StandardCharsets.UTF_8).length <= MAX_PASS_FRAME_BYTES;
+    }
+
     static PassClaims parsePass(String raw) {
-        if (raw == null || !raw.startsWith("HRAP1.") || raw.length() > 4096) return null;
+        if (raw == null || !raw.startsWith("HRAP1.") || raw.length() > MAX_PASS_CHARS) return null;
         int second = raw.indexOf('.', 6);
         if (second <= 6 || raw.indexOf('.', second + 1) >= 0) return null;
         String payloadPart = raw.substring(6, second);
@@ -466,7 +518,7 @@ final class AwaySeal {
     }
 
     static boolean validTicket(String raw) {
-        if (raw == null || !raw.startsWith("HRAH1.") || raw.length() > 4096) return false;
+        if (raw == null || !raw.startsWith("HRAH1.") || raw.length() > MAX_TICKET_CHARS) return false;
         String body = raw.substring(6);
         if (body.isEmpty() || body.indexOf('.') >= 0) return false;
         try {

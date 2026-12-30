@@ -4106,6 +4106,7 @@ public final class PureTest {
         int settingsRevision = f.settings.revision();
         long freeChips = f.settings.chipVisualRevision();
         tier.setPlayPro(true);
+        // good-test: 2026-12-13 — a tier change must refresh chips even when their rows stay the same.
         check(freeChips != f.settings.chipVisualRevision(), "refresh unchanged chip rows on activation");
         eq(settingsRevision, f.settings.revision(), "activation does not rewrite settings");
         eq(125, f.settings.resolve("general", null).fields.get("title_text_scale"), "saved Look active again");
@@ -4118,6 +4119,7 @@ public final class PureTest {
         pass("typography: downgrade preserves stored designs, Free rendering, reset and reactivation");
     }
 
+    // good-test: 2026-12-05 — visual settings and the available actions must agree on the new Looks.
     static void visualFields() throws IOException {
         Settings s = new Fake().settings;
         String[][] values = {{"layout","card text strip pill edge_glow"}, {"corner","none small medium large pill"},
@@ -4360,6 +4362,7 @@ public final class PureTest {
                         eq("quick_control", roBoot.rows().get(0).get("variant"), "variant migrated in memory");
                         eq("spotlight_custom", roBoot.rows().get(0).get("look"), "look migrated in memory");
                         check(!roBoot.discardedStored(), "save failure not misclassified as corruption");
+                        // good-test: 2026-12-13 — a privileged build could write through a read-only settings file.
                         eq(originalJson, new String(Files.readAllBytes(roChipFile.toPath()), StandardCharsets.UTF_8),
                                 "original chips.json preserved intact on disk when migration save fails");
                         migPersisted.persistMigration();
@@ -4676,6 +4679,7 @@ public final class PureTest {
         eq(0, saves[0], "no load writes");
         eq(1L, seq, "only explicit change emitted");
         eq(seq, f.events.latest(), "accepted load silent");
+        // good-test: 2026-12-06 — a missing chip Look in saved settings must be rejected.
         try {
             new Settings("TV", "{\"schema\":2,\"revision\":1,\"display\":{\"chip_look\":\"missing\"}}", count, f.events);
             throw new AssertionError("invalid schema 2 loaded");

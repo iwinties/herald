@@ -2553,6 +2553,7 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
     }
   });
 
+  // good-test: 2026-12-18 — the installer must handle requests across the full setup flow.
   test("WebWizardServer full 4-step HTTP API, CSRF 403, 405, 400 sha256, 409 lock conflict, 413 cap, zero secret echo", async () => {
     const wizardDataDir = path.join(tmpRoot, "wizard-data");
     const workflow = buildTestWorkflow(wizardDataDir);

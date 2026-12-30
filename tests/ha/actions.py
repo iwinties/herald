@@ -161,6 +161,7 @@ async def exercise(hass, a, b, root):
     from custom_components.herald.quick_controls import BUILTIN_LOOK_LABELS
     import voluptuous as vol
 
+    # good-test: 2026-12-05 — action descriptions and icons must match the registered services.
     services = yaml.safe_load((Path(__file__).parents[2] / "custom_components/herald/services.yaml").read_text())
     _SERVICES_SCHEMA(services)
     icons = json.loads((Path(__file__).parents[2] / "custom_components/herald/icons.json").read_text())
@@ -2439,6 +2440,7 @@ async def exercise(hass, a, b, root):
     res = (await action(hass, "restore_settings", device_id=y.device_id, snapshot=alpha_snap["id"]))[y.device_id]
     assert not res["ok"] and res["error"] == "Update the TV app to use colors with alpha", res
     assert len(b.seen("PUT", "settings")) == puts and b.settings["display"]["tint_color"] == "#000000"
+    # good-test: 2026-12-13 — palette support must preserve settings on older TVs.
     assert (await action(hass, "restore_settings", device_id=y.device_id, snapshot=solid_snap["id"]))[y.device_id]["ok"]
     b.flags["style_v5"] = True
     await y.async_refresh()

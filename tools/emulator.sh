@@ -88,7 +88,7 @@ case "$cmd" in
     ocr-pair)
         if [[ $# == 4 && $2 == --layout ]]; then
             [[ $3 =~ ^[1-9][0-9]*$ && $4 =~ ^[1-9][0-9]*$ ]] || usage
-            d run --rm --pull=never -i --network none "$image" python3 -c "$reader_py
+            d run --rm --memory 1g --cpus 1 --pull=never -i --network none "$image" python3 -c "$reader_py
 import sys
 body, boxes = layout(int(sys.argv[1]), int(sys.argv[2]))
 print('body', *body)
@@ -101,7 +101,7 @@ for number, box in enumerate(boxes, start=1):
         [[ -f $before && -f $frame ]] || usage
         # One offline extraction: no AVD, bridge or KVM; only the two frames are mounted.
         # --log-driver=none: the code goes to the caller's stdout only, never to a daemon log copy.
-        d run --rm --pull=never --network none --log-driver=none -v "$before:/frames/before.png:ro" -v "$frame:/frames/code.png:ro" \
+        d run --rm --memory 1g --cpus 1 --pull=never --network none --log-driver=none -v "$before:/frames/before.png:ro" -v "$frame:/frames/code.png:ro" \
             "$image" python3 -c "$reader_py
 import sys
 from PIL import Image
@@ -195,13 +195,18 @@ if [[ $cmd == checks ]]; then
 fi
 pro=
 if [[ $cmd == checks ]] && { ((${#scenes[@]} == 0)) || [[ " ${scenes[*]-} " == *' E32 '* ]] || [[ " ${scenes[*]-} " == *' E35 '* ]]; }; then
-    # E32's disposable Pro fixture (PLAN-20261215-remote-keys-addon T07): a temporary copy of this tree whose only
+    # The signed fixture build is itself a heavy job. Recheck again before startup.
+    quiet
+    # E32 and E35's disposable Pro fixture (PLAN-20261215-remote-keys-addon T07): a temporary copy of this tree whose only
     # change is LicenseToken's public key, replaced by an ephemeral P-256 key that signs one test license. The copy
     # builds with tools/build.sh, so it is release-signed like out/: it updates the installed Herald and keeps the
     # add-on's signature match. Nothing in the repository accepts a test license. Key, token and copy stay in $tmp.
     pro=$tmp/pro
     mkdir -p "$pro/src"
-    tar -C "$root" --exclude=./out --exclude=./.git --exclude=./.ai -cf - . | tar -C "$pro/src" -xf -
+    # Android compilation, offline Java tests and the cold build-image context.
+    tar -C "$root" --exclude=node_modules --exclude=.venv --exclude=__pycache__ \
+        --exclude=.gradle --exclude=.cache -cf - app addon tools tests/fixtures docs/WITHOUT_HOME_ASSISTANT.md \
+        | tar -C "$pro/src" -xf -
     openssl ecparam -name prime256v1 -genkey -noout -out "$pro/key.pem"
     spki=$(openssl ec -in "$pro/key.pem" -pubout -outform DER 2>/dev/null | base64 -w0)
     python3 - "$pro/src/app/src/co/tbrkr/herald/LicenseToken.java" "$spki" <<'PY'
@@ -474,8 +479,12 @@ def wait_info():
             except ReadingError as error:
                 if not str(error).startswith(("curl exited", "openssl exited")):
                     raise
-            except (OSError, http.client.HTTPException, subprocess.TimeoutExpired):
-                pass
+                refused = str(error) == "curl exited 7"
+            except (OSError, http.client.HTTPException, subprocess.TimeoutExpired) as error:
+                refused = isinstance(error, ConnectionRefusedError)
+            if refused:
+                # adb can drop the forward right after a boot: then nothing listens on our side, although Herald runs.
+                command(adb + ["forward", "tcp:7979", "tcp:7979"])
             time.sleep(0.25)
     finally:
         signal.alarm(0)
@@ -3952,6 +3961,27 @@ def away():
     bridge_thread = threading.Thread(target=accept_bridge, daemon=True)
     bridge_thread.start()
     edge_client_id = None
+    mgr_token = None
+    mgr_client_id = None
+
+    def call_as(token, path, method="GET", body=None, timeout=8):
+        require(cert_sha256 is not None, "certificate mismatch")
+        conn = http.client.HTTPSConnection("127.0.0.1", 7979, timeout=timeout,
+                                           context=ssl._create_unverified_context())
+        try:
+            conn.connect()
+            require(hashlib.sha256(conn.sock.getpeercert(binary_form=True)).hexdigest() == cert_sha256,
+                    "certificate mismatch")
+            headers = {}
+            if token:
+                headers["Authorization"] = f"Bearer {token}"
+            if body is not None:
+                headers["Content-Type"] = "application/json"
+            conn.request(method, "/v1/" + path, json.dumps(body) if body is not None else None, headers)
+            reply = conn.getresponse()
+            return reply.status, json.loads(reply.read())
+        finally:
+            conn.close()
 
     def stub(path, method="GET", body=None):
         conn = http.client.HTTPConnection(address, relay_port, timeout=10)
@@ -3996,8 +4026,18 @@ def away():
         pass_str = f"HRAP1.{b64url(pass_payload)}.{b64url(bytes([0x30] * 64))}"
         ticket_str = f"HRAH1.{b64url(bytes([0x5a] * 48))}"
         request("companion/away/pass", "POST", {"pass": pass_str, "ticket": ticket_str})
-        on_res = request("companion/away", "POST", {"enabled": True})
-        require(on_res.get("state") == "on", f"expected away on, got {on_res}")
+        # POST /v1/companion/away requires role Manager itself (Admin gets 403).
+        admin_code, _ = call("companion/away", "POST", {"enabled": True})
+        require(admin_code == 403, f"expected 403 for Admin on companion/away, got {admin_code}")
+        invite = request("clients/invite", "POST", {"role": "manager", "client": "E35 Manager"})
+        redeemed = call_as(None, "pair/redeem", "POST", {"client": "E35 Manager", "secret": invite["invite"]})
+        require(redeemed[0] == 200 and redeemed[1].get("role") == "manager", f"E35 manager redeem failed: {redeemed}")
+        mgr_token = redeemed[1]["token"]
+        clients_list = request("companion/clients").get("clients", [])
+        mgr_row = next((c for c in clients_list if c.get("name") == "E35 Manager"), None)
+        mgr_client_id = mgr_row["id"] if mgr_row else None
+        on_code, on_res = call_as(mgr_token, "companion/away", "POST", {"enabled": True})
+        require(on_code == 200 and on_res.get("state") == "on", f"expected away on, got {on_code} {on_res}")
         wait_for(lambda: stub("/_stub/status").get("tv_online") is True, 15, "TV did not connect to stub relay")
 
         step = "link_create"
@@ -4128,11 +4168,14 @@ def away():
         except Exception:
             pass
         try:
-            call("companion/away", "POST", {"enabled": False})
+            if mgr_token:
+                call_as(mgr_token, "companion/away", "POST", {"enabled": False})
             call("settings", "PUT", {"away": {"server": "https://anywhere.tbrkr.co"}})
             call("cards/clear", "POST", {"all": True})
             if edge_client_id:
                 call(f"companion/clients/{edge_client_id}", "DELETE")
+            if mgr_client_id:
+                call(f"companion/clients/{mgr_client_id}", "DELETE")
         except Exception:
             pass
         bridge_stop.set()

@@ -49,6 +49,7 @@ final class AwayLink implements AwayInbox.Sender {
     private final Consumer<String> log;
     private final int pingSeconds;
     private final long linkTimeoutMs;
+    private final long writeTimeoutMs;
     private final SecureRandom random = new SecureRandom();
 
     // Leaf lock guarding thread lifecycle and wakeEpoch (never calls inbox/board/Settings/Auth/socket I/O).
@@ -56,10 +57,13 @@ final class AwayLink implements AwayInbox.Sender {
     private Thread thread;
     private long wakeEpoch;
     private long serverChangeEpoch;
+    private long passChangeEpoch;
     private volatile boolean linkActive;
     private volatile boolean closed;
     private volatile AwaySocket activeSocket;
+    private volatile AwaySocket deliberatelyClosedSocket;
     private volatile String connectedServer;
+    private volatile long lastRetrySleepMs = -1L;
 
     // Serializes POST /v1/companion/away/link (lock order: linkGate -> saveLock -> board).
     private final Object linkGate = new Object();
@@ -70,11 +74,16 @@ final class AwayLink implements AwayInbox.Sender {
     private boolean linkDisconnected;
 
     AwayLink(AwayInbox inbox, Supplier<Map<String, Object>> awaySettings, LongSupplier clock, Consumer<String> log) {
-        this(inbox, awaySettings, null, clock, log, DEFAULT_PING_SECONDS, DEFAULT_LINK_TIMEOUT_MS);
+        this(inbox, awaySettings, null, clock, log, DEFAULT_PING_SECONDS, DEFAULT_LINK_TIMEOUT_MS, AwaySocket.DEFAULT_WRITE_TIMEOUT_MS);
     }
 
     AwayLink(AwayInbox inbox, Supplier<Map<String, Object>> awaySettings, SSLSocketFactory tlsFactory,
              LongSupplier clock, Consumer<String> log, int pingSeconds, long linkTimeoutMs) {
+        this(inbox, awaySettings, tlsFactory, clock, log, pingSeconds, linkTimeoutMs, AwaySocket.DEFAULT_WRITE_TIMEOUT_MS);
+    }
+
+    AwayLink(AwayInbox inbox, Supplier<Map<String, Object>> awaySettings, SSLSocketFactory tlsFactory,
+             LongSupplier clock, Consumer<String> log, int pingSeconds, long linkTimeoutMs, long writeTimeoutMs) {
         this.inbox = inbox;
         this.awaySettings = awaySettings;
         this.injectedTlsFactory = tlsFactory;
@@ -82,7 +91,24 @@ final class AwayLink implements AwayInbox.Sender {
         this.log = log == null ? msg -> {} : log;
         this.pingSeconds = Math.max(1, pingSeconds);
         this.linkTimeoutMs = Math.max(200L, linkTimeoutMs);
+        this.writeTimeoutMs = Math.max(200L, writeTimeoutMs);
         inbox.setSettingsHandler(this::handleSettingsChangedOnWorker);
+    }
+
+    /** Test-only check: verifies no SSLSocketFactory/trust store was resolved while dormant. */
+    boolean hasTlsFactoryLoadedForTest() {
+        return injectedTlsFactory != null || resolvedTlsFactory != null;
+    }
+
+    /** Test-only: elapsed milliseconds of the active socket's in-progress write, or 0 if idle. */
+    long activeWriteAgeMsForTest() {
+        AwaySocket s = activeSocket;
+        return s == null ? 0L : s.writeAgeMs();
+    }
+
+    /** Test-only: delay (ms) of the most recent retry sleep entered, or -1 if none yet. */
+    long lastRetrySleepMsForTest() {
+        return lastRetrySleepMs;
     }
 
     private SSLSocketFactory tlsFactory() {
@@ -177,6 +203,19 @@ final class AwayLink implements AwayInbox.Sender {
         wakeLink();
     }
 
+    @Override public void askAgain() {
+        AwaySocket s = activeSocket;
+        if (s != null) s.closeImmediate();
+    }
+
+    @Override public void onPassAccepted() {
+        synchronized (stateLock) {
+            passChangeEpoch++;
+            wakeEpoch++;
+            stateLock.notifyAll();
+        }
+    }
+
     @Override public void wakeLink() {
         if (closed) return;
         AwayInbox.BoxSnapshot snap = inbox.boxSnapshot();
@@ -190,9 +229,12 @@ final class AwayLink implements AwayInbox.Sender {
             stateLock.notifyAll();
         }
         synchronized (linkGate) { linkGate.notifyAll(); }
-        if (shouldClose) {
-            AwaySocket s = activeSocket;
-            if (s != null) s.closeImmediate();
+        AwaySocket s = activeSocket;
+        long stallMs = Math.min(250L, writeTimeoutMs);
+        if (s != null && (shouldClose || (snap.pendingOff && s.writeAgeMs() >= stallMs))) {
+            // D5: break a stalled socket immediately when turning off while a writer is blocked.
+            if (shouldClose) deliberatelyClosedSocket = s;
+            s.closeImmediate();
         }
     }
 
@@ -200,6 +242,10 @@ final class AwayLink implements AwayInbox.Sender {
         AwaySocket s = activeSocket;
         if (s == null) return false;
         try {
+            if ("{\"t\":\"off\"}".equals(frameJson)) {
+                // D5: if peer stops reading after accepting `off`, hard-close after writeTimeoutMs.
+                s.expectReplyWithin(writeTimeoutMs);
+            }
             s.send(frameJson);
             return true;
         } catch (IOException | RuntimeException failed) {
@@ -266,6 +312,7 @@ final class AwayLink implements AwayInbox.Sender {
             boolean ok;
             synchronized (linkGate) {
                 while (!linkedReceived && !linkDisconnected && !closed) {
+                    if (!"on".equals(inbox.state())) break;
                     long left = deadlineMs - System.currentTimeMillis();
                     if (left <= 0) break;
                     try { linkGate.wait(Math.min(left, 200)); }
@@ -277,10 +324,16 @@ final class AwayLink implements AwayInbox.Sender {
                 ok = linkedReceived;
             }
             if (!ok) {
-                inbox.abortNewLink(prep.linkId);
+                inbox.abortNewLink(prep.linkId, prep.box);
                 throw new Api.Failure(503, "no_connection");
             }
-            inbox.commitNewLink(ownerId, prep);
+            try {
+                inbox.commitNewLink(ownerId, prep);
+            } catch (RuntimeException failed) {
+                // D4: if saving the new link fails, immediately take it back on the server in this run.
+                inbox.abortNewLink(prep.linkId);
+                throw failed;
+            }
             return Json.fields(
                     "ok", true,
                     "relay", currentServer(),
@@ -348,9 +401,11 @@ final class AwayLink implements AwayInbox.Sender {
             while (!closed) {
                 long epoch;
                 long srvEpoch;
+                long passEpoch;
                 synchronized (stateLock) {
                     epoch = wakeEpoch;
                     srvEpoch = serverChangeEpoch;
+                    passEpoch = passChangeEpoch;
                 }
                 AwayInbox.BoxSnapshot snap = null;
                 try {
@@ -366,7 +421,7 @@ final class AwayLink implements AwayInbox.Sender {
                         }
                         return;
                     }
-                    if (snap.pendingOff && snap.box == null && !snap.createStarted) {
+                    if (snap.pendingOff && snap.box == null && (!snap.createStarted || snap.offPassExpired)) {
                         inbox.onOffDone();
                         continue;
                     }
@@ -383,8 +438,8 @@ final class AwayLink implements AwayInbox.Sender {
                                 continue;
                             }
                             if (!inbox.dailyCheckDue(now)) {
-                                long waitMs = snap.nextDailyCheckSec > now
-                                        ? Math.min(DAY_MS, Math.max(1000L, (snap.nextDailyCheckSec - now) * 1000L))
+                                long waitMs = (snap.nextDailyCheckSec > now && snap.nextDailyCheckSec - now <= AwaySeal.DAY)
+                                        ? Math.max(1000L, (snap.nextDailyCheckSec - now) * 1000L)
                                         : DAY_MS;
                                 sleepUntilWake(waitMs, epoch);
                                 continue;
@@ -410,6 +465,8 @@ final class AwayLink implements AwayInbox.Sender {
                             continue;
                         }
                         if (!inbox.markCreateStarted(server)) {
+                            AwayInbox.BoxSnapshot afterMark = inbox.boxSnapshot();
+                            if (!afterMark.enabled && !afterMark.pendingOff) continue;
                             sleepForRetry(backoffMs(attempt++, 0, random.nextDouble()), srvEpoch);
                             continue;
                         }
@@ -439,7 +496,7 @@ final class AwayLink implements AwayInbox.Sender {
                         log.accept("away: create http " + res.status);
                         if (res.status == 401) {
                             if (!snap.pendingOff) inbox.setUnavailable("no_connection");
-                            sleepForRetry(HOUR_MS, srvEpoch);
+                            sleepForRetry(HOUR_MS, srvEpoch, passEpoch);
                         } else if (res.status == 429) {
                             if (!snap.pendingOff) inbox.setUnavailable("too_many_tvs".equals(res.error) ? "too_many_tvs" : "no_connection");
                             sleepForRetry(res.retryAfter > 0 ? capRetryMs(res.retryAfter)
@@ -462,13 +519,13 @@ final class AwayLink implements AwayInbox.Sender {
                     AwaySocket sock;
                     try {
                         sock = wsUrl.startsWith("wss://")
-                                ? AwaySocket.open(wsUrl, authHeader, pingSeconds, tlsFactory())
-                                : AwaySocket.openPlain(wsUrl, authHeader, pingSeconds);
+                                ? AwaySocket.open(wsUrl, authHeader, pingSeconds, writeTimeoutMs, tlsFactory())
+                                : AwaySocket.openPlain(wsUrl, authHeader, pingSeconds, writeTimeoutMs);
                     } catch (AwaySocket.Refused refused) {
                         log.accept("away: socket refused http " + refused.status);
                         if (refused.status == 401) {
                             if (!snap.pendingOff) inbox.setUnavailable("no_connection");
-                            sleepForRetry(HOUR_MS, srvEpoch);
+                            sleepForRetry(HOUR_MS, srvEpoch, passEpoch);
                         } else if (refused.status == 404) {
                             if (snap.pendingOff) {
                                 inbox.onOffDone();
@@ -498,6 +555,7 @@ final class AwayLink implements AwayInbox.Sender {
                     }
 
                     long retryAfterMs = -1;
+                    boolean retryFrame = false;
                     boolean cleanDone = false;
                     boolean healthy = false;
                     long connectedAtNanos = System.nanoTime();
@@ -538,9 +596,11 @@ final class AwayLink implements AwayInbox.Sender {
                                         }
                                         break;
                                     case "retry":
-                                        long secs = num(frame, "after");
-                                        retryAfterMs = capRetryMs(secs);
-                                        if (secs > 0 && !snap.pendingOff) inbox.setUnavailable("no_connection");
+                                        // D2: missing, non-numeric, non-whole, or <= 0 `after` falls back to normal backoff (never 0).
+                                        retryFrame = true;
+                                        long secs = positiveWhole(frame.get("after"));
+                                        if (secs > 0) retryAfterMs = capRetryMs(secs);
+                                        if (!snap.pendingOff) inbox.setUnavailable("no_connection");
                                         break;
                                     case "linked":
                                         String linkedId = str(frame, "link");
@@ -573,15 +633,20 @@ final class AwayLink implements AwayInbox.Sender {
                             } catch (RuntimeException frameErr) {
                                 log.accept("away: frame error " + frameErr.getClass().getSimpleName());
                             }
-                            if (retryAfterMs >= 0 || cleanDone) break;
+                            if (retryFrame || cleanDone) break;
                         }
-                        if (!cleanDone && retryAfterMs < 0 && sock.closeCode() != 0) {
+                        if (!cleanDone && !retryFrame && sock.closeCode() != 0) {
                             log.accept("away: closed code " + sock.closeCode());
                         }
                     } catch (IOException io) {
-                        if (!closed) log.accept("away: line error " + io.getClass().getSimpleName());
+                        if (deliberatelyClosedSocket == sock) {
+                            cleanDone = true;
+                        } else if (!closed) {
+                            log.accept("away: line error " + io.getClass().getSimpleName());
+                        }
                     } finally {
                         activeSocket = null;
+                        if (deliberatelyClosedSocket == sock) deliberatelyClosedSocket = null;
                         connectedServer = null;
                         inbox.onDisconnected();
                         notifyLinkDisconnected();
@@ -593,9 +658,9 @@ final class AwayLink implements AwayInbox.Sender {
                     }
 
                     if (closed) return;
-                    if (retryAfterMs >= 0) {
-                        if (retryAfterMs > 0) sleepForRetry(retryAfterMs, srvEpoch);
-                    } else if (!cleanDone) {
+                    if (retryAfterMs > 0) {
+                        sleepForRetry(retryAfterMs, srvEpoch);
+                    } else if (retryFrame || !cleanDone) {
                         AwayInbox.BoxSnapshot after = inbox.boxSnapshot();
                         if ((after.enabled && (!after.planEnded || inbox.dailyCheckDue(clock.getAsLong()))) || after.pendingOff) {
                             sleepForRetry(backoffMs(attempt++, 0, random.nextDouble()), srvEpoch);
@@ -633,25 +698,33 @@ final class AwayLink implements AwayInbox.Sender {
     }
 
     /**
-     * B7: sleeps until the retry/backoff deadline, ignoring spurious wake-ups (settings, passes, phones).
-     * Breaks early only on close(), an actual away.server change, or turning the service fully off.
+     * B7 / K7: sleeps until the retry/backoff deadline, ignoring spurious wake-ups.
+     * Breaks early on close(), an away.server change, turning fully off, or (for 401 waits only)
+     * accepting a newer pass.
      */
     private void sleepForRetry(long delayMs, long expectedServerEpoch) {
+        sleepForRetry(delayMs, expectedServerEpoch, -1L);
+    }
+
+    private void sleepForRetry(long delayMs, long expectedServerEpoch, long expectedPassEpoch) {
         if (delayMs <= 0 || closed) return;
         long capped = Math.min(DAY_MS, delayMs);
+        lastRetrySleepMs = capped;
         long deadlineNanos = System.nanoTime() + capped * 1_000_000L;
         while (!closed) {
             long remNanos = deadlineNanos - System.nanoTime();
             if (remNanos <= 0) return;
             long waitMs = Math.max(1L, (remNanos + 999_999L) / 1_000_000L);
             synchronized (stateLock) {
-                if (closed || serverChangeEpoch != expectedServerEpoch) return;
+                if (closed || serverChangeEpoch != expectedServerEpoch
+                        || (expectedPassEpoch >= 0L && passChangeEpoch != expectedPassEpoch)) return;
                 try { stateLock.wait(Math.min(waitMs, 60_000L)); }
                 catch (InterruptedException ignored) { }
-                if (closed || serverChangeEpoch != expectedServerEpoch) return;
+                if (closed || serverChangeEpoch != expectedServerEpoch
+                        || (expectedPassEpoch >= 0L && passChangeEpoch != expectedPassEpoch)) return;
             }
             AwayInbox.BoxSnapshot snap = inbox.boxSnapshot();
-            if (!snap.enabled && !snap.pendingOff) return;
+            if ((!snap.enabled && !snap.pendingOff) || (snap.pendingOff && snap.box == null && snap.offPassExpired)) return;
         }
     }
 
@@ -820,5 +893,17 @@ final class AwayLink implements AwayInbox.Sender {
     private static long num(Map<String, Object> m, String key) {
         Object v = m.get(key);
         return v instanceof Number ? ((Number) v).longValue() : -1L;
+    }
+
+    /** D2: parses a strictly positive whole number of seconds (returns 0 for missing, non-numeric, fractional, or <= 0). */
+    private static long positiveWhole(Object raw) {
+        if (!(raw instanceof Number)) return 0L;
+        if (raw instanceof Long || raw instanceof Integer || raw instanceof Short || raw instanceof Byte) {
+            long v = ((Number) raw).longValue();
+            return v > 0 ? v : 0L;
+        }
+        double d = ((Number) raw).doubleValue();
+        if (!Double.isFinite(d) || d <= 0.0 || Math.floor(d) != d) return 0L;
+        return d >= 86_400.0 ? 86_400L : (long) d;
     }
 }

@@ -309,6 +309,7 @@ final class TourTest {
         eq("running", started.get("state"), "fast running");
         eq(1, r.f.cards.showing().size(), "tour card showing");
         CardBoard.Entry entry = r.f.cards.showing().get(0);
+        // good-test: 2026-12-20 — camera tours must start muted.
         check(entry.spec.forceMute, "tour starts muted");
         eq(true, entry.spec.video.get("muted"), "video muted");
         eq("none", entry.appearance.fields.get("sound"), "sound none");
