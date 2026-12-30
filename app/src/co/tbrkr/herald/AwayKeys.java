@@ -29,10 +29,9 @@ final class AwayKeys {
     static final String STAGING_KEY_1_SPKI =
             "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaippMgV9nSmgSIancBkOYKA8zcF+1aXTz9lDvHZ8QCNEqUY9FdxO3cFioWj4ZaM4mZ5JOtxDKIrsParHkV5uTA==";
 
-    private static final List<PublicKey> PROD_KEYS = Collections.unmodifiableList(
-            List.of(parsePublicKey(PROD_KEY_1_SPKI), parsePublicKey(PROD_KEY_2_SPKI)));
-    private static final List<PublicKey> STAGING_KEYS = Collections.unmodifiableList(
-            List.of(parsePublicKey(STAGING_KEY_1_SPKI)));
+    private static final List<PublicKey> PROD_KEYS = List.of(
+            parsePublicKey(PROD_KEY_1_SPKI), parsePublicKey(PROD_KEY_2_SPKI));
+    private static final List<PublicKey> STAGING_KEYS = List.of(parsePublicKey(STAGING_KEY_1_SPKI));
 
     /** Trust policy for one server address: expected env and allowed signing keys. */
     static final class Trust {

@@ -210,17 +210,15 @@ public final class PlayBilling implements PlayStore, PurchasesUpdatedListener {
                     ? BillingClient.BillingResponseCode.ERROR
                     : r.getResponseCode();
             Log.i(TAG, "ack result=" + code);
-            boolean endNow = false;
             BillingClient toEnd = null;
             synchronized (PlayBilling.this) {
                 if (pendingAcks > 0) pendingAcks--;
                 if (pendingStop && pendingAcks == 0) {
-                    endNow = true;
                     toEnd = client;
                     client = null;
                 }
             }
-            if (endNow && toEnd != null) {
+            if (toEnd != null) {
                 toEnd.endConnection();
             }
         });
@@ -260,7 +258,6 @@ public final class PlayBilling implements PlayStore, PurchasesUpdatedListener {
             List<String> products = p.getProducts();
             if (products == null || !products.contains(PRODUCT_ID)) continue;
             int state = p.getPurchaseState();
-            if (state == Purchase.PurchaseState.UNSPECIFIED_STATE) continue;
             if (state != Purchase.PurchaseState.PURCHASED && state != Purchase.PurchaseState.PENDING) continue;
             String pt = p.getPurchaseToken();
             if (pt == null || pt.isEmpty()) continue;

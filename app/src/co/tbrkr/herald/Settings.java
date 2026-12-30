@@ -210,65 +210,40 @@ final class Settings {
         return "grid".equals(value) || "look".equals(value) || "radial".equals(value) || "paged".equals(value);
     }
 
+    /** The stored value of a per-position display map, or null. */
+    private Object atPosition(String field, String position) {
+        Object raw = hudDisplay().get(field);
+        return raw instanceof Map && position != null ? ((Map<?, ?>) raw).get(position) : null;
+    }
+
     synchronized String chipLayout(String position) {
-        Map<String, Object> d = hudDisplay();
-        Object raw = d.get("chip_layouts");
-        String resolved = (String) d.get("chip_layout");
-        if (raw instanceof Map && position != null) {
-            Object perPos = ((Map<?, ?>) raw).get(position);
-            if (perPos instanceof String) resolved = (String) perPos;
-        }
-        if (!entitlements.isPro() && isProChipLayout(resolved)) return "row";
-        return resolved;
+        Object own = atPosition("chip_layouts", position);
+        String resolved = own instanceof String ? (String) own : (String) hudDisplay().get("chip_layout");
+        return !entitlements.isPro() && isProChipLayout(resolved) ? "row" : resolved;
     }
 
     synchronized String chipDock(String position) {
-        Map<String, Object> d = hudDisplay();
-        Object raw = d.get("chip_docks");
-        if (raw instanceof Map && position != null) {
-            Object perPos = ((Map<?, ?>) raw).get(position);
-            if (perPos instanceof String) return (String) perPos;
-        }
-        return "none";
+        Object own = atPosition("chip_docks", position);
+        return own instanceof String ? (String) own : "none";
     }
 
     synchronized String chipDockTitle(String position) {
-        Map<String, Object> d = hudDisplay();
-        Object raw = d.get("chip_dock_titles");
-        if (raw instanceof Map && position != null) {
-            Object perPos = ((Map<?, ?>) raw).get(position);
-            if (perPos instanceof String && !((String) perPos).isEmpty()) return (String) perPos;
-        }
-        return null;
+        Object own = atPosition("chip_dock_titles", position);
+        return own instanceof String && !((String) own).isEmpty() ? (String) own : null;
     }
 
     synchronized boolean chipDockClock(String position) {
-        Map<String, Object> d = hudDisplay();
-        Object raw = d.get("chip_dock_clocks");
-        if (raw instanceof Map && position != null) {
-            return Boolean.TRUE.equals(((Map<?, ?>) raw).get(position));
-        }
-        return false;
+        return Boolean.TRUE.equals(atPosition("chip_dock_clocks", position));
     }
 
     synchronized String chipDockColor(String position) {
-        Map<String, Object> d = hudDisplay();
-        Object raw = d.get("chip_dock_colors");
-        if (raw instanceof Map && position != null) {
-            Object perPos = ((Map<?, ?>) raw).get(position);
-            if (perPos instanceof String) return (String) perPos;
-        }
-        return null;
+        Object own = atPosition("chip_dock_colors", position);
+        return own instanceof String ? (String) own : null;
     }
 
     synchronized Integer chipDockOpacity(String position) {
-        Map<String, Object> d = hudDisplay();
-        Object raw = d.get("chip_dock_opacities");
-        if (raw instanceof Map && position != null) {
-            Object perPos = ((Map<?, ?>) raw).get(position);
-            if (perPos instanceof Number) return ((Number) perPos).intValue();
-        }
-        return null;
+        Object own = atPosition("chip_dock_opacities", position);
+        return own instanceof Number ? ((Number) own).intValue() : null;
     }
 
     /** Whether the cards next to each other in a Quick Controls grid have one height, instead of columns that run on by themselves. */
@@ -278,13 +253,8 @@ final class Settings {
     }
 
     synchronized String chipDockTransition(String position) {
-        Map<String, Object> d = hudDisplay();
-        Object raw = d.get("chip_dock_transitions");
-        if (raw instanceof Map && position != null) {
-            Object perPos = ((Map<?, ?>) raw).get(position);
-            if (perPos instanceof String) return (String) perPos;
-        }
-        return null;
+        Object own = atPosition("chip_dock_transitions", position);
+        return own instanceof String ? (String) own : null;
     }
 
     synchronized Style resolve(String categoryId, Map<String, Object> requestStyle) {
@@ -591,7 +561,7 @@ final class Settings {
             newlyMigrated = captured;
         } else if (restoring) {
             Map<String, String> captured = new LinkedHashMap<>();
-            patch = migrateRenamedLooks(patch, Collections.emptySet(), captured);
+            patch = migrateRenamedLooks(patch, captured);
             newlyMigrated = captured;
         }
         Map<String, Look> looks = patch.containsKey("looks") ? replaceLooks(patch.get("looks")) : customLooks;
@@ -600,7 +570,7 @@ final class Settings {
             Object rawAliases = patch.get("look_aliases");
             if (rawAliases != null) {
                 Map<String, Object> aliasMap = object(rawAliases, "look_aliases");
-                if (replaceFull || restoring) nextAliases.clear();
+                if (replaceFull) nextAliases.clear();
                 for (Map.Entry<String, Object> entry : aliasMap.entrySet()) {
                     if (entry.getValue() instanceof String) {
                         nextAliases.put(entry.getKey(), (String) entry.getValue());
@@ -794,88 +764,57 @@ final class Settings {
         return Collections.unmodifiableMap(next);
     }
 
-    private static Map<String, Object> validatePositionMap(Map<String, Object> current, Object raw, String field, String allowedValues) {
-        Map<String, Object> patch = object(raw, field);
+    /** Applies a per-position patch; null, or a value {@code check} turns into null, clears that position. */
+    private static Map<String, Object> positionMap(Map<String, Object> current, Object raw, String field,
+            java.util.function.BiFunction<Object, String, Object> check) {
         Set<String> validPositions = new HashSet<>(Arrays.asList(ChipSpec.POSITIONS.split(" ")));
         Map<String, Object> next = new LinkedHashMap<>(current);
-        for (Map.Entry<String, Object> entry : patch.entrySet()) {
-            String pos = entry.getKey();
-            if (!validPositions.contains(pos)) throw new Invalid(field + "." + pos);
-            Object val = entry.getValue();
-            if (val == null) next.remove(pos);
-            else next.put(pos, choice(val, field + "." + pos, allowedValues));
+        for (Map.Entry<String, Object> entry : object(raw, field).entrySet()) {
+            String pos = entry.getKey(), path = field + "." + pos;
+            if (!validPositions.contains(pos)) throw new Invalid(path);
+            Object value = entry.getValue() == null ? null : check.apply(entry.getValue(), path);
+            if (value == null) next.remove(pos);
+            else next.put(pos, value);
         }
         return Collections.unmodifiableMap(next);
+    }
+
+    private static Map<String, Object> validatePositionMap(Map<String, Object> current, Object raw, String field, String allowedValues) {
+        return positionMap(current, raw, field, (val, path) -> choice(val, path, allowedValues));
     }
 
     private static Map<String, Object> validatePositionTitleMap(Map<String, Object> current, Object raw, String field) {
-        Map<String, Object> patch = object(raw, field);
-        Set<String> validPositions = new HashSet<>(Arrays.asList(ChipSpec.POSITIONS.split(" ")));
-        Map<String, Object> next = new LinkedHashMap<>(current);
-        for (Map.Entry<String, Object> entry : patch.entrySet()) {
-            String pos = entry.getKey();
-            if (!validPositions.contains(pos)) throw new Invalid(field + "." + pos);
-            Object val = entry.getValue();
-            if (val == null || "".equals(val)) next.remove(pos);
-            else if (!(val instanceof String)) throw new Invalid(field + "." + pos);
-            else {
-                String s = ((String) val).trim();
-                if (s.isEmpty()) next.remove(pos);
-                else if (s.codePointCount(0, s.length()) > 40
-                        || s.codePoints().anyMatch(ch -> Character.isISOControl(ch) || ch == 0x2028 || ch == 0x2029))
-                    throw new Invalid(field + "." + pos);
-                else next.put(pos, s);
-            }
-        }
-        return Collections.unmodifiableMap(next);
+        return positionMap(current, raw, field, (val, path) -> {
+            if (!(val instanceof String)) throw new Invalid(path);
+            String s = ((String) val).trim();
+            if (s.codePointCount(0, s.length()) > 40
+                    || s.codePoints().anyMatch(ch -> Character.isISOControl(ch) || ch == 0x2028 || ch == 0x2029))
+                throw new Invalid(path);
+            return s.isEmpty() ? null : s;
+        });
     }
 
     private static Map<String, Object> validatePositionBoolMap(Map<String, Object> current, Object raw, String field) {
-        Map<String, Object> patch = object(raw, field);
-        Set<String> validPositions = new HashSet<>(Arrays.asList(ChipSpec.POSITIONS.split(" ")));
-        Map<String, Object> next = new LinkedHashMap<>(current);
-        for (Map.Entry<String, Object> entry : patch.entrySet()) {
-            String pos = entry.getKey();
-            if (!validPositions.contains(pos)) throw new Invalid(field + "." + pos);
-            Object val = entry.getValue();
-            if (val == null) next.remove(pos);
-            else if (!(val instanceof Boolean)) throw new Invalid(field + "." + pos);
-            else next.put(pos, val);
-        }
-        return Collections.unmodifiableMap(next);
+        return positionMap(current, raw, field, (val, path) -> {
+            if (!(val instanceof Boolean)) throw new Invalid(path);
+            return val;
+        });
     }
 
     private static Map<String, Object> validatePositionColorMap(Map<String, Object> current, Object raw, String field) {
-        Map<String, Object> patch = object(raw, field);
-        Set<String> validPositions = new HashSet<>(Arrays.asList(ChipSpec.POSITIONS.split(" ")));
-        Map<String, Object> next = new LinkedHashMap<>(current);
-        for (Map.Entry<String, Object> entry : patch.entrySet()) {
-            String pos = entry.getKey();
-            if (!validPositions.contains(pos)) throw new Invalid(field + "." + pos);
-            Object val = entry.getValue();
-            if (val == null || "".equals(val)) next.remove(pos);
-            else if (!Style.validColor(val)) throw new Invalid(field + "." + pos);
-            else next.put(pos, ((String) val).toUpperCase(java.util.Locale.ROOT));
-        }
-        return Collections.unmodifiableMap(next);
+        return positionMap(current, raw, field, (val, path) -> {
+            if ("".equals(val)) return null;
+            if (!Style.validColor(val)) throw new Invalid(path);
+            return ((String) val).toUpperCase(java.util.Locale.ROOT);
+        });
     }
 
     private static Map<String, Object> validatePositionOpacityMap(Map<String, Object> current, Object raw, String field) {
-        Map<String, Object> patch = object(raw, field);
-        Set<String> validPositions = new HashSet<>(Arrays.asList(ChipSpec.POSITIONS.split(" ")));
-        Map<String, Object> next = new LinkedHashMap<>(current);
-        for (Map.Entry<String, Object> entry : patch.entrySet()) {
-            String pos = entry.getKey();
-            if (!validPositions.contains(pos)) throw new Invalid(field + "." + pos);
-            Object val = entry.getValue();
-            if (val == null) next.remove(pos);
-            else {
-                int op = integer(val, field + "." + pos, 0, 100);
-                if (op % 5 != 0) throw new Invalid(field + "." + pos);
-                next.put(pos, op);
-            }
-        }
-        return Collections.unmodifiableMap(next);
+        return positionMap(current, raw, field, (val, path) -> {
+            int op = integer(val, path, 0, 100);
+            if (op % 5 != 0) throw new Invalid(path);
+            return op;
+        });
     }
 
     private List<Map<String,Object>> validateTopics(Object value, Map<String,Object> rootPatch) {
@@ -971,7 +910,7 @@ final class Settings {
 
     private Map<String, Object> migrateCollidingLooks(Map<String, Object> doc, boolean restoring, Map<String, String> captured) {
         Object rawLooks = doc.get("looks");
-        if (!(rawLooks instanceof List)) return restoring ? migrateRenamedLooks(doc, Collections.emptySet(), captured) : doc;
+        if (!(rawLooks instanceof List)) return restoring ? migrateRenamedLooks(doc, captured) : doc;
         List<?> list = (List<?>) rawLooks;
         Set<String> customIds = new HashSet<>();
         Set<String> taken = new HashSet<>(Look.BUILTIN_IDS);
@@ -1017,8 +956,8 @@ final class Settings {
         return applyLookRenames(doc, nextLooks, renamed, restoring);
     }
 
-    private Map<String, Object> migrateRenamedLooks(Map<String, Object> doc, Set<String> customIds, Map<String, String> captured) {
-        if (customIds.contains("quickbars") || !referencesLook(doc, "quickbars")) return doc;
+    private Map<String, Object> migrateRenamedLooks(Map<String, Object> doc, Map<String, String> captured) {
+        if (!referencesLook(doc, "quickbars")) return doc;
         Map<String, String> renamed = new LinkedHashMap<>();
         renamed.put("quickbars", "quick-controls");
         captured.putAll(renamed);
@@ -1132,11 +1071,7 @@ final class Settings {
         Category updated = (existing == null ? Category.base(id) : existing).merge(effectivePatch, "category", true);
         if (!hasLook(updated.look)) throw new Invalid("category.look");
         if (!entitlements.isPro()) {
-            if (Entitlements.isProBuiltinLook(updated.look)
-                    && (existing == null || !updated.look.equals(existing.look))) {
-                entitlements.requirePro("the " + updated.look + " look");
-            }
-            entitlements.enforceStyle(existing == null ? null : existing.overrides, updated.overrides, "advanced visual effects");
+            enforceProCategory(existing, updated);
         }
         Map<String, Category> next = new LinkedHashMap<>(categories);
         next.put(id, updated);
@@ -1153,6 +1088,13 @@ final class Settings {
         apply(Json.fields("categories", rows(next)), false);
     }
 
+    private void enforceProCategory(Category prev, Category next) {
+        if (Entitlements.isProBuiltinLook(next.look) && (prev == null || !next.look.equals(prev.look))) {
+            entitlements.requirePro("the " + next.look + " look");
+        }
+        entitlements.enforceStyle(prev == null ? null : prev.overrides, next.overrides, "advanced visual effects");
+    }
+
     private void enforceProSettings(Map<String, Object> patch, Map<String, Object> next,
             Map<String, Category> entries, Map<String, Look> looks) {
         if (patch.containsKey("looks")) {
@@ -1163,23 +1105,19 @@ final class Settings {
         }
         if (patch.containsKey("categories")) {
             for (Category c : entries.values()) {
-                Category prev = categories.get(c.id);
-                if (Entitlements.isProBuiltinLook(c.look) && (prev == null || !c.look.equals(prev.look))) {
-                    entitlements.requirePro("the " + c.look + " look");
-                }
-                entitlements.enforceStyle(prev == null ? null : prev.overrides, c.overrides, "advanced visual effects");
+                enforceProCategory(categories.get(c.id), c);
             }
         }
         if (patch.get("ntfy") instanceof Map && ((Map<?, ?>) patch.get("ntfy")).containsKey("topics")) {
             Map<String, String> prevTopicLooks = new LinkedHashMap<>();
             for (Map<String, Object> prevTopic : topics(object(groups.get("ntfy"), "ntfy"))) {
-                if (prevTopic.get("topic") instanceof String && prevTopic.get("look") instanceof String) {
+                if (prevTopic.get("look") instanceof String) {
                     prevTopicLooks.put((String) prevTopic.get("topic"), (String) prevTopic.get("look"));
                 }
             }
             for (Map<String, Object> topic : topics(object(next.get("ntfy"), "ntfy"))) {
                 String look = (String) topic.get("look");
-                String prevLook = topic.get("topic") instanceof String ? prevTopicLooks.get(topic.get("topic")) : null;
+                String prevLook = prevTopicLooks.get(topic.get("topic"));
                 if (Entitlements.isProBuiltinLook(look) && !look.equals(prevLook)) {
                     entitlements.requirePro("the " + look + " look");
                 }
@@ -1217,8 +1155,11 @@ final class Settings {
                 Map<?, ?> curMap = curDisp.get("chip_dock_titles") instanceof Map ? (Map<?, ?>) curDisp.get("chip_dock_titles") : Collections.emptyMap();
                 for (Map.Entry<?, ?> e : ((Map<?, ?>) dp.get("chip_dock_titles")).entrySet()) {
                     Object v = e.getValue();
-                    if (v instanceof String && !((String) v).trim().isEmpty() && !v.equals(curMap.get(e.getKey()))) {
-                        entitlements.requirePro("Quick Controls panel styling");
+                    if (v instanceof String) {
+                        String norm = ((String) v).trim();
+                        if (!norm.isEmpty() && !norm.equals(curMap.get(e.getKey()))) {
+                            entitlements.requirePro("Quick Controls panel styling");
+                        }
                     }
                 }
             }
@@ -1234,8 +1175,11 @@ final class Settings {
                 Map<?, ?> curMap = curDisp.get("chip_dock_colors") instanceof Map ? (Map<?, ?>) curDisp.get("chip_dock_colors") : Collections.emptyMap();
                 for (Map.Entry<?, ?> e : ((Map<?, ?>) dp.get("chip_dock_colors")).entrySet()) {
                     Object v = e.getValue();
-                    if (v instanceof String && !((String) v).isEmpty() && !v.equals(curMap.get(e.getKey()))) {
-                        entitlements.requirePro("Quick Controls panel styling");
+                    if (v instanceof String && !((String) v).isEmpty()) {
+                        String norm = ((String) v).toUpperCase(java.util.Locale.ROOT);
+                        if (!norm.equals(curMap.get(e.getKey()))) {
+                            entitlements.requirePro("Quick Controls panel styling");
+                        }
                     }
                 }
             }
@@ -1243,8 +1187,11 @@ final class Settings {
                 Map<?, ?> curMap = curDisp.get("chip_dock_opacities") instanceof Map ? (Map<?, ?>) curDisp.get("chip_dock_opacities") : Collections.emptyMap();
                 for (Map.Entry<?, ?> e : ((Map<?, ?>) dp.get("chip_dock_opacities")).entrySet()) {
                     Object v = e.getValue();
-                    if (v instanceof Number && !v.equals(curMap.get(e.getKey()))) {
-                        entitlements.requirePro("Quick Controls panel styling");
+                    if (v instanceof Number) {
+                        Object cur = curMap.get(e.getKey());
+                        if (!(cur instanceof Number) || ((Number) v).doubleValue() != ((Number) cur).doubleValue()) {
+                            entitlements.requirePro("Quick Controls panel styling");
+                        }
                     }
                 }
             }

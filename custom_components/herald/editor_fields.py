@@ -56,7 +56,7 @@ EFFECTS = {
 
 
 MOTIFS = {
-    "motif": ["none", "none fanfare porcelain index canopy whisper stereo odeon koi departures aperture bonbon extra_life cutout louver form_club thread sidecar proof lowlight bookmark selvedge mist terrazzo reserve cove sprint cobalt halftone fringe satsuma"],
+    "motif": ["none", "none fanfare porcelain index canopy whisper stereo odeon koi departures aperture bonbon extra_life cutout louver form_club thread sidecar proof lowlight bookmark selvedge mist terrazzo reserve cove sprint cobalt halftone fringe satsuma monument matcha signal_box postcard deep_sea lilac_press speedway rosewater nocturne ink_wash"],
     "motif_color": ["auto", "auto-color"],
     "motif_secondary_color": ["auto", "auto-color"],
     "motif_surface_color": ["auto", "auto-color"],

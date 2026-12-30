@@ -1208,7 +1208,7 @@ async def exercise(hass, east, west, root):
 
                 # 5c. Callers: coordinator restart, tv_power, repairs (Overlay, UsageStats, MediaListener, Shortcut, AdbRepair), update
                 daemon.commands.clear()
-                await box._restart_over_adb(entry.options)
+                await box._restart_over_adb(box.adb_restart_setup())
                 assert box.adb_restart["result"] == "ok"
                 assert any("ENABLE_RECEIVING" in c for c in daemon.commands)
 

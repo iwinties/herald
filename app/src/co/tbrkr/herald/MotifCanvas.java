@@ -118,25 +118,16 @@ final class MotifCanvas {
                 case FILL_PATH:
                     if (op.points != null && op.points.length >= 6) {
                         if (op.gradColors != null && op.gradColors.length >= 2) {
-                            int[] scaled = new int[op.gradColors.length];
-                            for (int ci = 0; ci < scaled.length; ci++) {
-                                scaled[ci] = Style.scaleAlpha(op.gradColors[ci], effAlpha);
-                            }
                             float gx0 = op.x, gy0 = op.y, gx1 = op.w, gy1 = op.h;
                             if (Math.abs(gx1 - gx0) < 1e-3f && Math.abs(gy1 - gy0) < 1e-3f) gy1 = gy0 + 1f;
-                            float[] stops = (op.gradStops != null && op.gradStops.length == scaled.length) ? op.gradStops : null;
                             // A shader is drawn with the paint's own alpha, which the shape before may have lowered.
                             fillPaint.setColor(0xFF000000);
-                            fillPaint.setShader(new LinearGradient(gx0, gy0, gx1, gy1, scaled, stops, Shader.TileMode.CLAMP));
+                            fillPaint.setShader(gradient(op, effAlpha, gx0, gy0, gx1, gy1));
                         } else {
                             fillPaint.setShader(null);
                             fillPaint.setColor(c1);
                         }
-                        path.rewind();
-                        path.moveTo(op.points[0], op.points[1]);
-                        for (int p = 2; p + 1 < op.points.length; p += 2) {
-                            path.lineTo(op.points[p], op.points[p + 1]);
-                        }
+                        tracePath(op.points);
                         path.close();
                         canvas.drawPath(path, fillPaint);
                         fillPaint.setShader(null);
@@ -147,11 +138,7 @@ final class MotifCanvas {
                         strokePaint.setPathEffect(null);
                         strokePaint.setColor(c1);
                         strokePaint.setStrokeWidth(op.strokeWidth);
-                        path.rewind();
-                        path.moveTo(op.points[0], op.points[1]);
-                        for (int p = 2; p + 1 < op.points.length; p += 2) {
-                            path.lineTo(op.points[p], op.points[p + 1]);
-                        }
+                        tracePath(op.points);
                         canvas.drawPath(path, strokePaint);
                     }
                     break;
@@ -169,12 +156,7 @@ final class MotifCanvas {
                     float y1 = op.points != null && op.points.length >= 4 ? op.points[3] : op.y + op.h;
                     if (Math.abs(x1 - x0) < 1e-3f && Math.abs(y1 - y0) < 1e-3f) y1 = y0 + 1f;
                     if (op.gradColors != null && op.gradColors.length >= 2) {
-                        int[] scaled = new int[op.gradColors.length];
-                        for (int ci = 0; ci < scaled.length; ci++) {
-                            scaled[ci] = Style.scaleAlpha(op.gradColors[ci], effAlpha);
-                        }
-                        float[] stops = (op.gradStops != null && op.gradStops.length == scaled.length) ? op.gradStops : null;
-                        fillPaint.setShader(new LinearGradient(x0, y0, x1, y1, scaled, stops, Shader.TileMode.CLAMP));
+                        fillPaint.setShader(gradient(op, effAlpha, x0, y0, x1, y1));
                     } else {
                         int c2 = Style.scaleAlpha(op.color2, effAlpha);
                         fillPaint.setShader(new LinearGradient(x0, y0, x1, y1, c1, c2, Shader.TileMode.CLAMP));
@@ -205,5 +187,18 @@ final class MotifCanvas {
             if (opSave >= 0) canvas.restoreToCount(opSave);
         }
         canvas.restoreToCount(save);
+    }
+
+    private void tracePath(float[] points) {
+        path.rewind();
+        path.moveTo(points[0], points[1]);
+        for (int p = 2; p + 1 < points.length; p += 2) path.lineTo(points[p], points[p + 1]);
+    }
+
+    private static LinearGradient gradient(LookMotif.Op op, int alpha, float x0, float y0, float x1, float y1) {
+        int[] scaled = new int[op.gradColors.length];
+        for (int i = 0; i < scaled.length; i++) scaled[i] = Style.scaleAlpha(op.gradColors[i], alpha);
+        float[] stops = op.gradStops != null && op.gradStops.length == scaled.length ? op.gradStops : null;
+        return new LinearGradient(x0, y0, x1, y1, scaled, stops, Shader.TileMode.CLAMP);
     }
 }

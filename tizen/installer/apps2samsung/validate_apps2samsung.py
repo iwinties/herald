@@ -38,7 +38,7 @@ from generate_repo import (  # noqa: E402
     build_manifest,
     sign_manifest,
     spki_fingerprint_sha256,
-    validate_repository_manifest as _validate_repo_manifest,
+    validate_repository_manifest,
     verify_signed_manifest,
 )
 
@@ -114,10 +114,6 @@ RE_PACKAGE_PATH = re.compile(r"[A-Za-z0-9_./-]+")
 RE_SETTING_KEY = re.compile(r"[a-z][a-z0-9_]*")
 RE_REMOVED_PKG_ID = re.compile(r"[A-Za-z0-9]{10}")
 RE_REMOVED_APP_ID = re.compile(r"[A-Za-z0-9]{10}\.[A-Za-z0-9]+")
-
-
-def _is_strict_int(value: Any) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def _validate_package_path(val: Any, field: str) -> list[str]:
@@ -481,24 +477,6 @@ def validate_community_package_manifest(
                 errors.append(f"source='direct' forbids {forbidden!r}")
 
     return errors
-
-
-def validate_repository_manifest(
-    manifest: Any,
-    *,
-    now: datetime | None = None,
-    max_age_days: int = generate_repo.DEFAULT_MAX_AGE_DAYS,
-    not_before: datetime | None = None,
-    check_freshness: bool = True,
-) -> list[str]:
-    """Validate an Apps2Samsung Format v1 repository manifest."""
-    return _validate_repo_manifest(
-        manifest,
-        now=now,
-        max_age_days=max_age_days,
-        not_before=not_before,
-        check_freshness=check_freshness,
-    )
 
 
 def _create_synthetic_herald_tpk(dest: Path) -> Path:

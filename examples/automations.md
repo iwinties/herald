@@ -1,6 +1,6 @@
 # Home Assistant recipes without blueprints
 
-Use these if you prefer writing your own automations and scripts. Each block stands on its own unless it names a companion. They cover the ten [Herald blueprint workflows](../docs/HOME_ASSISTANT.md#blueprints) with one TV and fixed choices. The blueprints also handle optional inputs and more edge cases.
+Use these if you prefer writing your own automations and scripts. Each block stands on its own unless it names a companion. They cover ten of the [Herald blueprint workflows](../docs/HOME_ASSISTANT.md#blueprints) with one TV and fixed choices, plus standalone recipes for an open-door chip and an AI doorbell summary. The blueprints also handle optional inputs and more edge cases.
 
 1. Choose **Settings → Automations & scenes**. Create an empty automation or script as indicated. Choose **Edit in YAML** and replace the whole editor with one block.
 2. Replace every `notify.living_room_tv` with your Herald notify entity, including inside templates. Change the camera and sensor names. Leave the ID of each card or chip unique on that TV.

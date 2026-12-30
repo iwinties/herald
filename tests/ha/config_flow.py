@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from contextlib import AsyncExitStack
 from unittest.mock import patch
 
-from fake_herald import FakeHerald, begin, pair, run, step, until
+from fake_herald import FakeHerald, begin, broken_storage, pair, run, step, until
 from homeassistant import loader
 from homeassistant.core import callback
 from homeassistant.helpers import issue_registry, translation
@@ -882,6 +882,16 @@ async def exercise(hass, a, b, root):
             back = await manager.async_configure(menu["flow_id"], {"next_step_id": "init"})
             assert back["menu_options"] == root_menu
             manager.async_abort(menu["flow_id"])
+        # B20: usage_stats form surfaces save errors instead of exiting silently, and allows retry.
+        usage_flow = await submenu("usage_stats")
+        assert usage_flow["type"] == "form" and usage_flow["step_id"] == "usage_stats", usage_flow
+        with broken_storage("herald.usage_stats", writes=True):
+            failed_usage = await manager.async_configure(usage_flow["flow_id"], {"usage_stats": True})
+        assert failed_usage["type"] == "form" and failed_usage["step_id"] == "usage_stats", failed_usage
+        assert failed_usage["errors"] == {"base": "usage_stats_save_failed"}, failed_usage
+        ok_usage = await manager.async_configure(usage_flow["flow_id"], {"usage_stats": False})
+        assert ok_usage["type"] == "menu" and ok_usage["step_id"] == "init", ok_usage
+        manager.async_abort(ok_usage["flow_id"])
         print("PASS TV checks and Quick Controls are direct, Studio and TV settings return to this TV")
         qc_init = await manager.async_configure(qc_init_menu["flow_id"], {"next_step_id": "quick_controls"})
         assert qc_init["step_id"] == "quick_controls", qc_init
@@ -1802,9 +1812,6 @@ async def exercise(hass, a, b, root):
                 # The TV answers a push with license.changed. Home Assistant saves the TV's license when it
                 # handles that event, so let it finish before the next step clears the license.
                 # Handling one can push again, so look at the newest each time.
-                def echoes():
-                    return [e["seq"] for e in b.events[before:] if e["type"] == "license.changed"]
-
                 if len(b.seen("POST", "license")) > sent:
                     await until(lambda: handled.get(box_rt.device_id, 0) >= echoes()[-1])
                 return settings.options.get("pro_license_token"), await herald_pro.async_stored_token(hass)
@@ -2482,7 +2489,7 @@ async def starter_checks(hass, tv, entry, other):
     """Use the actual translated code blocks and the ordinary HA service path."""
     import yaml
     from homeassistant.helpers import entity_registry as er
-    from fake_herald import action, pair
+    from fake_herald import action
 
     await pair(hass, other)
     registry = er.async_get(hass)

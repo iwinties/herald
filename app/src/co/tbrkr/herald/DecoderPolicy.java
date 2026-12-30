@@ -64,7 +64,7 @@ final class DecoderPolicy {
                         present[idx] = true;
                         if (hw != null) {
                             if (hw == 1) hasHw[idx] = true;
-                            else if (hw == 0) hasSw[idx] = true;
+                            else hasSw[idx] = true;
                         }
                     }
                 }

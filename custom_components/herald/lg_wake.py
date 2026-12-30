@@ -158,8 +158,6 @@ class LgWake:
                 },
                 blocking=True,
             )
-        except asyncio.CancelledError:
-            raise
         except Exception as exc:  # the LG integration's errors must never reach a status read
             result = "failed"
             _LOGGER.info("Herald on %s: the LG integration could not open Herald (%s)", entry.title, type(exc).__name__)

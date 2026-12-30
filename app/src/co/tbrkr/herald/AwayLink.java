@@ -450,11 +450,6 @@ final class AwayLink implements AwayInbox.Sender {
                     String createPass = (snap.pendingOff && snap.offPass != null) ? snap.offPass : snap.pass;
                     String createTicket = (snap.pendingOff && snap.offTicket != null) ? snap.offTicket : snap.ticket;
                     if (snap.box == null) {
-                        if (!snap.pendingOff && snap.storedPassExpired) {
-                            inbox.markPassExpiredBeforeCreate();
-                            sleepUntilWake(DAY_MS, epoch);
-                            continue;
-                        }
                         if (createPass == null || createTicket == null || snap.boxId == null || snap.boxKey == null) {
                             if (snap.pendingOff) {
                                 inbox.onOffDone();

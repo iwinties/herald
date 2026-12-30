@@ -297,7 +297,8 @@ public sealed class SamsungCaStore
 
     private static ZipArchiveEntry? FindNestedCertAddonZip(ZipArchive outerZip)
     {
-        ZipArchiveEntry? fallback = null;
+        ZipArchiveEntry? binaryFallback = null;
+        ZipArchiveEntry? otherFallback = null;
         foreach (var entry in outerZip.Entries)
         {
             var normalized = NormalizeSafeEntryPath(entry);
@@ -320,15 +321,15 @@ public sealed class SamsungCaStore
 
             if (normalized.StartsWith("binary/", StringComparison.OrdinalIgnoreCase))
             {
-                fallback ??= entry;
+                binaryFallback ??= entry;
             }
-            else if (fallback is null)
+            else
             {
-                fallback = entry;
+                otherFallback ??= entry;
             }
         }
 
-        return fallback;
+        return binaryFallback ?? otherFallback;
     }
 
     private static ZipArchiveEntry? FindCommonCertJar(ZipArchive certAddonZip)

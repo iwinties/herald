@@ -8,9 +8,9 @@ Home Assistant and script clients pair with full access. [Herald Companion](COMP
 
 | Platform | Version | `edition` in `GET /v1/info` | Notes |
 |---|---|---|---|
-| Android TV, Google TV, Fire TV | `0.15.1` | `standard`, `remote_shortcut` or `play` | [Saved Looks](#looks) use this TV’s storage limit. |
-| Samsung Tizen 9.0+ and 4.0-8.x | `0.6.4` | `tizen` | Preview. `ancs_v1: false`. `camera_crop_v1: false` on Tizen 4.0-8.x. [Free Look import and storage](#looks). |
-| LG webOS overlay receiver | `0.5.2` | `webos` | Preview. No ANCS. Remote keys only on rooted TVs. [Free Look import and storage](#looks). |
+| Android TV, Google TV, Fire TV | `0.15.2` | `standard`, `remote_shortcut` or `play` | [Saved Looks](#looks) use this TV’s storage limit. |
+| Samsung Tizen 9.0+ and 4.0-8.x | `0.6.5` | `tizen` | Preview. `ancs_v1: false`. `camera_crop_v1: false` on Tizen 4.0-8.x. [Free Look import and storage](#looks). |
+| LG webOS overlay receiver | `0.5.3` | `webos` | Preview. No ANCS. Remote keys only on rooted TVs. [Free Look import and storage](#looks). |
 
 Check capability flags in [`GET /v1/status`](#get-v1status) rather than the platform. Every platform uses the same pairing, lockout and error rules.
 
@@ -54,7 +54,7 @@ auth() { printf 'Authorization: Bearer %s\n' "$HERALD_TOKEN"; }
 ## Shared checks, in order
 
 1. Read the request line and headers (8192 bytes total). Malformed requests, duplicate Authorization headers and unsupported transfer framing return 400 `bad request`. Use Content-Length for uploads.
-2. Check Content-Length before authentication or body parsing. The limit is 65536 bytes except for POST cards (1572864), POST announce (3145728), PUT clips (4194304) and PUT images (2097152). Phone uploads to [`POST /v1/companion/images`](COMPANION.md#photos) stop at 1048576, and [theme code lookups](COMPANION.md#theme-codes) at 1024. Overflow returns 413 `body too large`, even for an invalid key.
+2. Check Content-Length before authentication or body parsing. The default limit is 65536 bytes (262144 on some webOS routes), except for POST cards (1572864), POST announce and `POST /v1/companion/announce` (3145728), PUT clips (4194304), PUT images (2097152), and `POST /v1/streams/<token>/frame` (524288 on Tizen and webOS). Companion routes with stricter limits stop at 1048576 for [`POST /v1/companion/images`](COMPANION.md#photos), 24576 for `POST /v1/companion/looks` (`POST`/`PUT` on Tizen and webOS), and 1024 for [theme code lookups](COMPANION.md#theme-codes). Overflow returns 413 `body too large`, even for an invalid key.
 3. Authorize the client, except on the four public routes below. Missing or unknown credentials return 401 `unauthorized`. Match the Bearer scheme case-insensitively followed by one space. During shutdown authentication can return 503 `service stopped`. A failed save of the last-use time does not fail the request.
 4. Resolve the route (404 `unknown path`) and method (405 `method not allowed`), then validate the request as described for that operation. A malformed JSON object returns 400 `bad json`. A short body can return 400 `bad request`. Errors use `{"ok":false,"error":"…"}` except for the separate compatibility listener. Success is HTTP 200. The two listeners share 16 connections.
 
@@ -68,7 +68,7 @@ After authentication, `GET /v1/status` reports the effective `allowances_v1`. Ea
 {"baseline":"current","status_chips":3,"quick_controls":2,"custom_looks":3,"card_buttons":2,"phone_replies":2,"wall_cells":4,"rotation":false,"timed_pages":false,"preload_all":false,"panels":1}
 ```
 
-The installation baseline is `current` or `existing`. Paid access lifts the effective counts while `free_card_buttons` remains 2 or 4 respectively and `max_card_buttons` stays 6. `GET /v1/companion` exposes the effective `reply_limit` of 2 or 4. Preserve older TV behavior when these fields are absent. A malformed advertised object requires a fresh status check before editing. A 402 leaves the current configuration and any import receipt intact. Never trim a requested action automatically.
+The installation baseline is `current` or `existing`. Paid access lifts the effective counts while `free_card_buttons` remains 2 or 4 respectively and `max_card_buttons` stays 6. `GET /v1/companion` exposes the effective `reply_limit` of 2 or 4. Preserve older TV behavior when these fields are absent. A malformed advertised object requires a fresh status check before editing. A 402 leaves the current configuration and any import receipt intact. The TV receiver never trims a requested action automatically (Home Assistant `0.15.0+` trims over-limit requests client-side when `allowances_v1` is advertised; see [Over a Free limit](HOME_ASSISTANT.md#over-a-free-limit)).
 
 [Compare the limits](MIGRATION.md#keep-your-original-free-limits). `existing` means Original Free. Keeping this TV’s app data through an update preserves that baseline, including features used only by occasional automation requests. Clearing app data or uninstalling can erase it. Restoring Pro reactivates paid features. It cannot transfer a Free baseline or restore deleted settings. Import receipts are independent of available storage.
 
@@ -157,7 +157,7 @@ Send a single URL or an ordered list to `POST /v1/monitors`. A monitor defaults 
 `streams` takes a URL, a source object or a list of 1–16 of either. Each object has one source from `url`, `whep`, `webrtc`, [`push`](#outbound-push-streams-stream_push_v1), `mjpeg` or `snapshot`. WebRTC, push, MJPEG and snapshots are never preloaded.
 
 - Sources accept `tcp`, `timeout`, `muted`, `decoder`, `buffer_ms`, `cert_sha256` and a timestamped `preview`. Only MJPEG and snapshots accept `headers`. Check receiver support before adding a [backup](#camera-recovery-on-lg-webos).
-- Prefer `cert_sha256` to `tls_insecure`. Samsung accepts self-signed HTTPS or RTSPS certificates with `tls_insecure` only for private, link-local, loopback or `.local` hosts.
+- Prefer `cert_sha256` to `tls_insecure`. Samsung Tizen and LG webOS accept self-signed HTTPS or RTSPS certificates with `tls_insecure` only for private, link-local, loopback or `.local` hosts (other hosts return `400 bad video`). Android TV and Fire TV ignore `tls_insecure` and require system trust or `cert_sha256` (on `rtsps://`).
 - Set `name` and `crop` per source. Pro also supports per-feed `buttons`. Source names override the shared title.
 - Card fields `id` (default `monitor`), `category`, `title`, `look`, `icon`, `style` and `wake` are optional. All sources must validate before an existing card is replaced.
 
@@ -266,7 +266,7 @@ The TV handles Expand and Dismiss locally. Only an event button emits `card.butt
 
 For blueprint replies, Home Assistant checks the offering TV, view, button and applicable feed. A press must be newer than the offer’s sequence and no more than 30 seconds old. Repeated sequences are ignored. A fast TV clock is tolerated when the offer includes `event_seq`. Without it, the timestamp must also be within two seconds of the offer or later and no more than two seconds ahead of Home Assistant.
 
-On New Free, `camera_controls` fits Expand and Dismiss with no replies, or Dismiss and one requested reply. On Original Free it fits up to three shared replies by omitting Expand. The integration rejects a layout that cannot keep all requested replies. Explicit `buttons` lists stay as configured. The TV enforces its own limits.
+On New Free, `camera_controls` fits Expand and Dismiss with no replies, or Dismiss and one requested reply. On Original Free it fits up to three shared replies by omitting Expand. From integration `0.15.0`, when a Free TV advertises `allowances_v1`, Home Assistant trims over-limit `camera_controls` and explicit `buttons` to what fits (keeping the first buttons in order, preserving Dismiss on monitors, and omitting per-feed buttons) and reports what was left out; see [Over a Free limit](HOME_ASSISTANT.md#over-a-free-limit). Hard structural ceilings (more than 4 `camera_controls` actions or more than `max_card_buttons` / 6 buttons) and older TVs without `allowances_v1` are still rejected, and the TV enforces its own limits.
 
 ### `POST /v1/buttons/confirm`
 
@@ -740,7 +740,7 @@ Colors are `#RRGGBB`, or `#AARRGGBB` with the alpha first (`00` clear, `FF` soli
 | text_size | small, medium, large, xlarge. Title/body sizes as % of height are 2.4/1.8, 3.0/2.2, 3.8/2.8 and 4.6/3.4. | medium |
 | accent | #RRGGBB accent bar. On side and corner cards the bar faces the screen center. Other placements use the left edge. | Category accent |
 | background | #RRGGBB background color. An #AARRGGBB alpha sets `opacity`. | #000000 |
-| opacity | Background opacity, 0–100 in steps of 5. At 0 the content remains visible. Android 12 and later caps overlays that let touches through at about 80%. | 90 |
+| opacity | Background opacity, 0–100 in steps of 5. At 0 the content remains visible. Built-in card surfaces use 100. Android 12 and later cap pass-through windows at about 80%. On TV-only systems and TVs without a touchscreen, visible cards, strips and pills can receive pointer events inside their bounds without taking remote focus. | 90 |
 | icon | none, info, bell, door, camera, alarm, warning, home, media, megaphone, person, package, tv, timer, check, `mdi:<name>` (offline Material Design Icon), `emoji:<text>` (1–8 Unicode code points, no whitespace, space characters or ISO controls), `image:<key>` (cached image key). A missing picture draws no icon. | Category icon |
 | duration | Integer seconds 3–3600, or 0 for a sticky card | Category duration |
 | sticky_cap | For a sticky card, inherit the TV cap, set 60–86400 seconds, or set 0 to remove its expiry timer. Dismissal, replacement and explicit clear still apply. | inherit |
@@ -785,7 +785,7 @@ Colors are `#RRGGBB`, or `#AARRGGBB` with the alpha first (`00` clear, `FF` soli
 | stripe | `none`, `left`, `right`, `top` or `bottom` | none |
 | stripe_width | `fine`, `normal`, `bold` or `double` | normal |
 | stripe_color | `auto` for the accent, #RRGGBB or #AARRGGBB | auto |
-| motif | `none` or a sculpted motif (`fanfare`, `porcelain`, `index`, `canopy`, `whisper`, `stereo`, `odeon`, `koi`, `departures`, `aperture`, `bonbon`, `extra_life`, `cutout`, `louver`, `form_club`, `thread`, `sidecar`, `proof`, `lowlight`, `bookmark`, `selvedge`, `mist`, `terrazzo`, `reserve`, `cove`, `sprint`, `cobalt`, `halftone`, `fringe`, `satsuma`). Pro. Requires `look_motifs_v1`. | none |
+| motif | `none` or a sculpted motif (`fanfare`, `porcelain`, `index`, `canopy`, `whisper`, `stereo`, `odeon`, `koi`, `departures`, `aperture`, `bonbon`, `extra_life`, `cutout`, `louver`, `form_club`, `thread`, `sidecar`, `proof`, `lowlight`, `bookmark`, `selvedge`, `mist`, `terrazzo`, `reserve`, `cove`, `sprint`, `cobalt`, `halftone`, `fringe`, `satsuma`, `monument`, `matcha`, `signal_box`, `postcard`, `deep_sea`, `lilac_press`, `speedway`, `rosewater`, `nocturne`, `ink_wash`). Pro. Requires `look_motifs_v1`. | none |
 | motif_color, motif_secondary_color, motif_surface_color | `auto` or #RRGGBB (or #AARRGGBB on TV). Customizes sculpted motif primary, secondary and surface tones. Pro. Requires `look_motifs_v1`. | auto |
 | motif_motion | `auto`, `still`, or `normal`. Keeps `odeon` still by default and respects system reduced-motion settings. Pro. Requires `look_motifs_v1`. | auto |
 | motif_navigation | `default`, `look`, `radial`, or `paged`. Optional per-Look Quick Controls navigation; default navigation, hold-to-adjust and confirmations stay unchanged when not opted in. Pro. Requires `look_motifs_v1`. | default |
@@ -1135,7 +1135,7 @@ Use the `id` from `GET /v1/looks` for `look` and `display.chip_look` in HTTP req
 
 | Request | Success |
 |---|---|
-| No body. | `{"ok":true,"looks":[…]}`. Each row has `id,name,builtin,style`. Order is classic, glass, minimal, banner, alert, pill, paper-note, night-shift, on-air, viewport, terminal, daylight, spotlight, turntable, ember, editorial, chyron, ambient-glow, blueprint, swiss, terracotta, subtitle, vfd, quick-controls, pit-lane, pink-press, lunar-tide, mint-grid, northern-lights, marquee, prism, after-rain, golden-hour, ridgeline, soundcheck, atlas, orbit, weave, aurora-glass, tidal-glass, fluted-glass, glass-orchid, liquid-pearl, levitate, fanfare, porcelain, index, canopy, whisper, stereo, odeon, koi, departures, aperture, bonbon, extra-life, cutout, louver, form-club, thread, sidecar, proof, lowlight, bookmark, selvedge, mist, terrazzo, reserve, cove, sprint, cobalt, halftone, fringe, satsuma, then custom looks sorted by ID. |
+| No body. | `{"ok":true,"looks":[…]}`. Each row has `id,name,builtin,style`. Order is classic, glass, minimal, banner, alert, pill, paper-note, night-shift, on-air, viewport, terminal, daylight, spotlight, turntable, ember, editorial, chyron, ambient-glow, blueprint, swiss, terracotta, subtitle, vfd, quick-controls, pit-lane, pink-press, lunar-tide, mint-grid, northern-lights, marquee, prism, after-rain, golden-hour, ridgeline, soundcheck, atlas, orbit, weave, aurora-glass, tidal-glass, fluted-glass, glass-orchid, liquid-pearl, levitate, fanfare, porcelain, index, canopy, whisper, stereo, odeon, koi, departures, aperture, bonbon, extra-life, cutout, louver, form-club, thread, sidecar, proof, lowlight, bookmark, selvedge, mist, terrazzo, reserve, cove, sprint, cobalt, halftone, fringe, satsuma, monument, matcha, signal-box, postcard, deep-sea, lilac-press, speedway, rosewater, nocturne, ink-wash, then custom looks sorted by ID. |
 
 ```bash
 herald -sS -H @<(auth) "$box/v1/looks"
@@ -1492,34 +1492,4 @@ curl -sS -X POST "$compat/notify_fixed" --json '{"id":"status","message":"Ready"
 curl -sS -X POST "$compat/set/overlay" --json '{}'
 ```
 
-### `POST /set/notifications`
-
-| Request | Success | Route errors in check order |
-|---|---|---|
-| Any bounded payload. Contents ignored. | `{"success":true,"message":"ignored by Herald"}` | Listener checks only. |
-
-```bash
-curl -sS -X POST "$compat/set/notifications" --json '{}'
-```
-
-### `POST /set/settings`
-
-| Request | Success | Route errors in check order |
-|---|---|---|
-| Any bounded payload. Contents ignored. | `{"success":true,"message":"ignored by Herald"}` | Listener checks only. |
-
-```bash
-curl -sS -X POST "$compat/set/settings" --json '{}'
-```
-
-### `POST /set/mqtt`
-
-| Request | Success | Route errors in check order |
-|---|---|---|
-| Any bounded payload. Contents ignored. | `{"success":true,"message":"ignored by Herald"}` | Listener checks only. |
-
-```bash
-curl -sS -X POST "$compat/set/mqtt" --json '{}'
-```
-
-`POST /set/screen_on`, `/add_notification_layout` and `/delete_notification_layout` answer the same way and change nothing.
+`POST /set/notifications`, `/set/settings`, `/set/mqtt`, `/set/screen_on`, `/add_notification_layout` and `/delete_notification_layout` answer the same way and change nothing.

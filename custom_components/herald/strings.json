@@ -1682,7 +1682,8 @@
       "tour_duplicate_camera": "Choose each camera only once.",
       "tour_confirm": "Select the confirmation box to delete this camera tour.",
       "webos_only": "webOS camera playback settings apply only to LG webOS TVs.",
-      "invalid_mac": "Enter the MAC address of the TV, for example 00:00:5E:00:53:01."
+      "invalid_mac": "Enter the MAC address of the TV, for example 00:00:5E:00:53:01.",
+      "usage_stats_save_failed": "Home Assistant couldn’t save your usage statistics setting. Try again."
     }
   },
   "issues": {

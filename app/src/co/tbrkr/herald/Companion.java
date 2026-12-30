@@ -216,7 +216,7 @@ final class Companion {
         }
         if (CARD.equals(path)) {
             if (!post) throw method();
-            return send(Api.body(req, in), client);
+            return send(Api.body(req, in), client, 0L);
         }
         if (path.startsWith(CARD + "/")) {
             String phoneId = key(path.substring(CARD.length() + 1));
@@ -238,7 +238,7 @@ final class Companion {
     }
 
     private static final String[] EXPAND_IDS = {
-        "expand", "_herald_expand", "_herald_expand_1", "_herald_expand_2", "_herald_expand_3", "_herald_expand_4"
+        "expand", "_herald_expand", "_herald_expand_1", "_herald_expand_2", "_herald_expand_3"
     };
 
     private static String expandButtonId(List<Map<String,Object>> buttons) {
@@ -247,7 +247,7 @@ final class Companion {
         for (String candidate : EXPAND_IDS) {
             if (!used.contains(candidate)) return candidate;
         }
-        return EXPAND_IDS[EXPAND_IDS.length - 1];
+        throw new AssertionError("expand id exhausted");
     }
 
     /** Dispatches an already-authorized away request through Companion.send without touching local routes. */
@@ -260,10 +260,6 @@ final class Companion {
         } catch (Api.Failure refused) {
             return refused.getMessage();
         }
-    }
-
-    private Map<String,Object> send(Map<String,Object> doc, Auth.Client client) {
-        return send(doc, client, 0L);
     }
 
     private Map<String,Object> send(Map<String,Object> doc, Auth.Client client, long showBefore) {

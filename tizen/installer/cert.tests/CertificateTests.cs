@@ -19,6 +19,7 @@ public static class CertificateTests
             ("OAuthProfileEmailFallback", TestOAuthProfileEmailFallbackAsync),
             ("OAuthLoopbackGetAndPostCapture", TestOAuthLoopbackGetAndPostCaptureAsync),
             ("CaStoreNestedZipDownloadCacheAndHttpsGuard", TestCaStoreNestedZipDownloadCacheAndHttpsGuardAsync),
+            ("CaStorePrefersBinaryCertAddonOverStrayOne", TestCaStorePrefersBinaryCertAddonAsync),
             ("ValidateDuidsBoundsAndDedupe", TestValidateDuidsBoundsAndDedupeAsync),
             ("CsrGenerationAndUppercaseUrnAsn1San", TestCsrGenerationAndUppercaseUrnAsn1SanAsync),
             ("RemoteCertRequestPkcs12ChainAndErrors", TestRemoteCertRequestPkcs12ChainAndErrorsAsync),
@@ -380,6 +381,26 @@ public static class CertificateTests
             var foreignDir = Path.Combine(tempDir, "foreign-ca");
             await AssertThrowsAsync<InvalidOperationException>(() => store.EnsureCaCertificatesAsync(foreignDir, http));
             server.OverrideRepositoryUrl = null;
+        }
+        finally
+        {
+            TryDeleteDir(tempDir);
+        }
+    }
+
+    private static async Task TestCaStorePrefersBinaryCertAddonAsync()
+    {
+        await using var server = new MockSamsungCertServer(strayCertAddonFirst: true);
+        using var http = new HttpClient();
+
+        var tempDir = CreateTempDir();
+        try
+        {
+            var store = new SamsungCaStore(server.CreateEndpoints());
+            using var bundle = await store.EnsureCaCertificatesAsync(Path.Combine(tempDir, "ca"), http);
+            AssertEqual(server.AuthorCaCert.Thumbprint, bundle.AuthorCa.Thumbprint, "Author CA from binary/ add-on");
+            AssertEqual(server.PublicDistributorCaCert.Thumbprint, bundle.PublicDistributorCa.Thumbprint, "Public CA from binary/ add-on");
+            AssertEqual(server.PartnerDistributorCaCert.Thumbprint, bundle.PartnerDistributorCa.Thumbprint, "Partner CA from binary/ add-on");
         }
         finally
         {

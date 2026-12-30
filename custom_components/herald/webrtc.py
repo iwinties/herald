@@ -39,6 +39,7 @@ from homeassistant.helpers.network import get_url
 from homeassistant.util.ssl import get_default_no_verify_context
 from homeassistant.util.ulid import ulid_now
 
+from . import push_stream
 from .client import ApiError
 
 _LOGGER = logging.getLogger(__name__)
@@ -541,6 +542,15 @@ def _scheme(source):
     return source.partition(":")[0].lower() or "unknown"
 
 
+def camera_present(hass, entity_id, get_camera):
+    """True when Home Assistant has this camera, as an entity or at least as a state."""
+    try:
+        entity = get_camera(hass, entity_id)
+    except Exception:  # noqa: BLE001
+        entity = None
+    return entity is not None or hass.states.get(entity_id) is not None
+
+
 async def resolve(
     hass,
     entity_id,
@@ -572,11 +582,7 @@ async def resolve(
     if transport == "push":
         if "push" not in transports:
             raise ServiceValidationError("Update the TV app to play push camera streams")
-        try:
-            entity = get_camera_from_entity_id(hass, entity_id)
-        except Exception:  # noqa: BLE001
-            entity = None
-        if entity is None and hass.states.get(entity_id) is None:
+        if not camera_present(hass, entity_id, get_camera_from_entity_id):
             raise ServiceValidationError(f"{entity_id} is unavailable")
         return {"push": {"camera": entity_id}}
     if transport == "webrtc" and "webrtc" not in transports:
@@ -595,11 +601,7 @@ async def resolve(
     if transport in IMAGE_TRANSPORTS:
         if transport not in transports:
             raise ServiceValidationError(f"Update the TV app to play {transport} camera streams")
-        try:
-            entity = get_camera_from_entity_id(hass, entity_id)
-        except Exception:  # noqa: BLE001
-            entity = None
-        if entity is None and hass.states.get(entity_id) is None:
+        if not camera_present(hass, entity_id, get_camera_from_entity_id):
             raise ServiceValidationError(f"{entity_id} is unavailable")
         return _signed_camera_url(hass, entity_id, transport, ttl=signed_ttl)
     source = None
@@ -705,7 +707,7 @@ def bind(box, video, *, transient=False):
         )
         if idle is None:
             raise Full
-        _close(box.hass, box.webrtc.pop(idle))
+        _close(box.webrtc.pop(idle))
     fields = dict(webrtc)
     entity_id = fields.pop("camera")
     token = secrets.token_urlsafe(16)
@@ -729,7 +731,7 @@ def bind_monitor(box, data, *, transient=False):
         for video in bound:
             token = video.get("webrtc", {}).get("token")
             if token in box.webrtc:
-                _close(box.hass, box.webrtc.pop(token))
+                _close(box.webrtc.pop(token))
         _save(box)
         raise
     return {**data, "streams": bound}
@@ -755,7 +757,7 @@ def start_offer(box, event):
     entry = box.webrtc.get(token)
     if entry is None or not isinstance(attempt, int) or attempt <= entry["seen"]:
         return
-    _close(box.hass, entry)
+    _close(entry)
     run = object()
     entry["attempt"] = entry["seen"] = attempt
     entry["opened"] = time.monotonic()
@@ -842,7 +844,7 @@ async def handle_offer(box, token, entry, attempt, run):
             except Exception:  # noqa: BLE001 - transient loss; allow reconcile to recover
                 delivered = False
         if _current(box, token, entry, run):
-            _close(box.hass, entry)
+            _close(entry)
             if not answered and not delivered:
                 entry["seen"] = attempt - 1
 
@@ -898,7 +900,7 @@ async def handle_offer(box, token, entry, attempt, run):
         pending_native_candidates = []
 
         async def run_fallback(reason_exc, reason_code):
-            nonlocal active_session, active_provider, fallback_started, native_valid
+            nonlocal fallback_started, native_valid
             if fallback_started or answered or not _current(box, token, entry, run):
                 return
             fallback_started = True
@@ -950,16 +952,12 @@ async def handle_offer(box, token, entry, attempt, run):
                 )
             span("provider_fallback")
             fb_session = ulid_now()
-            active_session = fb_session
-            active_provider = provider
             entry["session"], entry["provider"] = fb_session, provider
             try:
                 await provider.async_handle_async_webrtc_offer(
                     entity, fb_sdp, fb_session, make_sender(fb_session, False)
                 )
                 span("provider_return")
-            except asyncio.CancelledError:
-                raise
             except Exception as err:  # noqa: BLE001 - report pre-answer fallback failure cleanly
                 if answered:
                     _LOGGER.debug(
@@ -1003,13 +1001,13 @@ async def handle_offer(box, token, entry, attempt, run):
                     }
                     # Hold pre-answer native candidates until the native answer succeeds, so
                     # candidates from a failed native session never leak into a fallback session.
-                    if is_native and has_native and not answered:
+                    if is_native and not answered:
                         pending_native_candidates.append(candidate_body)
                     else:
                         queue.put_nowait(candidate_body)
                 elif kind == "error":
                     code = str(data.get("code") or "error")
-                    if is_native and has_native and not answered and not fallback_started:
+                    if is_native and not answered and not fallback_started:
                         # Invalidate the native sender immediately so no late native answer can race fallback.
                         native_valid = False
                         pending_native_candidates.clear()
@@ -1029,8 +1027,6 @@ async def handle_offer(box, token, entry, attempt, run):
 
             return send_message
 
-        active_session = session_id
-        active_provider = None
         native_exc = None
         primary_domain = None if has_native else _provider_domain(getattr(entity, "webrtc_provider", None))
         # Frigate's native WebRTC hands the offer to its go2rtc, so a muted card marks audio inactive
@@ -1048,8 +1044,6 @@ async def handle_offer(box, token, entry, attempt, run):
                 await entity.async_handle_async_webrtc_offer(
                     primary_sdp, session_id, make_sender(session_id, has_native)
                 )
-            except asyncio.CancelledError:
-                raise
             except Exception as err:  # noqa: BLE001 - try HA's registered WebRTC provider before failing
                 native_exc = err
                 if has_native and not answered:
@@ -1062,13 +1056,8 @@ async def handle_offer(box, token, entry, attempt, run):
                     return
                 if has_native:
                     await run_fallback(native_exc, native_error)
-                elif native_exc is not None:
-                    await fail_attempt(native_exc)
                 else:
-                    if st is not None:
-                        st["offer_failures"] += 1
-                        st["last_error"] = _safe_error_tag(None, native_error)
-                    queue.put_nowait({"error": native_error})
+                    await fail_attempt(native_exc)
             else:
                 if native_exc is not None:
                     _LOGGER.debug(
@@ -1078,12 +1067,10 @@ async def handle_offer(box, token, entry, attempt, run):
                     )
                 span("provider_return")
         finally:
-            if not fallback_started and entry["session"] != active_session:
+            if not fallback_started and entry["session"] != session_id:
                 # Closed while the native camera was still opening, whether the open finished or failed:
                 # close again now that the provider is done with it.
-                _end(entity, active_session, active_provider)
-    except asyncio.CancelledError:
-        raise
+                _end(entity, session_id)
     except Exception as err:  # noqa: BLE001 - never break the event loop
         if offer_fetched:
             await fail_attempt(err)
@@ -1091,7 +1078,7 @@ async def handle_offer(box, token, entry, attempt, run):
             _LOGGER.debug("Herald WebRTC offer for %s failed: %s", str(token)[:6], err)
             if _current(box, token, entry, run):
                 # Free the attempt so a later reconcile listing it as ready can try it again.
-                _close(box.hass, entry)
+                _close(entry)
                 entry["seen"] = attempt - 1
 
 
@@ -1099,7 +1086,7 @@ def handle_closed(box, event):
     entry = box.webrtc.get(event.get("token"))
     if entry is not None and event.get("attempt") in (None, entry["attempt"]):
         had_active = entry.get("session") is not None or entry.get("attempt") is not None
-        _close(box.hass, entry)
+        _close(entry)
         st = getattr(box, "webrtc_stats", None)
         if had_active and st is not None:
             st["closes"] += 1
@@ -1110,7 +1097,7 @@ def handle_retired(box, event):
     for token in tokens if isinstance(tokens, list) else []:
         entry = box.webrtc.pop(token, None)
         if entry is not None:
-            _close(box.hass, entry)
+            _close(entry)
             _save(box)
 
 
@@ -1146,7 +1133,7 @@ async def reconcile(box):
             entry["state"] = "loose"  # the TV no longer has it (a retirement may have been missed)
         active = entry["session"] is not None or entry["attempt"] is not None
         if active and entry["opened"] < asked and live.get(token) != entry["attempt"]:
-            _close(box.hass, entry)
+            _close(entry)
         if isinstance(live.get(token), int):
             start_offer(box, {"token": token, "attempt": live[token]})
 
@@ -1158,14 +1145,14 @@ def _hold(entry):
 
 def sent(box, body, outcome):
     """Record what became of the request carrying these tokens: accepted, refused or unknown."""
-    for token in _tokens(body):
+    for token in bound_tokens(body):
         entry = box.webrtc.get(token)
         if entry is None:
             continue
         if outcome == "accepted":
             _hold(entry)
         elif outcome == "refused":
-            _close(box.hass, box.webrtc.pop(token))
+            _close(box.webrtc.pop(token))
             _save(box)
         elif entry["state"] == "sending":
             entry["state"] = "loose"
@@ -1174,38 +1161,18 @@ def sent(box, body, outcome):
 def receiver_restarted(box):
     """A new receiver run has no players and numbers attempts from the start again."""
     for entry in box.webrtc.values():
-        _close(box.hass, entry)
+        _close(entry)
         entry["seen"] = 0
 
 
 def bound_tokens(body):
     """Retain only opaque handles for the lifetime of a temporary camera tour."""
-    return _tokens(body)
-
-
-def _tokens(body):
-    found = []
-    _collect(body, found, 0)
-    return found
-
-
-def _collect(value, found, depth):
-    if depth > 8:
-        return
-    if isinstance(value, dict):
-        webrtc = value.get("webrtc")
-        if isinstance(webrtc, dict) and isinstance(webrtc.get("token"), str):
-            found.append(webrtc["token"])
-        for child in value.values():
-            _collect(child, found, depth + 1)
-    elif isinstance(value, list):
-        for child in value:
-            _collect(child, found, depth + 1)
+    return push_stream.collect_tokens(body, "webrtc")
 
 
 def close_all(box):
     for entry in list(box.webrtc.values()):
-        _close(box.hass, entry)
+        _close(entry)
     box.webrtc.clear()
     for task in list(box.webrtc_tasks):
         task.cancel()
@@ -1223,7 +1190,7 @@ async def shutdown(box):
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-def _close(hass, entry):
+def _close(entry):
     queue, session, camera_entity, provider = (
         entry.get("queue"), entry.get("session"), entry.get("camera"), entry.get("provider")
     )

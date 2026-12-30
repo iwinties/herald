@@ -2900,8 +2900,203 @@ async def exercise(hass, a, b, root):
         await box.async_refresh()
 
 
+async def restart_permission(hass, tv):
+    """The not_receiving repair stops as soon as ADB or its restart permission is turned off."""
+    from unittest.mock import AsyncMock, patch
+
+    from custom_components.herald import adb_updater, repairs
+
+    box = next(box for box in hass.data["herald"]["boxes"].values() if box.entry.data["port"] == tv.port)
+    entry, saved = box.entry, dict(box.entry.options)
+    allowed = {**saved, "adb_update_enabled": True, "adb_restart_enabled": True, "adb_key_path": "/tmp/old-adbkey"}
+    flow = repairs.NotReceivingRepair({"entry_id": entry.entry_id})
+    flow.hass = hass
+
+    def change(**options):
+        hass.config_entries.async_update_entry(entry, options={**entry.options, **options})
+
+    async def submit(**mocks):
+        change(**allowed)
+        tv.broken["GET", "status"] = (500, {"ok": False, "error": "request failed"})
+        with patch.multiple(adb_updater, **mocks), patch.object(repairs, "RESTART_SETTLE_S", 0):
+            result = await flow.async_step_init({})
+        return result
+
+    async def probe_then(**options):
+        change(**options)
+        return "refused"
+
+    stopped = {"base": "not_running"}
+    try:
+        # While the TV's port is checked.
+        key = AsyncMock(return_value=("/tmp/old-adbkey", None))
+        restart = AsyncMock(return_value="ok")
+        res = await submit(probe_tcp=lambda *_: probe_then(adb_restart_enabled=False),
+                           ensure_adb_key=key, restart_receiver_over_adb=restart)
+        assert res["errors"] == stopped and not key.await_count and not restart.await_count, res
+
+        # While the key is read. The key chosen during the check is the one used.
+        keys = []
+
+        async def key_then_off(_hass, path=None, **_kwargs):
+            keys.append(path)
+            change(adb_update_enabled=False)
+            return path, None
+
+        res = await submit(probe_tcp=lambda *_: probe_then(adb_key_path="/tmp/new-adbkey"),
+                           ensure_adb_key=key_then_off, restart_receiver_over_adb=restart)
+        assert res["errors"] == stopped and keys == ["/tmp/new-adbkey"] and not restart.await_count, (res, keys)
+
+        # With the real restart: while ADB connects, and between its commands.
+        steps = [*adb_updater.KEEP_RUNNING_COMMANDS, adb_updater.RESTART_COMMAND]
+        for turned_off in (
+            {"adb_restart_enabled": False}, {"adb_update_enabled": False}, {"adb_key_path": "/tmp/new-adbkey"},
+        ):
+            for allowed_commands in range(4):
+                ran, closed = [], []
+
+                class Device:
+                    async def shell(self, command, **_kwargs):
+                        ran.append(command)
+                        if len(ran) == allowed_commands:
+                            change(**turned_off)
+                        if command == adb_updater.RESTART_COMMAND:
+                            del tv.broken["GET", "status"]
+                        return "Broadcast completed: result=-1"
+
+                    async def close(self):
+                        closed.append(True)
+
+                async def connect(*_args, **_kwargs):
+                    if not allowed_commands:
+                        change(**turned_off)
+                    return Device()
+
+                noted = AsyncMock()
+                with patch.object(box, "async_note_adb", noted):
+                    res = await submit(probe_tcp=AsyncMock(return_value="refused"),
+                                       ensure_adb_key=AsyncMock(return_value=("/tmp/old-adbkey", None)),
+                                       _connect_adb=connect)
+                case = (turned_off, allowed_commands, ran, res)
+                assert ran == steps[:allowed_commands] and closed == [True], case
+                # Only a restart that was really asked for is noted, and followed by another look at the TV.
+                asked = allowed_commands == 3
+                assert noted.await_count == asked and res["type"] == ("create_entry" if asked else "form"), case
+        print("PASS turning ADB off during the not_receiving repair stops it before its next command")
+    finally:
+        hass.config_entries.async_update_entry(entry, options=saved)
+        tv.broken.pop(("GET", "status"), None)
+        await box.async_refresh()
+
+
+async def automatic_restart_permission(hass, tv):
+    """Herald's own ADB restart, also one that opening the repair starts, asks for the same permission each time."""
+    from unittest.mock import AsyncMock, patch
+
+    from custom_components.herald import adb_updater, const, repairs
+
+    box = next(box for box in hass.data["herald"]["boxes"].values() if box.entry.data["port"] == tv.port)
+    entry, saved = box.entry, dict(box.entry.options)
+    flow = repairs.NotReceivingRepair({"entry_id": entry.entry_id})
+    flow.hass = hass
+    ran, closed, changes = [], [], {}
+
+    def step(number):
+        if number in changes:
+            hass.config_entries.async_update_entry(entry, options={**entry.options, **changes[number]})
+
+    class Device:
+        async def shell(self, command, **_kwargs):
+            ran.append(command)
+            step(f"command {len(ran)}")
+            return "Broadcast completed: result=-1"
+
+        async def close(self):
+            closed.append(True)
+
+    async def key(*_args, **_kwargs):
+        step("key")
+        return "/tmp/adbkey", None
+
+    connecting, connect = asyncio.Event(), asyncio.Event()
+
+    async def open_device(*_args, **_kwargs):
+        connecting.set()
+        await connect.wait()
+        step("connect")
+        return Device()
+
+    def due(**meanwhile):
+        ran.clear(), closed.clear(), changes.clear(), connecting.clear(), connect.clear()
+        changes.update({name.replace("_", " "): options for name, options in meanwhile.items()})
+        hass.config_entries.async_update_entry(entry, options={
+            **saved, "adb_update_enabled": True, "adb_restart_enabled": True, "adb_key_path": "/tmp/adbkey"})
+        box.data["screen_on"] = True
+        box.unreachable_since = time.monotonic() - const.ADB_RESTART_AFTER - 1
+        box.adb_restart = box._adb_restart_at = box._adb_restart_task = None
+
+    steps = [*adb_updater.KEEP_RUNNING_COMMANDS, adb_updater.RESTART_COMMAND]
+    noted, off = AsyncMock(), {"adb_restart_enabled": False}
+    tv.broken["GET", "status"] = (500, {"ok": False, "error": "request failed"})
+    try:
+        with patch.multiple(adb_updater, ensure_adb_key=key, _connect_adb=open_device), \
+                patch.object(box, "async_note_adb", noted):
+            # The repair looks at the TV first. That starts the restart that was due, and it is still connecting
+            # when the permission ends.
+            due()
+
+            async def off_during_probe(*_args):
+                await connecting.wait()
+                hass.config_entries.async_update_entry(entry, options={**entry.options, **off})
+                return "refused"
+
+            with patch.object(adb_updater, "probe_tcp", off_during_probe):
+                res = await flow.async_step_init({})
+            assert res["errors"] == {"base": "not_running"}, res
+            connect.set()
+            await box._adb_restart_task
+            assert (ran, closed, box.adb_restart, noted.await_count) == ([], [True], None, 0), (ran, box.adb_restart)
+
+            # The permission, the key or the address changes at any other point.
+            for change in (off, {"adb_update_enabled": False}, {"adb_key_path": "/tmp/other"}, {"adb_port": 5556}):
+                for at, sent in (("key", None), ("connect", 0), ("command_1", 1), ("command_2", 2)):
+                    due(**{at: change})
+                    connect.set()
+                    await box.async_refresh()
+                    await box._adb_restart_task
+                    case = (change, at, ran, box.adb_restart, noted.await_count)
+                    assert ran == steps[:sent or 0] and closed == ([] if sent is None else [True]), case
+                    assert box.adb_restart is None and not noted.await_count, case
+
+            # It never prepares a key for a TV that was set up again before the restart began.
+            due()
+            with patch.object(adb_updater, "ensure_adb_key", AsyncMock()) as unused:
+                setup = box.adb_restart_setup()
+                hass.config_entries.async_update_entry(entry, options={**entry.options, **off})
+                await box._restart_over_adb(setup)
+            assert not unused.await_count and box.adb_restart is None
+
+            # Still allowed: it is sent and recorded.
+            due()
+            connect.set()
+            await box.async_refresh()
+            await box._adb_restart_task
+            assert ran == steps and box.adb_restart["result"] == "ok" and noted.await_count == 1, (ran, box.adb_restart)
+        print("PASS turning ADB off stops Herald's own restart before its next command, also during a repair")
+    finally:
+        tv.broken.pop(("GET", "status"), None)
+        hass.config_entries.async_update_entry(entry, options=saved)
+        await box.async_refresh()
+
+
+async def main(hass, a, b, root):
+    await exercise(hass, a, b, root)
+    await restart_permission(hass, a)
+    await automatic_restart_permission(hass, a)
+
+
 if __name__ == "__main__":
-    run(exercise)
+    run(main)
     sys.stdout.flush()
     sys.stderr.flush()
     # CPython 3.14 segfaults in GC at interpreter shutdown after the HA fixtures stop.

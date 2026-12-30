@@ -27,7 +27,7 @@ public sealed record CliRuntimeOptions
 /// </summary>
 public static class CliCommandRouter
 {
-    public const string AppVersion = "0.1.6";
+    public const string AppVersion = "0.1.7";
     public const string DefaultAppId = "co.tbrkr.herald.tv";
     public const string DefaultPackageId = "co.tbrkr.herald";
 

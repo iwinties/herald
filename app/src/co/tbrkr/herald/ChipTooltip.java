@@ -52,25 +52,6 @@ final class ChipTooltip extends FrameLayout {
                 Math.round(Color.blue(rgb) * .72f)) : rgb;
     }
 
-    ChipTooltip(Context context, Map<String, Object> style, String label, int h, boolean dim) {
-        this(context, style, label, h, dim, null, null, null, null);
-    }
-
-    ChipTooltip(Context context, Map<String, Object> style, String label, int h, boolean dim,
-            String stepArrows, String stepHint) {
-        this(context, style, label, h, dim, stepArrows, stepHint, null, null);
-    }
-
-    ChipTooltip(Context context, Map<String, Object> style, String label, int h, boolean dim,
-            String stepArrows, String stepHint, Map<?, ?> meter, String fallbackColorHex) {
-        this(context, style, label, h, dim, stepArrows, stepHint, meter, fallbackColorHex, true);
-    }
-
-    ChipTooltip(Context context, Map<String, Object> style, String label, int h, boolean dim,
-            String stepArrows, String stepHint, Map<?, ?> meter, String fallbackColorHex, boolean showOk) {
-        this(context, style, label, h, dim, stepArrows, stepHint, meter, fallbackColorHex, showOk, null, null);
-    }
-
     ChipTooltip(Context context, Map<String, Object> style, String label, int h, boolean dim,
             String stepArrows, String stepHint, Map<?, ?> meter, String fallbackColorHex, boolean showOk,
             String altArrows, String altHint) {
@@ -120,29 +101,11 @@ final class ChipTooltip extends FrameLayout {
         int keyX = Math.max(3, Math.round(textSize * .28f));
         int keyY = Math.max(2, Math.round(textSize * .11f));
         if (showOk) {
-            KeyCap ok = new KeyCap(context, "OK", typeface, textSize * .74f,
-                    Style.scaleAlpha((foreground & 0xffffff) | 0xd0000000, foreground >>> 24), keyX, keyY);
-            GradientDrawable outline = new GradientDrawable();
-            outline.setColor(Color.TRANSPARENT);
-            outline.setStroke(Math.max(1, Math.round(h * .001f)), Style.scaleAlpha((foreground & 0xffffff) | 0x73000000, foreground >>> 24));
-            outline.setCornerRadius(Math.max(2f, textSize * .22f));
-            ok.setBackground(outline);
-            LinearLayout.LayoutParams keyParams = new LinearLayout.LayoutParams(-2, -2);
-            keyParams.setMarginStart(Math.round(textSize * .46f));
-            topRow.addView(ok, keyParams);
+            addOutlinedKeyCap(topRow, context, "OK", typeface, textSize, h, keyX, keyY, .46f);
         }
 
         if (stepArrows != null && !stepArrows.isEmpty()) {
-            KeyCap stepCap = new KeyCap(context, stepArrows, typeface, textSize * .74f,
-                    Style.scaleAlpha((foreground & 0xffffff) | 0xd0000000, foreground >>> 24), keyX, keyY);
-            GradientDrawable stepOutline = new GradientDrawable();
-            stepOutline.setColor(Color.TRANSPARENT);
-            stepOutline.setStroke(Math.max(1, Math.round(h * .001f)), Style.scaleAlpha((foreground & 0xffffff) | 0x73000000, foreground >>> 24));
-            stepOutline.setCornerRadius(Math.max(2f, textSize * .22f));
-            stepCap.setBackground(stepOutline);
-            LinearLayout.LayoutParams stepParams = new LinearLayout.LayoutParams(-2, -2);
-            stepParams.setMarginStart(Math.round(textSize * (showOk ? .34f : .46f)));
-            topRow.addView(stepCap, stepParams);
+            addOutlinedKeyCap(topRow, context, stepArrows, typeface, textSize, h, keyX, keyY, showOk ? .34f : .46f);
             if (!hasMeter && stepHint != null && !stepHint.isEmpty()) {
                 TextView hint = new TextView(context);
                 hint.setIncludeFontPadding(false);
@@ -157,16 +120,7 @@ final class ChipTooltip extends FrameLayout {
         }
 
         if (altArrows != null && !altArrows.isEmpty()) {
-            KeyCap altCap = new KeyCap(context, altArrows, typeface, textSize * .74f,
-                    Style.scaleAlpha((foreground & 0xffffff) | 0xd0000000, foreground >>> 24), keyX, keyY);
-            GradientDrawable altOutline = new GradientDrawable();
-            altOutline.setColor(Color.TRANSPARENT);
-            altOutline.setStroke(Math.max(1, Math.round(h * .001f)), Style.scaleAlpha((foreground & 0xffffff) | 0x73000000, foreground >>> 24));
-            altOutline.setCornerRadius(Math.max(2f, textSize * .22f));
-            altCap.setBackground(altOutline);
-            LinearLayout.LayoutParams altParams = new LinearLayout.LayoutParams(-2, -2);
-            altParams.setMarginStart(Math.round(textSize * .46f));
-            topRow.addView(altCap, altParams);
+            addOutlinedKeyCap(topRow, context, altArrows, typeface, textSize, h, keyX, keyY, .46f);
             altHintView = new TextView(context);
             altHintView.setIncludeFontPadding(false);
             altHintView.setSingleLine(true);
@@ -273,6 +227,21 @@ final class ChipTooltip extends FrameLayout {
         face.setBackground(fill);
         addView(face, new FrameLayout.LayoutParams(-2, -2));
         setContentDescription(label + ", OK" + (stepHint != null ? ", " + stepHint : "") + (altHint != null ? ", " + altHint : ""));
+    }
+
+    private void addOutlinedKeyCap(LinearLayout row, Context context, String text, Typeface typeface,
+            float textSize, int h, int keyX, int keyY, float marginEm) {
+        KeyCap cap = new KeyCap(context, text, typeface, textSize * .74f,
+                Style.scaleAlpha((foreground & 0xffffff) | 0xd0000000, foreground >>> 24), keyX, keyY);
+        GradientDrawable outline = new GradientDrawable();
+        outline.setColor(Color.TRANSPARENT);
+        outline.setStroke(Math.max(1, Math.round(h * .001f)),
+                Style.scaleAlpha((foreground & 0xffffff) | 0x73000000, foreground >>> 24));
+        outline.setCornerRadius(Math.max(2f, textSize * .22f));
+        cap.setBackground(outline);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
+        params.setMarginStart(Math.round(textSize * marginEm));
+        row.addView(cap, params);
     }
 
     /** Changes the second action's hint in place, such as the HVAC mode while you browse. */

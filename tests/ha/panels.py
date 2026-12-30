@@ -66,7 +66,7 @@ def studio_tile_media():
 
 async def slow_action(hass, tv, entry, other_tv, other, slow, fast):
     """An action that takes its time holds up its own tile only (`other` has no saved panels)."""
-    from custom_components.herald import panels, quick_controls
+    from custom_components.herald import quick_controls
 
     camera = "camera.porch"
     hass.states.async_set(camera, "idle", {"friendly_name": "Porch"})

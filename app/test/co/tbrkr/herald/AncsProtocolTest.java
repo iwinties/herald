@@ -155,7 +155,7 @@ final class AncsProtocolTest implements AncsProtocol.Host {
             else if (random.nextBoolean()) phone.data(noise);
             else {
                 byte[] cut = reply(random.nextInt(4), CHAT, "t", "s", "m" + round);
-                if (cut.length > 6) cut[random.nextInt(cut.length)] ^= 1 << random.nextInt(8);
+                cut[random.nextInt(cut.length)] ^= 1 << random.nextInt(8);
                 phone.data(Arrays.copyOf(cut, random.nextInt(cut.length + 1)));
             }
             tv.now += 100;

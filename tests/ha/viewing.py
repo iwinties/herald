@@ -18,9 +18,8 @@ async def exercise(hass, a, b, root):
 
     for tv in (a, b):
         tv.flags.update(viewing_v1=True)
-    east, west = await pair(hass, a), await pair(hass, b)
+    east, _ = await pair(hass, a), await pair(hass, b)
     x = east.runtime_data.device_id
-    y = west.runtime_data.device_id
     owner = await hass.auth.async_create_user("Owner")
     user = await hass.auth.async_create_user("No control", group_ids=[])
     assert owner.is_admin and not user.is_admin

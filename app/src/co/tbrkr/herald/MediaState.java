@@ -83,7 +83,7 @@ final class MediaState {
     static int[] bufferDurations(Integer bufferMs) {
         if (bufferMs == null) return new int[]{500, 2000, 250, 500};
         int start = Math.max(100, Math.min(10_000, bufferMs));
-        int rebuffer = Math.min(20_000, start * 2);
+        int rebuffer = start * 2;
         int min = Math.max(rebuffer, 500);
         int max = Math.max(min * 2, 2_000);
         return new int[]{min, max, start, rebuffer};
@@ -139,10 +139,7 @@ final class MediaState {
         if (!rendered && fallbackUrl != null && fellBack == null && output.canFallBack()) {
             // Before any frame, switch once to the backup view instead of failing.
             fellBack = why.reason == null ? "unknown" : why.reason;
-            if (audible) {
-                audible = false;
-                backend.ownVideoAudio(generation, false, "none");
-            }
+            releaseAudio(token);
             output.diagOutcome("fallback", fellBack, null);
             output.releasePlayer();
             output.startFallback(fallbackUrl);

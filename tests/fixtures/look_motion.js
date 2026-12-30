@@ -2,7 +2,7 @@
 // The first move goes from Lamps (70%) to Shades (open). Distances are in 1080p
 // units. Studio uses container units while the TV draws in native pixels.
 (() => {
-  const settle = "thread sidecar proof lowlight bookmark selvedge mist terrazzo reserve cove sprint cobalt halftone fringe satsuma".split(" ");
+  const settle = "thread sidecar proof lowlight bookmark selvedge mist terrazzo reserve cove sprint cobalt halftone fringe satsuma monument matcha signal-box postcard deep-sea lilac-press speedway rosewater nocturne ink-wash".split(" ");
   const curve = "cubic-bezier(0.2,0.75,0.25,1)";
   const native = Element.prototype.animate;
   let trace = null;

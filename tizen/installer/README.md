@@ -84,7 +84,7 @@ dotnet run -c Release --project tizen/installer/app/Herald.TizenInstaller.csproj
 Then open **`http://127.0.0.1:8799`**.
 
 - In standalone desktop mode, Step 2 automatically listens on **`http://127.0.0.1:4794/signin/callback`** and captures Samsung's POST sign-in callback with zero copy-pasting (manual paste of `Copy as cURL`, `Copy as fetch`, PowerShell, POST form body, or JSON remains available as a fallback).
-- On a remote browser (Home Assistant Ingress or Gladys), Samsung sends the sign-in response in a background `POST` to `http://localhost:4794/signin/callback`, not in the browser address bar. Copy the failed `callback` request from Chrome/Edge/Brave DevTools (**F12** -> **Network** -> **Preserve log** -> right-click `callback` -> **Copy -> Copy as cURL**, or **Payload -> View source**), or run `herald-tizen-installer cert capture` on your computer (available in installer `0.1.6`+; desktop release binaries pick it up on the next full Herald release) to capture it in any browser with a one-click Copy button.
+- On a remote browser (Home Assistant Ingress or Gladys), Samsung sends the sign-in response in a background `POST` to `http://localhost:4794/signin/callback`, not in the browser address bar. Copy the failed `callback` request from Chrome/Edge/Brave DevTools (**F12** -> **Network** -> **Preserve log** -> right-click `callback` -> **Copy -> Copy as cURL**, or **Payload -> View source**), or run `herald-tizen-installer cert capture` on your computer (available in installer `0.1.6`+) to capture it in any browser with a one-click Copy button.
 - After Step 3 installs and launches Herald, Step 4 displays Herald's verified TLS SHA-256 fingerprint and guides you to pair with **Herald TV Companion** (iOS/Android) by scanning the QR code shown on your TV.
 
 ### Option C: Standalone CLI (Scriptable / Headless)
@@ -107,13 +107,13 @@ herald-tizen-installer cert import --file ./herald-tizen-cert-default.zip
 
 # 4. Install latest SHA-256 verified release (or a local unsigned .tpk)
 herald-tizen-installer install --tv 192.0.2.50
-herald-tizen-installer install --tv 192.0.2.50 --tpk ./HeraldReceiver-0.6.4-unsigned.tpk
+herald-tizen-installer install --tv 192.0.2.50 --tpk ./HeraldReceiver-0.6.5-unsigned.tpk
 # Optional: provision a one-time headless bootstrap secret (for unpaired TVs, expires in 10 min)
 herald-tizen-installer install --tv 192.0.2.50 --bootstrap --bootstrap-client "Home Assistant"
 
 # 5. Update, sign offline, launch, or uninstall
 herald-tizen-installer update --tv 192.0.2.50
-herald-tizen-installer sign ./HeraldReceiver-0.6.4-unsigned.tpk -o ./HeraldReceiver-signed.tpk --duid <DUID>
+herald-tizen-installer sign ./HeraldReceiver-0.6.5-unsigned.tpk -o ./HeraldReceiver-signed.tpk --duid <DUID>
 herald-tizen-installer launch --tv 192.0.2.50
 herald-tizen-installer uninstall --tv 192.0.2.50
 ```

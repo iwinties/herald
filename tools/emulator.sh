@@ -340,7 +340,7 @@ import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
-from PIL import Image, ImageChops, ImageFilter
+from PIL import Image, ImageChops
 
 pkg = "co.tbrkr.herald"
 activity = pkg + "/.SettingsActivity"
@@ -1112,6 +1112,24 @@ def camera_failures():
             web.shutdown()
             rtsp.close()
 
+def packets(unit, seq, stamp):
+    out = []
+    for i, nal in enumerate(unit):
+        last = i == len(unit) - 1
+        if len(nal) <= 1400:
+            parts = [nal]
+        else:
+            body = nal[1:]
+            chunks = [body[o:o + 1398] for o in range(0, len(body), 1398)]
+            parts = [bytes([(nal[0] & 0xE0) | 28, (nal[0] & 0x1F) | (0x80 if j == 0 else 0)
+                            | (0x40 if j == len(chunks) - 1 else 0)]) + c for j, c in enumerate(chunks)]
+        for j, part in enumerate(parts):
+            marker = 0x80 if last and j == len(parts) - 1 else 0
+            header = bytes([0x80, marker | 96]) + seq.to_bytes(2, "big") + stamp.to_bytes(4, "big") + b"HRLD"
+            out.append(b"$\x00" + len(header + part).to_bytes(2, "big") + header + part)
+            seq = (seq + 1) & 0xFFFF
+    return out, seq
+
 def camera_rtsps():
     # rtsps plays on the TV through CameraTls: pinned to the certificate, or under the system's trust
     # (PLAN-20261204-rtsps-direct). The server streams tools/emulator/testsrc.h264
@@ -1150,24 +1168,6 @@ def camera_rtsps():
     port = server.getsockname()[1]
     base = f"rtsps://{address}:{port}/front/"
     plays = []
-
-    def packets(unit, seq, stamp):
-        out = []
-        for i, nal in enumerate(unit):
-            last = i == len(unit) - 1
-            if len(nal) <= 1400:
-                parts = [nal]
-            else:
-                body = nal[1:]
-                chunks = [body[o:o + 1398] for o in range(0, len(body), 1398)]
-                parts = [bytes([(nal[0] & 0xE0) | 28, (nal[0] & 0x1F) | (0x80 if j == 0 else 0)
-                                | (0x40 if j == len(chunks) - 1 else 0)]) + c for j, c in enumerate(chunks)]
-            for j, part in enumerate(parts):
-                marker = 0x80 if last and j == len(parts) - 1 else 0
-                header = bytes([0x80, marker | 96]) + seq.to_bytes(2, "big") + stamp.to_bytes(4, "big") + b"HRLD"
-                out.append(b"$\x00" + len(header + part).to_bytes(2, "big") + header + part)
-                seq = (seq + 1) & 0xFFFF
-        return out, seq
 
     def stream(conn, lock, done):
         seq, stamp = 1, 0
@@ -1342,24 +1342,6 @@ def rtsp_setup():
     port = server.getsockname()[1]
     describes = {}
     dark = threading.Event()  # stale: while set, a new session answers PLAY and then sends nothing
-
-    def packets(unit, seq, stamp):
-        out = []
-        for i, nal in enumerate(unit):
-            last = i == len(unit) - 1
-            if len(nal) <= 1400:
-                parts = [nal]
-            else:
-                body = nal[1:]
-                chunks = [body[o:o + 1398] for o in range(0, len(body), 1398)]
-                parts = [bytes([(nal[0] & 0xE0) | 28, (nal[0] & 0x1F) | (0x80 if j == 0 else 0)
-                                | (0x40 if j == len(chunks) - 1 else 0)]) + c for j, c in enumerate(chunks)]
-            for j, part in enumerate(parts):
-                marker = 0x80 if last and j == len(parts) - 1 else 0
-                header = bytes([0x80, marker | 96]) + seq.to_bytes(2, "big") + stamp.to_bytes(4, "big") + b"HRLD"
-                out.append(b"$\x00" + len(header + part).to_bytes(2, "big") + header + part)
-                seq = (seq + 1) & 0xFFFF
-        return out, seq
 
     def stream(conn, lock, done, variant):
         seq, stamp, first = 1, 0, True
@@ -1751,6 +1733,15 @@ def camera_fallback():
             conn.close()
         server.shutdown()
 
+def shortcut_until(test, seconds, label):
+    deadline = time.monotonic() + seconds
+    while True:
+        found = request("status").get("remote_shortcut")
+        if isinstance(found, dict) and test(found):
+            return found
+        require(time.monotonic() < deadline, f"remote_shortcut did not become {label}")
+        time.sleep(0.5)
+
 def shortcut_health():
     # PLAN-20261209-reliability-pack T07: /v1/status reports the remote shortcut's Accessibility state whenever a
     # provider exists (the Remote shortcut edition's MonitorShortcut, or the Herald Remote Keys add-on since
@@ -1773,15 +1764,6 @@ def shortcut_health():
                 shell("settings", "put", "secure", "enabled_accessibility_services", ":".join(entries))
             else:
                 shell("settings", "delete", "secure", "enabled_accessibility_services")
-
-        def shortcut_until(test, seconds, label):
-            deadline = time.monotonic() + seconds
-            while True:
-                found = request("status").get("remote_shortcut")
-                if isinstance(found, dict) and test(found):
-                    return found
-                require(time.monotonic() < deadline, f"remote_shortcut did not become {label}")
-                time.sleep(0.5)
 
         try:
             put_services(others + [service])
@@ -1967,23 +1949,6 @@ def remote_keys():
     saved_on = shell("settings", "get", "secure", "accessibility_enabled")
     others = [entry for entry in saved.split(":") if entry and entry != "null"
               and not entry.startswith(service.split("/")[0] + "/")]
-
-    def shortcut_until(test, seconds, label):
-        deadline = time.monotonic() + seconds
-        while True:
-            found = request("status").get("remote_shortcut")
-            if isinstance(found, dict) and test(found):
-                return found
-            require(time.monotonic() < deadline, f"remote_shortcut did not become {label}")
-            time.sleep(0.5)
-
-    def put_keys(keys):
-        revision = request("remote_keys")["revision"]
-        return call("remote_keys", "PUT", {"revision": revision, "keys": keys})
-
-    def mapping(ident, name, code, press):
-        return {"id": ident, "name": name, "key_code": code, "device": None, "device_name": None,
-                "press": press, "hold": "none", "double": "none", "keep_normal": False}
 
     notes = []
     try:
@@ -3896,15 +3861,6 @@ def away():
         dump = shell("dumpsys", "power")
         return "mWakefulness=Awake" in dump
 
-    def wait_for(pred, timeout_s, message):
-        deadline = time.monotonic() + timeout_s
-        while time.monotonic() < deadline:
-            val = pred()
-            if val:
-                return val
-            time.sleep(0.25)
-        raise ReadingError(message)
-
     address = socket.gethostbyname(socket.gethostname())
     try:
         probe_unix = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -4000,7 +3956,7 @@ def away():
     step = "init"
     try:
         step = "stub_init"
-        wait_for(lambda: stub("/_stub/status").get("ok") is True, 10, "stub relay bridge did not answer")
+        until(lambda: stub("/_stub/status").get("ok") is True, 10, "stub relay bridge did not answer")
         stub("/_stub/reset", "POST", {})
 
         # Ensure Pro is active so the edge-glow-only look (ambient-glow) is allowed without changing Free limits.
@@ -4038,7 +3994,7 @@ def away():
         mgr_client_id = mgr_row["id"] if mgr_row else None
         on_code, on_res = call_as(mgr_token, "companion/away", "POST", {"enabled": True})
         require(on_code == 200 and on_res.get("state") == "on", f"expected away on, got {on_code} {on_res}")
-        wait_for(lambda: stub("/_stub/status").get("tv_online") is True, 15, "TV did not connect to stub relay")
+        until(lambda: stub("/_stub/status").get("tv_online") is True, 15, "TV did not connect to stub relay")
 
         step = "link_create"
         link_res = request("companion/away/link", "POST", {})
@@ -4057,22 +4013,22 @@ def away():
         # 1. Screen off -> card arrives -> waiting -> stub drops ack & reconnects -> screen on -> exactly 1 card & shown.
         step = "case1_dropped_ack"
         key("SLEEP")
-        wait_for(lambda: not screen_is_on(), 10, "screen did not turn off for case 1")
+        until(lambda: not screen_is_on(), 10, "screen did not turn off for case 1")
         stub("/_stub/fault", "POST", {"drop_next_ack": 1})
         m1 = "11111111111111111111111111111101"
         stub("/_stub/send", "POST", {
             "box": box, "link": link, "secret": secret, "key": link_key, "id": m1, "seq": 1,
             "body": {"title": "Away One", "message": "Dropped ack card", "duration": 30},
         })
-        wait_for(lambda: any(a.get("state") == "waiting" for a in answers_for(m1)), 12, "m1 waiting answer missing")
-        wait_for(lambda: any(a.get("id") == m1 for a in stub("/_stub/status")["dropped_acks"]), 10, "m1 ack not dropped")
+        until(lambda: any(a.get("state") == "waiting" for a in answers_for(m1)), 12, "m1 waiting answer missing")
+        until(lambda: any(a.get("id") == m1 for a in stub("/_stub/status")["dropped_acks"]), 10, "m1 ack not dropped")
         connects1 = stub("/_stub/status")["connects"]
         stub("/_stub/close", "POST", {"box": box, "retry_now": True})
-        wait_for(lambda: stub("/_stub/status")["connects"] > connects1 and any(a.get("id") == m1 for a in stub("/_stub/status")["acks"]),
+        until(lambda: stub("/_stub/status")["connects"] > connects1 and any(a.get("id") == m1 for a in stub("/_stub/status")["acks"]),
                  15, "TV did not reconnect and ack replayed m1")
         key("WAKEUP")
-        wait_for(screen_is_on, 10, "screen did not wake for case 1")
-        wait_for(lambda: any(a.get("state") == "shown" for a in answers_for(m1)), 12, "m1 shown answer missing")
+        until(screen_is_on, 10, "screen did not wake for case 1")
+        until(lambda: any(a.get("state") == "shown" for a in answers_for(m1)), 12, "m1 shown answer missing")
         st1 = request("status")
         require(st1["cards_visible"] == 1 and st1["cards_queued"] == 0, f"expected 1 card on screen, got {st1}")
         shown_count = sum(1 for a in answers_for(m1) if a.get("state") == "shown")
@@ -4082,7 +4038,7 @@ def away():
         # 2. Same with cancel after lost ack -> no card on screen & taken_back.
         step = "case2_cancel_after_dropped_ack"
         key("SLEEP")
-        wait_for(lambda: not screen_is_on(), 10, "screen did not turn off for case 2")
+        until(lambda: not screen_is_on(), 10, "screen did not turn off for case 2")
         stub("/_stub/fault", "POST", {"drop_next_ack": 1})
         m2 = "22222222222222222222222222222202"
         c2 = "22222222222222222222222222222299"
@@ -4090,20 +4046,20 @@ def away():
             "box": box, "link": link, "secret": secret, "key": link_key, "id": m2, "seq": 2,
             "body": {"title": "Away Two", "message": "Cancel after dropped ack", "duration": 30},
         })
-        wait_for(lambda: any(a.get("state") == "waiting" for a in answers_for(m2)), 12, "m2 waiting answer missing")
-        wait_for(lambda: any(a.get("id") == m2 for a in stub("/_stub/status")["dropped_acks"]), 10, "m2 ack not dropped")
+        until(lambda: any(a.get("state") == "waiting" for a in answers_for(m2)), 12, "m2 waiting answer missing")
+        until(lambda: any(a.get("id") == m2 for a in stub("/_stub/status")["dropped_acks"]), 10, "m2 ack not dropped")
         stub("/_stub/cancel", "POST", {
             "box": box, "link": link, "secret": secret, "key": link_key,
             "id": c2, "target_id": m2, "target_seq": 2,
         })
         connects2 = stub("/_stub/status")["connects"]
         stub("/_stub/close", "POST", {"box": box, "retry_now": True})
-        wait_for(lambda: stub("/_stub/status")["connects"] > connects2
+        until(lambda: stub("/_stub/status")["connects"] > connects2
                  and any(a.get("id") == m2 for a in stub("/_stub/status")["acks"])
                  and any(a.get("state") == "taken_back" for a in answers_for(m2)),
                  15, "m2 taken_back or replay ack missing after cancel and reconnect")
         key("WAKEUP")
-        wait_for(screen_is_on, 10, "screen did not wake for case 2")
+        until(screen_is_on, 10, "screen did not wake for case 2")
         time.sleep(1.5)
         st2 = request("status")
         require(st2["cards_visible"] == 0 and st2["cards_queued"] == 0, f"cancelled card appeared on screen: {st2}")
@@ -4116,14 +4072,14 @@ def away():
         _, before_pair = screenshot()
         p_code, _ = call("pair/start", "POST", {"client": "AwayEdge"})
         require(p_code == 200, f"pair/start failed HTTP {p_code}")
-        pair_digits = wait_for(lambda: read_code(before_pair, screenshot()[1]), 15, "pairing screen did not appear")
+        pair_digits = until(lambda: read_code(before_pair, screenshot()[1]), 15, "pairing screen did not appear")
         step = "case3_edge_glow_waiting"
         m3 = "33333333333333333333333333333303"
         stub("/_stub/send", "POST", {
             "box": box, "link": link, "secret": secret, "key": link_key, "id": m3, "seq": 3,
             "body": {"title": "Glow", "message": "Edge only", "look": "ambient-glow", "duration": 60},
         })
-        wait_for(lambda: any(a.get("state") == "waiting" for a in answers_for(m3)), 12, "m3 waiting answer missing")
+        until(lambda: any(a.get("state") == "waiting" for a in answers_for(m3)), 12, "m3 waiting answer missing")
         time.sleep(2.0)
         require(not any(a.get("state") == "shown" for a in answers_for(m3)),
                 f"edge-glow card was shown while pairing was open: {answers_for(m3)}")
@@ -4136,24 +4092,24 @@ def away():
                 edge_client_id = c.get("id")
         # PairingWindow shows paired banner for 5 s, then removes itself and triggers overlay redraw -> edge glow attaches.
         step = "case3_edge_glow_shown"
-        wait_for(lambda: any(a.get("state") == "shown" for a in answers_for(m3)), 15,
+        until(lambda: any(a.get("state") == "shown" for a in answers_for(m3)), 15,
                  f"edge-glow card not shown after pairing closed: {answers_for(m3)}")
         request("cards/clear", "POST", {"all": True})
 
         # 4. `left` from stub while card is waiting -> screen turns on -> card does NOT come up, and unlink arrives.
         step = "case4_left"
         key("SLEEP")
-        wait_for(lambda: not screen_is_on(), 10, "screen did not turn off for case 4")
+        until(lambda: not screen_is_on(), 10, "screen did not turn off for case 4")
         m4 = "44444444444444444444444444444404"
         stub("/_stub/send", "POST", {
             "box": box, "link": link, "secret": secret, "key": link_key, "id": m4, "seq": 4,
             "body": {"title": "Away Four", "message": "Dropped by left", "duration": 30},
         })
-        wait_for(lambda: any(a.get("state") == "waiting" for a in answers_for(m4)), 12, "m4 waiting answer missing")
+        until(lambda: any(a.get("state") == "waiting" for a in answers_for(m4)), 12, "m4 waiting answer missing")
         stub("/_stub/left", "POST", {"box": box, "link": link})
-        wait_for(lambda: any(u.get("link") == link for u in stub("/_stub/status")["unlinks"]), 12, "unlink did not arrive after left")
+        until(lambda: any(u.get("link") == link for u in stub("/_stub/status")["unlinks"]), 12, "unlink did not arrive after left")
         key("WAKEUP")
-        wait_for(screen_is_on, 10, "screen did not wake for case 4")
+        until(screen_is_on, 10, "screen did not wake for case 4")
         time.sleep(1.5)
         st4 = request("status")
         require(st4["cards_visible"] == 0 and st4["cards_queued"] == 0, f"card after left appeared on screen: {st4}")

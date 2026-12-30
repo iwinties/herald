@@ -647,7 +647,6 @@ async def exercise(hass, a, b, root):
     assert len(token) >= 22 and isinstance(webrtc["ice_servers"], list) and "url" not in last(a, "cards")["video"]
     a.webrtc_offers[token] = "v=0 tv-offer"
     from custom_components.herald import webrtc as perf_broker
-    import hashlib
     import logging
     from unittest import TestCase
     case = TestCase()
@@ -780,7 +779,7 @@ async def exercise(hass, a, b, root):
     session = x.webrtc[gap]["session"]
     from custom_components.herald.support import ConnectionHealth
     probe = SimpleNamespace(hass=hass, client=Unpaired(), health=ConnectionHealth(), auth_failed=False, event_task=None,
-                            webrtc={gap: x.webrtc.pop(gap)}, webrtc_tasks=set())
+                            webrtc={gap: x.webrtc.pop(gap)}, webrtc_tasks=set(), clear_receiver_diagnostics=lambda: None)
     try:
         await Box.request(probe, "GET", "status")
         raise AssertionError("an unpaired request succeeded")
@@ -857,7 +856,6 @@ async def exercise(hass, a, b, root):
         pass
     assert x.webrtc[during]["session"] == current and current not in fixture.CLOSED
     print("PASS a replayed older offer and a failed list keep the current session")
-
 
     # A close reaches the camera object that opened the session, even if a lookup by ID now fails.
     with patch("custom_components.herald.webrtc.get_camera_from_entity_id", side_effect=HomeAssistantError("off")):
@@ -1160,7 +1158,6 @@ async def exercise(hass, a, b, root):
     await until(lambda: x.webrtc[fb_tok]["session"] is None)
 
     # 9) Close arriving during _fallback_provider lookup -> no fallback opened, no WARNING logged.
-    import logging
     a.webrtc_attempts[fb_tok] = 8
     fixture.PLAN[:] = [(0, True)]
     fb_lookup_hit = asyncio.Event()
@@ -1174,11 +1171,14 @@ async def exercise(hass, a, b, root):
     warn_records = []
 
     class CaptureWarn(logging.Handler):
+        def __init__(self, target):
+            super().__init__()
+            self.target = target
         def emit(self, record):
             if record.levelno >= logging.WARNING:
-                warn_records.append(record.getMessage())
+                self.target.append(record.getMessage())
 
-    warn_handler = CaptureWarn()
+    warn_handler = CaptureWarn(warn_records)
     broker._LOGGER.addHandler(warn_handler)
     try:
         with patch("custom_components.herald.webrtc._fallback_provider", side_effect=slow_lookup):
@@ -1346,12 +1346,7 @@ async def exercise(hass, a, b, root):
     broker._FALLBACK_WARNED.clear()
     fb_warn_records = []
 
-    class CaptureFbWarn(logging.Handler):
-        def emit(self, record):
-            if record.levelno >= logging.WARNING:
-                fb_warn_records.append(record.getMessage())
-
-    fb_warn_handler = CaptureFbWarn()
+    fb_warn_handler = CaptureWarn(fb_warn_records)
     broker._LOGGER.addHandler(fb_warn_handler)
 
     async def cand_then_error(offer_sdp, session_id, send_message):
@@ -1582,7 +1577,6 @@ async def exercise(hass, a, b, root):
     b.settings["display"]["hud_close_visibility"] = "always"
     await east("clear_chip", id="summary")
     print("PASS set_chip passes a per-chip visibility where the TV app supports it")
-    import voluptuous as vol
     action_chip = {"text": "Unload", "occurrence": "load-203", "button": {"id": "done", "label": "Unloaded"},
                    "outside_until": 1797000000, "style": {"chip_focus_border_color": "#667078"}}
     del b.flags["chip_actions_v1"]
@@ -3173,7 +3167,6 @@ async def exercise(hass, a, b, root):
     print("PASS Play repair-only ADB recovery fixes shortcut_off with a live read, the add-on provider and a bound check")
     # PLAN-20261209-fire-tv-support T03: overlay_missing repair, fixed over ADB.
     from custom_components.herald import adb_updater
-    from custom_components.herald.repairs import async_create_fix_flow
 
     overlay_id = x.overlay_issue_id()
     original_options = dict(x.entry.options or {})
@@ -3194,8 +3187,6 @@ async def exercise(hass, a, b, root):
 
         async def grant(*_args, **_kwargs):
             a.flags["overlay_allowed"] = True
-
-        from homeassistant.components.repairs.issue_handler import RepairsFlowManager
 
         ov_mgr = RepairsFlowManager(hass)
         with patch.object(adb_updater, "ensure_adb_key", AsyncMock(return_value=("/tmp/adbkey", None))) as ov_key, \
@@ -3603,8 +3594,6 @@ async def exercise(hass, a, b, root):
 
         async def grant_listener(*_args, **_kwargs):
             a.flags["tv"]["notification_listener_connected"] = True
-
-        from homeassistant.components.repairs.issue_handler import RepairsFlowManager
 
         grant_mgr = RepairsFlowManager(hass)
         with patch.object(adb_updater, "ensure_adb_key", AsyncMock(return_value=("/tmp/adbkey", None))) as g_key, \
@@ -4087,7 +4076,6 @@ async def exercise(hass, a, b, root):
     await hass.async_block_till_done()
     assert len(hass.states.async_all("automation")) == 7
     assert hass.states.get("script.bp_dash_test") is not None
-    import hashlib
     cam_bp_id = "bp_cam_" + hashlib.sha256(b"bp_doorbell_test|camera.bp_front").hexdigest()[:24]
     timer_bp_id = f"bp_timer_timer_bp_kitchen_{hashlib.sha256(b'timer.bp_kitchen').hexdigest()[:8]}"
     np_bp_id = f"bp_np_media_player_bp_stereo_{hashlib.sha256(b'media_player.bp_stereo').hexdigest()[:8]}"
@@ -4419,7 +4407,6 @@ async def exercise(hass, a, b, root):
         assert reply["last_polled_monitor_ids"] == ["manual_view"]
     assert reply["status"] == 404 and len(a.seen("POST", "monitors/follow/select")) == 1
     # An unavailable or unloaded device must not block a healthy target or start a camera.
-    from custom_components.herald.client import ApiError
     # A previous failed poll must not suppress the first motion after recovery.
     before_select = len(a.seen("POST", default_path))
     with patch.object(x, "last_update_success", False):
@@ -4527,7 +4514,6 @@ async def exercise(hass, a, b, root):
         try:
             await east(service, id="bad/id", **fields)
         except Exception as exc:
-            import voluptuous as vol
 
             assert isinstance(exc, (vol.Invalid, ServiceValidationError))
         else:
@@ -4648,7 +4634,7 @@ async def exercise(hass, a, b, root):
     await east("set_display", clock_enabled=False, tint_opacity=0)
     print("PASS targeted display settings, MDI artwork and styled status chips")
 
-    from custom_components.herald.client import ApiError, HeraldClient
+    from custom_components.herald.client import HeraldClient
 
     assert (await east("set_display", clock_visibility="on_demand", chip_visibility="with_cards"))["ok"]
     for visibility in ("hud", "independent"):
@@ -4676,7 +4662,6 @@ async def exercise(hass, a, b, root):
     assert (a.settings["display"]["clock_font"], a.settings["display"]["clock_size"]) == ("thin", "xlarge")
     assert (await east("set_display", clock_font="google:Rubik:500", clock_weight="medium"))["ok"]
     assert a.settings["display"]["clock_font"] == "google:Rubik:500" and a.settings["display"]["clock_weight"] == "medium"
-    import voluptuous as vol
 
     for bad in ("google:Rubik:450", "papyrus"):
         try:

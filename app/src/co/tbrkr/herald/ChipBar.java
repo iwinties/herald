@@ -243,7 +243,7 @@ final class ChipBar extends LinearLayout {
                 Math.min(getHeight() - 1f, bounds[3] + pad));
         boolean panel = "panel".equals(dockMode);
         int baseRgb = resolvedDockRgb();
-        int opPct = dockOpacityPct != null ? dockOpacityPct : (barHasQuickControl ? 95 : (panel ? 89 : 65));
+        int opPct = dockOpacityPct != null ? dockOpacityPct : (panel ? 100 : barHasQuickControl ? 95 : 65);
         // A dock colour with alpha sets the panel's opacity itself; chip_dock_opacities stays for #RRGGBB.
         int fillAlpha = dockColorHex != null && dockColorHex.length() == 9 ? Style.alpha(dockColorHex)
                 : Math.round(255 * opPct / 100f);
@@ -337,6 +337,14 @@ final class ChipBar extends LinearLayout {
         boolean nextDockThemed = SurfaceStyle.usesLookTheme(firstExplicitLook, tvChipLook);
         Map<String, Object> nextDockLookStyle = LookMotif.applyStyleSync(settings.chipVisual(firstExplicitLook, group.panelOptions()));
         LookMotif.ControlsNav nextNav = LookMotif.resolveNav(nextLayoutMode, nextDockLookStyle);
+        // Artwork and labels share geometry only in a Look-managed panel.
+        // A user-selected grid, row or column keeps the palette and normal tiles.
+        boolean useFaces = nextNav.optedIn && LookMotif.isActive(nextDockLookStyle)
+                && (!"radial".equals(nextNav.arrangement) || "aperture".equals(LookMotif.motifOf(nextDockLookStyle)));
+        for (Map<String, Object> row : group.visible) {
+            if (!"quick_control".equals(row.get("variant"))) useFaces = false;
+        }
+        if (nextAnyQuickControl && !useFaces) nextDockLookStyle = standardPanel(nextDockLookStyle);
         String resolvedLayout = nextNav.optedIn ? nextNav.arrangement : nextLayoutMode;
         boolean compass = "radial".equals(resolvedLayout);
         boolean nextIsGrid = "grid".equals(resolvedLayout) || compass;
@@ -378,7 +386,6 @@ final class ChipBar extends LinearLayout {
                 && java.util.Objects.equals(nextDockLookStyle, dockLookStyle)) {
             boolean allMatch = true;
             List<Map<String, Object>> visuals = new ArrayList<>(group.visible.size());
-            List<Boolean> rowThemes = new ArrayList<>(group.visible.size());
             for (int i = 0; i < group.visible.size(); i++) {
                 Map<String, Object> row = group.visible.get(i);
                 String cid = String.valueOf(row.get("id"));
@@ -388,19 +395,18 @@ final class ChipBar extends LinearLayout {
                 String rowLook = row.get("look") instanceof String && !((String) row.get("look")).isEmpty()
                         ? (String) row.get("look") : null;
                 boolean rowThemed = SurfaceStyle.usesLookTheme(rowLook, tvChipLook);
-                Map<String, Object> rowVisual = LookMotif.applyStyleSync(rowVisual(settings, rowLook, row));
+                Map<String, Object> rowVisual = LookMotif.applyStyleSync(rowVisual(settings, rowLook, row, useFaces));
                 if (!((Slot) existing).canUpdateInPlace(row, rowVisual, pulses.start(cid), height, !nextVertical, rowThemed, nextResolvedDockBg)) {
                     allMatch = false;
                     break;
                 }
                 visuals.add(rowVisual);
-                rowThemes.add(rowThemed);
             }
             if (allMatch) {
                 for (int i = 0; i < group.visible.size(); i++) {
                     Map<String, Object> row = group.visible.get(i);
                     Slot existing = (Slot) keyed.get(String.valueOf(row.get("id")));
-                    existing.applyInPlace(row, visuals.get(i), nextResolvedDockBg);
+                    existing.applyInPlace(row, visuals.get(i));
                 }
                 syncCountdownTicker();
                 syncMotifHeroFromKeyed(true);
@@ -471,7 +477,6 @@ final class ChipBar extends LinearLayout {
         lastFontChanges = nextFontChanges;
         dockThemedLook = nextDockThemed;
         dockLookStyle = nextDockLookStyle;
-        barHasQuickControl = nextAnyQuickControl;
         int resolvedDockBg = nextResolvedDockBg;
         dockInk = dockThemedLook ? SurfacePattern.Ink.make(dockLookStyle, height, 0xff4fc3f7, resolvedDockBg, 255) : null;
         List<Slot> slots = new ArrayList<>();
@@ -481,7 +486,7 @@ final class ChipBar extends LinearLayout {
             String rowLook = row.get("look") instanceof String && !((String) row.get("look")).isEmpty()
                     ? (String) row.get("look") : null;
             boolean rowThemed = SurfaceStyle.usesLookTheme(rowLook, tvChipLook);
-            slots.add(slot(previous, row, rowVisual(settings, rowLook, row), images,
+            slots.add(slot(previous, row, rowVisual(settings, rowLook, row, useFaces), images,
                     pulses.start((String) row.get("id")), height, !vertical, rowThemed, resolvedDockBg, i));
         }
         if (group.hidden > 0 && !nextNav.optedIn) {
@@ -508,8 +513,6 @@ final class ChipBar extends LinearLayout {
             if ("departures".equals(slotMotif)) {
                 String prevVal = prevDeparturesValues.get(slot.id);
                 slot.seedDeparturesValue(prevVal, shown && prevVal != null);
-            } else {
-                slot.seedMotifBaseline();
             }
             keyed.put(slot.id, slot);
             if (slot.isQuickControl) hasQuickControl = true;
@@ -526,8 +529,8 @@ final class ChipBar extends LinearLayout {
         int gap = lookPanel ? Math.round(panelMetrics[2] * height / 1080f)
                 : Math.max(1, Math.round(gapBase * height / 1080f));
         lastGapPx = gap;
-        String dockTitle = !"none".equals(dockMode) ? settings.chipDockTitle(groupPosition) : null;
-        boolean dockShowClock = !"none".equals(dockMode) && settings.chipDockClock(groupPosition);
+        String dockTitle = nextDockTitle;
+        boolean dockShowClock = nextDockShowClock;
         boolean hasMotifHero = hasQuickControl && dockLookStyle != null && LookMotif.isActive(dockLookStyle)
                 && LookMotif.hasHero(LookMotif.motifOf(dockLookStyle)) && !slots.isEmpty();
         String panelArt = lookPanel ? LookMotif.motifOf(nextDockLookStyle) : "none";
@@ -787,6 +790,8 @@ final class ChipBar extends LinearLayout {
                 : (vertical ? (isGrid ? maxPadB : lastPadB) : maxPadB);
         int dockPad = "none".equals(dockMode) ? 0
                 : Math.max(9, (int) Math.ceil(height * (hasQuickControl ? .015f : .010f)) + 1);
+        if (dockPad > 0 && ("stereo".equals(panelArt) || "odeon".equals(panelArt)))
+            dockPad = Math.round(34f * height / 1080f);
         boolean louverDock = lookPanel && "louver".equals(LookMotif.motifOf(dockLookStyle));
         int dockPadT = dockPad + (louverDock ? Math.round(19f * height / 1080f) : 0);
         int dockPadB = dockPad + (louverDock ? Math.round(14f * height / 1080f) : 0);
@@ -909,7 +914,6 @@ final class ChipBar extends LinearLayout {
                     compassBox.bottomMargin = compassMargins[3];
                 }
                 addView(pad, compassBox);
-                prev = pad;
             } else if (staggered) {
                 LinearLayout colsRow = new LinearLayout(getContext());
                 colsRow.setOrientation(HORIZONTAL);
@@ -954,7 +958,6 @@ final class ChipBar extends LinearLayout {
                 LayoutParams rlp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
                 if (prev != null && prev != dockHeader) rlp.topMargin = gap;
                 addView(colsRow, rlp);
-                prev = colsRow;
             } else {
                 int prevRowPadB = 0;
                 for (int r = 0; r < slots.size(); r += cols) {
@@ -997,42 +1000,43 @@ final class ChipBar extends LinearLayout {
             hRow.setOrientation(HORIZONTAL);
             hRow.setClipChildren(false);
             hRow.setClipToPadding(false);
-            View hPrev = null;
-            for (View item : ordered) {
-                LayoutParams lp = item instanceof Slot
-                        ? new LayoutParams(item.getMeasuredWidth(), item.getMeasuredHeight())
-                        : (LayoutParams) item.getLayoutParams();
-                int itemH = item instanceof Slot ? ((Slot) item).pillHeight() : item.getMeasuredHeight();
-                int centerOffset = Math.max(0, (maxItemH - itemH) / 2);
-                if (topEdge) lp.topMargin = (maxPadT - padTopOf(item)) + centerOffset;
-                else lp.bottomMargin = (maxPadB - padBottomOf(item)) + centerOffset;
-                if (hPrev != null) lp.leftMargin = gap - padRightOf(hPrev) - padLeftOf(item);
-                hRow.addView(item, lp);
-                hPrev = item;
-            }
+            addHorizontalItems(hRow, ordered, maxItemH, topEdge, maxPadT, maxPadB, gap);
             addView(hRow, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
-        } else {
+        } else if (vertical) {
             for (View item : ordered) {
-                LayoutParams lp = item instanceof Slot
-                        ? new LayoutParams(item.getMeasuredWidth(), item.getMeasuredHeight())
-                        : (LayoutParams) item.getLayoutParams();
-                if (vertical) {
-                    if (leftEdge) lp.leftMargin = maxPadL - padLeftOf(item);
-                    else if (rightEdge) lp.rightMargin = maxPadR - padRightOf(item);
-                    if (prev != null && prev != dockHeader) lp.topMargin = gap - padBottomOf(prev) - padTopOf(item);
-                } else {
-                    int itemH = item instanceof Slot ? ((Slot) item).pillHeight() : item.getMeasuredHeight();
-                    int centerOffset = Math.max(0, (maxItemH - itemH) / 2);
-                    if (topEdge) lp.topMargin = (maxPadT - padTopOf(item)) + centerOffset;
-                    else lp.bottomMargin = (maxPadB - padBottomOf(item)) + centerOffset;
-                    if (prev != null) lp.leftMargin = gap - padRightOf(prev) - padLeftOf(item);
-                }
+                LayoutParams lp = itemLayoutParams(item);
+                if (leftEdge) lp.leftMargin = maxPadL - padLeftOf(item);
+                else if (rightEdge) lp.rightMargin = maxPadR - padRightOf(item);
+                if (prev != null && prev != dockHeader) lp.topMargin = gap - padBottomOf(prev) - padTopOf(item);
                 addView(item, lp);
                 prev = item;
             }
+        } else {
+            addHorizontalItems(this, ordered, maxItemH, topEdge, maxPadT, maxPadB, gap);
         }
         if (clock != null) keyed.put(CLOCK, clock);
         transition(previous, was, groupPosition.startsWith("bottom"), vertical, shown);
+    }
+
+    private static LayoutParams itemLayoutParams(View item) {
+        return item instanceof Slot
+                ? new LayoutParams(item.getMeasuredWidth(), item.getMeasuredHeight())
+                : (LayoutParams) item.getLayoutParams();
+    }
+
+    private void addHorizontalItems(LinearLayout target, List<View> ordered, int maxItemH,
+            boolean topEdge, int maxPadT, int maxPadB, int gap) {
+        View hPrev = null;
+        for (View item : ordered) {
+            LayoutParams lp = itemLayoutParams(item);
+            int itemH = item instanceof Slot ? ((Slot) item).pillHeight() : item.getMeasuredHeight();
+            int centerOffset = Math.max(0, (maxItemH - itemH) / 2);
+            if (topEdge) lp.topMargin = (maxPadT - padTopOf(item)) + centerOffset;
+            else lp.bottomMargin = (maxPadB - padBottomOf(item)) + centerOffset;
+            if (hPrev != null) lp.leftMargin = gap - padRightOf(hPrev) - padLeftOf(item);
+            target.addView(item, lp);
+            hPrev = item;
+        }
     }
 
     private static Map<String, Object> clockSignature(Map<String, Object> clockSettings, Map<String, Object> dockClockDisplay) {
@@ -1494,11 +1498,6 @@ final class ChipBar extends LinearLayout {
             int durMs = LookMotif.heroMotionDurationMs(style, reduced, focusMoved,
                     "stereo".equals(motif) ? stereoMoved : levelDiff, valueDiff);
             if (durMs <= 0) {
-                if ("stereo".equals(motif) && Math.abs(needleDelta) <= 0.05f) {
-                    // Keep steady at current target.
-                } else if (!focusMoved && ("extra_life".equals(motif) || "form_club".equals(motif))) {
-                    // Focus-only hero animations stay untouched on level/toggle changes.
-                }
                 invalidate();
                 return;
             }
@@ -1591,10 +1590,8 @@ final class ChipBar extends LinearLayout {
             int w = getWidth(), h = getHeight();
             if (w <= 0 || h <= 0) return;
             LookMotif.MotifPalette pal = LookMotif.MotifPalette.resolve(style, accentHex, true);
-            int page = slotIndex / 4;
-            int pageCount = Math.max(1, (totalSlots + 3) / 4);
-            LookMotif.DrawList dl = LookMotif.buildHero(pal, style, artWidth, artHeight, slotIndex,
-                    level, page, pageCount, Math.min(4, totalSlots));
+            LookMotif.DrawList dl = LookMotif.buildHero(pal, artWidth, artHeight, slotIndex,
+                    level, Math.min(4, totalSlots));
             float artLeft = (w - artWidth) / 2f;
             canvasHelper.draw(canvas, dl, artLeft, 0f, artWidth, artHeight, 255, currentPose);
             if ("form_club".equals(pal.motif)) {
@@ -1650,9 +1647,17 @@ final class ChipBar extends LinearLayout {
         }
     }
 
-    private static Map<String, Object> rowVisual(Settings settings, String look, Map<String, Object> row) {
+    private static Map<String, Object> standardPanel(Map<String, Object> style) {
+        if (!LookMotif.isActive(style)) return style;
+        Map<String, Object> result = new java.util.HashMap<>(LookMotif.applyStyleSync(style));
+        result.put("motif", "none");
+        return result;
+    }
+
+    private static Map<String, Object> rowVisual(Settings settings, String look, Map<String, Object> row, boolean useFaces) {
         Map<String, Object> style = Settings.object(row.getOrDefault("style", Json.fields()), "style");
         Map<String, Object> visual = settings.chipVisual(look, style);
+        if (!useFaces && "quick_control".equals(row.get("variant"))) visual = standardPanel(visual);
         visual.put(FOCUS_FILL, settings.chipFocusFill(look, style));
         return visual;
     }
@@ -1662,7 +1667,11 @@ final class ChipBar extends LinearLayout {
             long started, int height, boolean horizontalBar, boolean themedLook, int dockBgRgb, int slotIndex) {
         View old = previous.get(String.valueOf(row.get("id")));
         if (old instanceof Slot && ((Slot) old).shows(row, visual, started, height, horizontalBar, themedLook, dockBgRgb, slotIndex)) return (Slot) old;
-        int prevFill = (old instanceof Slot && ((Slot) old).isQuickControl) ? ((Slot) old).qbFillColor : 0;
+        // Animate state changes within a palette. A new Look must start with the
+        // background that goes with its ink, even if the panel is reparented.
+        Slot prior = old instanceof Slot ? (Slot) old : null;
+        int prevFill = prior != null && prior.isQuickControl && prior.themedLook == themedLook
+                && prior.visual.equals(visual) ? prior.qbFillColor : 0;
         return new Slot(getContext(), row, visual, images, started, height, horizontalBar, prevFill, themedLook, dockBgRgb, slotIndex);
     }
 
@@ -1670,9 +1679,7 @@ final class ChipBar extends LinearLayout {
     boolean reserveFaces(List<int[]> occupied) {
         boolean ready = isAttachedToWindow() && isLaidOut() && !isLayoutRequested();
         if (!ready) return false;
-        List<View> targets = new ArrayList<>(keyed.values());
-        if (clock != null) targets.add(clock);
-        for (View face : targets) {
+        for (View face : keyed.values()) {
             if (!face.isShown() || face.getWidth() <= 0 || face.getHeight() <= 0) continue;
             int[] at = new int[2];
             face.getLocationOnScreen(at);
@@ -2026,7 +2033,6 @@ final class ChipBar extends LinearLayout {
         private LookMotif.MotionPose activeTilePose;
         private float statusPulseScale = 1f;
         private float louverVisualOffsetY, louverVisualHeight;
-        private String lastSplitFlapValue;
         private boolean[] splitFlapChanged;
         private long splitFlapElapsedMs = -1L;
         private float stereoChipVisualNeedleDeg = Float.NaN;
@@ -2116,16 +2122,8 @@ final class ChipBar extends LinearLayout {
             Map<?, ?> meter = row.get("meter") instanceof Map ? (Map<?, ?>) row.get("meter") : null;
             hasMeter = meter != null;
             if (hasMeter) {
-                double mVal = meter.get("value") instanceof Number ? ((Number) meter.get("value")).doubleValue() : 0d;
-                String mUnit = meter.get("unit") instanceof String ? (String) meter.get("unit") : "";
-                meterFraction = ChipSpec.meterFraction(meter, mVal);
-                serverMeterFraction = meterFraction;
-                serverLevelText = ChipSpec.levelText(chipState,
-                        row.get("sublabel") instanceof String ? (String) row.get("sublabel") : null, mVal, mUnit);
-                String mCol = meter.get("color") instanceof String ? (String) meter.get("color") : color;
-                boolean ownMeterColor = Style.validColor(mCol);
-                meterAccentRgb = ownMeterColor ? (Color.parseColor(mCol) & 0xffffff) : tintRgb;
-                meterAlpha = ownMeterColor ? Style.alpha(mCol) : tintAlpha;
+                applyMeterFields(meter, color, row.get("sublabel") instanceof String ? (String) row.get("sublabel") : null);
+                meterFraction = serverMeterFraction;
             } else {
                 serverMeterFraction = 0f;
                 serverLevelText = null;
@@ -2218,7 +2216,7 @@ final class ChipBar extends LinearLayout {
                                             : Math.max(1, Math.round((size / 3f) * padScale));
             content.setPadding(horizontalPadding, verticalPadding, horizontalPadding,
                     verticalPadding + (!circle && isCardTile && hasMeter
-                            ? Math.max(isQuickControl ? 8 : 5, Math.round(h * (isQuickControl ? .0075f : .005f))) : 0));
+                            ? Math.max(13, Math.round(h * .012f)) : 0));
 
             restPaddingBottom = content.getPaddingBottom();
 
@@ -2369,7 +2367,7 @@ final class ChipBar extends LinearLayout {
                 topRow.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
                 addBadge(context, topRow, resolvedLabelColor, lightSurface, size, textSize, Math.round(size * .24f));
                 addIndicatorView(context, topRow, indicator, chipState, tintRgb, lightSurface, resolvedLabelColor,
-                        resolvedIconTint, hasMeter, meter, emphasized, size, textSize, Math.round(size * .24f));
+                        resolvedIconTint, hasMeter, emphasized, size, textSize, Math.round(size * .24f));
                 content.addView(topRow, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
                 View vSpacer = new View(context);
                 content.addView(vSpacer, new LinearLayout.LayoutParams(1, 0, 1f));
@@ -2434,7 +2432,7 @@ final class ChipBar extends LinearLayout {
                 content.addView(textCol, colLp);
                 addBadge(context, content, resolvedLabelColor, lightSurface, size, textSize, Math.round(size * .46f));
                 addIndicatorView(context, content, indicator, chipState, tintRgb, lightSurface, resolvedLabelColor,
-                        resolvedIconTint, hasMeter, meter, emphasized, size, textSize, Math.round(size * .46f));
+                        resolvedIconTint, hasMeter, emphasized, size, textSize, Math.round(size * .46f));
             } else {
                 if (glyph != null) content.addView(glyph, size, size);
                 if (!renderedText.isEmpty()) {
@@ -2470,30 +2468,12 @@ final class ChipBar extends LinearLayout {
                 naturalWidth = sq;
                 naturalHeight = sq;
             } else if (isSquare) {
-                int textW = 0;
-                if (label != null) {
-                    label.measure(0, 0);
-                    textW = Math.max(textW, label.getMeasuredWidth());
-                }
-                if (sublabelView != null) {
-                    sublabelView.measure(0, 0);
-                    textW = Math.max(textW, sublabelView.getMeasuredWidth());
-                }
                 naturalWidth = ChipLayout.squareNaturalWidth(
-                        measuredW, content.getPaddingLeft() + content.getPaddingRight(), textW, screenHeight);
+                        measuredW, content.getPaddingLeft() + content.getPaddingRight(), measureTextWidth(), screenHeight);
                 naturalHeight = Math.max(measuredH, ChipLayout.slotMinHeight(true, false, null, false, false, screenHeight));
             } else if (isTile) {
-                int textW = 0;
-                if (label != null) {
-                    label.measure(0, 0);
-                    textW = Math.max(textW, label.getMeasuredWidth());
-                }
-                if (sublabelView != null) {
-                    sublabelView.measure(0, 0);
-                    textW = Math.max(textW, sublabelView.getMeasuredWidth());
-                }
                 naturalWidth = ChipLayout.tileNaturalWidth(
-                        measuredW, content.getPaddingLeft() + content.getPaddingRight(), textW, size, screenHeight);
+                        measuredW, content.getPaddingLeft() + content.getPaddingRight(), measureTextWidth(), size, screenHeight);
                 naturalHeight = measuredH;
             } else {
                 naturalWidth = measuredW;
@@ -2562,13 +2542,17 @@ final class ChipBar extends LinearLayout {
                         : "mdi:fan".equals(optimisticPairIcon(currentIcon, true)) ? "Running" : "On";
                 if (hasMeter) level = sub;
             }
-            // A wide tile always keeps the value at its end, so its line is the state alone.
+            // A wide tile already shows this value at the end. Keep distinct states such as "Open".
+            if (isTile && "level".equals(indicator) && level != null && level.equals(sub)) sub = null;
             return isTile ? new String[]{sub, level} : ChipSpec.stateText(state, sub, level, levelInCorner);
         }
 
         private void showState() {
             String[] text = stateText();
-            if (sublabelView != null && text[0] != null && !text[0].contentEquals(sublabelView.getText())) sublabelView.setText(text[0]);
+            if (sublabelView != null) {
+                sublabelView.setVisibility(TextUtils.isEmpty(text[0]) ? GONE : VISIBLE);
+                if (text[0] != null && !text[0].contentEquals(sublabelView.getText())) sublabelView.setText(text[0]);
+            }
             if (levelBadge != null) showLevel(text[1]);
         }
 
@@ -2577,9 +2561,33 @@ final class ChipBar extends LinearLayout {
             levelBadge.setVisibility(level == null ? GONE : VISIBLE);
         }
 
+        private int measureTextWidth() {
+            int textW = 0;
+            if (label != null) {
+                label.measure(0, 0);
+                textW = Math.max(textW, label.getMeasuredWidth());
+            }
+            if (sublabelView != null) {
+                sublabelView.measure(0, 0);
+                textW = Math.max(textW, sublabelView.getMeasuredWidth());
+            }
+            return textW;
+        }
+
+        private void applyMeterFields(Map<?, ?> meter, String fallbackColor, String sublabel) {
+            double mVal = meter.get("value") instanceof Number ? ((Number) meter.get("value")).doubleValue() : 0d;
+            String mUnit = meter.get("unit") instanceof String ? (String) meter.get("unit") : "";
+            serverMeterFraction = ChipSpec.meterFraction(meter, mVal);
+            serverLevelText = ChipSpec.levelText(chipState, sublabel, mVal, mUnit);
+            String mCol = meter.get("color") instanceof String ? (String) meter.get("color") : fallbackColor;
+            boolean ownMeterColor = Style.validColor(mCol);
+            meterAccentRgb = ownMeterColor ? (Color.parseColor(mCol) & 0xffffff) : tintRgb;
+            meterAlpha = ownMeterColor ? Style.alpha(mCol) : tintAlpha;
+        }
+
         private void addIndicatorView(Context context, LinearLayout target, String indicator, String chipState,
                 int tintRgb, boolean lightSurface, int resolvedLabelColor, int resolvedIconTint,
-                boolean hasMeter, Map<?, ?> meter, android.graphics.Typeface emphasized, int size, float textSize, int indMargin) {
+                boolean hasMeter, android.graphics.Typeface emphasized, int size, float textSize, int indMargin) {
             if ("toggle".equals(indicator)) {
                 boolean on = "on".equals(chipState);
                 int offTrack = lightSurface ? 0x2A000000 : 0x33FFFFFF;
@@ -2660,7 +2668,6 @@ final class ChipBar extends LinearLayout {
             if (pictureFills) inkColor = Color.WHITE;
             if (label != null) label.setTextColor(inkColor);
             if (sublabelView != null) sublabelView.setTextColor(sublabelInk(inkColor, qbCompactRow ? 0xcc : 0xd8));
-            if (levelBadge != null) levelBadge.setTextColor(inkColor);
             if (badgeView != null) badgeView.setTextColor(inkColor);
             applyIconTint(inkColor);
         }
@@ -2799,8 +2806,7 @@ final class ChipBar extends LinearLayout {
                         : (serverLevelText != null && !"Off".equals(serverLevelText) ? serverLevelText : "On");
             } else {
                 String baseSub = row.get("sublabel") instanceof String ? (String) row.get("sublabel") : null;
-                if (baseSub == null || baseSub.isEmpty() || "On".equalsIgnoreCase(baseSub)
-                        || "Off".equalsIgnoreCase(baseSub) || "Running".equalsIgnoreCase(baseSub)) {
+                if (ChipSpec.plainState(baseSub, null)) {
                     optimisticValueText = nextOn ? ("mdi:fan".equals(optIcon) ? "Running" : "On") : "Off";
                 } else {
                     optimisticValueText = null;
@@ -2950,7 +2956,7 @@ final class ChipBar extends LinearLayout {
             return true;
         }
 
-        void applyInPlace(Map<String, Object> nextRow, Map<String, Object> nextVisual, int nextDockBgRgb) {
+        void applyInPlace(Map<String, Object> nextRow, Map<String, Object> nextVisual) {
             if (!optimisticDirty && !optimisticToggle && this.row.equals(nextRow) && this.visual.equals(nextVisual)) return;
             int prevLevel = currentMotifLevel().level;
             String prevVal = faceValueString();
@@ -2999,28 +3005,15 @@ final class ChipBar extends LinearLayout {
             }
             String sub = nextRow.get("sublabel") instanceof String ? (String) nextRow.get("sublabel") : null;
             if (hasMeter) {
-                Map<?, ?> meter = (Map<?, ?>) nextRow.get("meter");
-                double mVal = meter.get("value") instanceof Number ? ((Number) meter.get("value")).doubleValue() : 0d;
-                String mUnit = meter.get("unit") instanceof String ? (String) meter.get("unit") : "";
-                float nextFrac = ChipSpec.meterFraction(meter, mVal);
-                serverMeterFraction = nextFrac;
-                serverLevelText = ChipSpec.levelText(chipState, sub, mVal, mUnit);
-                String mCol = meter.get("color") instanceof String ? (String) meter.get("color") : color;
-                boolean ownMeterColor = Style.validColor(mCol);
-                meterAccentRgb = ownMeterColor ? (Color.parseColor(mCol) & 0xffffff) : tintRgb;
-                meterAlpha = ownMeterColor ? Style.alpha(mCol) : tintAlpha;
-                if (optimisticDirty) {
-                    if (Math.abs(nextFrac - optimisticTargetFraction) <= 0.025f) {
+                applyMeterFields((Map<?, ?>) nextRow.get("meter"), color, sub);
+                boolean settled = !optimisticDirty || Math.abs(serverMeterFraction - optimisticTargetFraction) <= 0.025f;
+                if (settled) {
+                    if (optimisticDirty) {
                         optimisticDirty = false;
                         optimisticToggleFromMeter = false;
-                        if (!optimisticToggle) optimisticValueText = null;
-                        animateMeterFraction(serverMeterFraction, true);
-                        syncMotifSurface(visual, displayedState);
                     }
-                } else {
                     if (!optimisticToggle) optimisticValueText = null;
                     animateMeterFraction(serverMeterFraction, true);
-                    syncMotifSurface(visual, displayedState);
                 }
             } else if (!optimisticToggle) {
                 optimisticValueText = null;
@@ -3081,7 +3074,9 @@ final class ChipBar extends LinearLayout {
         @Override protected void onDetachedFromWindow() {
             stopIconAnim();
             cancelMotifAnimations();
-            if (fillAnim != null) { fillAnim.cancel(); fillAnim = null; }
+            // A detach during panel layout can be temporary. Finish the last
+            // color pair instead of reattaching with an intermediate fill.
+            if (fillAnim != null) { fillAnim.end(); fillAnim = null; }
             if (meterAnim != null) { meterAnim.cancel(); meterAnim = null; }
             super.onDetachedFromWindow();
         }
@@ -3242,15 +3237,8 @@ final class ChipBar extends LinearLayout {
             invalidate();
         }
 
-        void seedMotifBaseline() {
-            lastSplitFlapValue = faceValueString();
-            splitFlapChanged = null;
-            splitFlapElapsedMs = -1L;
-        }
-
         void seedDeparturesValue(String prevVal, boolean animateIfChanged) {
             String cur = faceValueString();
-            lastSplitFlapValue = cur;
             splitFlapChanged = null;
             splitFlapElapsedMs = -1L;
             if (animateIfChanged && prevVal != null && !prevVal.equalsIgnoreCase(cur)) {
@@ -3260,7 +3248,6 @@ final class ChipBar extends LinearLayout {
 
         private void startSplitFlap(String prevVal, String nextVal) {
             cancelSplitFlapAnim();
-            lastSplitFlapValue = nextVal;
             boolean reduced = !android.animation.ValueAnimator.areAnimatorsEnabled();
             if (!LookMotif.resolveMotion(visual, reduced)) return;
             boolean[] diff = LookMotif.splitFlapDiffRightAligned(prevVal, nextVal);
@@ -3502,7 +3489,6 @@ final class ChipBar extends LinearLayout {
         }
 
         private int restingIconInk, restingGraphInk;
-        private void focus(boolean value) { focus(value, false); }
         private void focus(boolean value, boolean animateFocus) {
             if (focused == value) return;
             focused = value;
@@ -3606,10 +3592,6 @@ final class ChipBar extends LinearLayout {
             maxPillWidth = Math.max(1, available);
             fitWidth(Math.min(naturalWidth, maxPillWidth),
                     isSquare ? ChipLayout.slotMinHeight(true, false, null, false, false, screenHeight) : 0);
-        }
-
-        void fitExact(int targetWidth) {
-            fitExact(targetWidth, 0);
         }
 
         void fitExact(int targetWidth, int minHeight) {
@@ -3968,7 +3950,7 @@ final class ChipBar extends LinearLayout {
                             : isCardTile ? Math.max(8f, (fixedRadius > 0 ? fixedRadius * .65f : 10f)) : content.getHeight() * .38f;
                     float bx1 = content.getLeft() + insetX;
                     float bx2 = content.getRight() - insetX;
-                    float by2 = content.getBottom() - (isQuickControl ? Math.max(6f, screenHeight * .0058f) : Math.max(3f, screenHeight * .0032f));
+                    float by2 = content.getBottom() - (isCardTile ? Math.max(11f, screenHeight * .0102f) : Math.max(3f, screenHeight * .0032f));
                     if (bx2 > bx1 + barH) drawLevel(canvas, bx1, by2 - barH, bx2, by2);
                 }
             }

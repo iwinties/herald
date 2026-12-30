@@ -15,10 +15,5 @@ public final class Message {
 
     public Bundle peekData() { return data; }
 
-    public Bundle getData() {
-        if (data == null) data = new Bundle();
-        return data;
-    }
-
     public void setData(Bundle data) { this.data = data; }
 }

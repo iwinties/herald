@@ -82,7 +82,6 @@ final class AncsProtocol {
             int end = 64;
             if (Character.isHighSurrogate(clean.charAt(end - 1))) end--;
             clean = clean.substring(0, end).trim();
-            if (clean.isEmpty()) return null;
         }
         return clean;
     }
@@ -140,7 +139,6 @@ final class AncsProtocol {
                 MESSAGE, (byte) MESSAGE_BYTES, 0};
     }
 
-    /** Joins the Data Source fragments of one reply. A reply that cannot be right is dropped whole. */
     /**
      * One write at a time to a phone's control point. A reply can arrive before Android reports the write that asked
      * for it, so the next request waits here. Android can also lose that report: lost() frees the line again.
@@ -234,6 +232,7 @@ final class AncsProtocol {
         }
     }
 
+    /** Joins the Data Source fragments of one reply. A reply that cannot be right is dropped whole. */
     static final class Reassembler {
         enum State { MORE, DONE, CORRUPT }
 

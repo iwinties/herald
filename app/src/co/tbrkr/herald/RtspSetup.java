@@ -786,7 +786,6 @@ final class RtspSetup extends SocketFactory {
     /** A short second session that reads the parameter sets from the video itself. */
     final class Probe {
         private final Wrapped owner;
-        private final Sdp.Media video;
         private final boolean h265;
         private final long deadline;
         private volatile Socket socket;
@@ -801,7 +800,6 @@ final class RtspSetup extends SocketFactory {
 
         Probe(Wrapped owner, Sdp.Media video) {
             this.owner = owner;
-            this.video = video;
             this.h265 = "H265".equals(video.codec);
             this.deadline = System.nanoTime() + RtspSetup.this.probeMs * 1_000_000L;
         }

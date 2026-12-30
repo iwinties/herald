@@ -138,6 +138,23 @@ async def async_setup_entry(hass, entry, async_add_entities):
     prefix = f"{entry.entry_id}_remote_key_"
 
     @callback
+    def drop_stale(current, wanted, prefix):
+        """Remove entities that are no longer wanted, also ones only the registry still knows."""
+        registry = er.async_get(hass)
+        for key in [k for k in current if k not in wanted]:
+            ent = current.pop(key)
+            entity_id = ent.entity_id or registry.async_get_entity_id("event", DOMAIN, ent.unique_id)
+            if entity_id and registry.async_get(entity_id) is not None:
+                registry.async_remove(entity_id)
+        for reg_entry in list(er.async_entries_for_config_entry(registry, entry.entry_id)):
+            if (
+                reg_entry.domain == "event"
+                and reg_entry.unique_id.startswith(prefix)
+                and reg_entry.unique_id[len(prefix) :] not in wanted
+            ):
+                registry.async_remove(reg_entry.entity_id)
+
+    @callback
     def sync_remote_keys():
         doc = box.remote_keys
         if not isinstance(doc, dict):
@@ -167,23 +184,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 to_add.append(entity)
         if to_add:
             async_add_entities(to_add)
-        registry = er.async_get(hass)
-        for kid in [k for k in entities if k not in wanted]:
-            ent = entities.pop(kid)
-            entity_id = ent.entity_id or registry.async_get_entity_id(
-                "event", DOMAIN, ent.unique_id
-            )
-            if entity_id and registry.async_get(entity_id) is not None:
-                registry.async_remove(entity_id)
-        for reg_entry in list(
-            er.async_entries_for_config_entry(registry, entry.entry_id)
-        ):
-            if (
-                reg_entry.domain == "event"
-                and reg_entry.unique_id.startswith(prefix)
-                and reg_entry.unique_id[len(prefix) :] not in wanted
-            ):
-                registry.async_remove(reg_entry.entity_id)
+        drop_stale(entities, wanted, prefix)
 
     sync_remote_keys()
     entry.async_on_unload(
@@ -210,23 +211,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 to_add.append(entity)
         if to_add:
             async_add_entities(to_add)
-        registry = er.async_get(hass)
-        for slug in [s for s in adb_entities if s not in wanted_by_slug]:
-            ent = adb_entities.pop(slug)
-            entity_id = ent.entity_id or registry.async_get_entity_id(
-                "event", DOMAIN, ent.unique_id
-            )
-            if entity_id and registry.async_get(entity_id) is not None:
-                registry.async_remove(entity_id)
-        for reg_entry in list(
-            er.async_entries_for_config_entry(registry, entry.entry_id)
-        ):
-            if (
-                reg_entry.domain == "event"
-                and reg_entry.unique_id.startswith(adb_prefix)
-                and reg_entry.unique_id[len(adb_prefix) :] not in wanted_by_slug
-            ):
-                registry.async_remove(reg_entry.entity_id)
+        drop_stale(adb_entities, wanted_by_slug, adb_prefix)
 
     sync_adb_remote()
     entry.async_on_unload(box.async_add_listener(sync_adb_remote))

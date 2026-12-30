@@ -153,8 +153,7 @@ final class MediaDiagnostics {
         Matcher m = MAJOR_VERSION_RE.matcher(versionName.trim());
         if (!m.find()) return null;
         try {
-            int v = Integer.parseInt(m.group(1));
-            return v >= 0 && v <= 999 ? v : null;
+            return Integer.parseInt(m.group(1));
         } catch (NumberFormatException ignored) {
             return null;
         }
@@ -210,7 +209,7 @@ final class MediaDiagnostics {
         out.put("webview_available", Boolean.TRUE.equals(src.get("webview_available")));
         Long api = wholeInRange(src.get("api_level"), 0, 999);
         if (api != null) out.put("api_level", api.intValue());
-        String tizenProfile = enumOrNull(src.get("tizen_profile"), TIZEN_PROFILE_VALUES);
+        String tizenProfile = enumOr(src.get("tizen_profile"), TIZEN_PROFILE_VALUES, null);
         if (tizenProfile != null) out.put("tizen_profile", tizenProfile);
         Long wvMajor = wholeInRange(src.get("webview_major"), 0, 999);
         if (wvMajor != null) out.put("webview_major", wvMajor.intValue());
@@ -295,10 +294,6 @@ final class MediaDiagnostics {
 
     private static String enumOr(Object value, Set<String> allowed, String fallback) {
         return value instanceof String && allowed.contains(value) ? (String) value : fallback;
-    }
-
-    private static String enumOrNull(Object value, Set<String> allowed) {
-        return value instanceof String && allowed.contains(value) ? (String) value : null;
     }
 
     private static Long wholeNumber(Object v) {
@@ -392,7 +387,7 @@ final class MediaDiagnostics {
         return snapshot(MAX_SNAPSHOT_BYTES);
     }
 
-    /** Serializes a fresh copy capped at maxBytes UTF-8 bytes by dropping oldest attempts from the copy only. */
+    /** Serializes a fresh copy trimmed toward maxBytes UTF-8 bytes by dropping oldest attempts from the copy only. */
     Map<String, Object> snapshot(int maxBytes) {
         Map<String, Object> liveCodecs = codecsSupplier == null ? null : codecsSupplier.get();
         long now = clock.getAsLong();
@@ -494,8 +489,6 @@ final class MediaDiagnostics {
         private Integer jitterMs;
         private Integer decodeAvgMs;
         private Integer bufferAvgMs;
-        private long hlsSegments;
-        private boolean hasHlsSegments;
         private String rtspSetup;
 
         Attempt(MediaDiagnostics owner, int seq, long startedMs, String mode, String transport, String engine) {
@@ -590,14 +583,6 @@ final class MediaDiagnostics {
             }
         }
 
-        void powerEfficient(Boolean value) {
-            if (detached || terminal || value == null) return;
-            synchronized (owner.lock) {
-                if (detached || terminal) return;
-                this.powerEfficient = value;
-            }
-        }
-
         void size(int w, int h) {
             if (detached || terminal || w < 1 || w > 7680 || h < 1 || h > 4320) return;
             synchronized (owner.lock) {
@@ -607,30 +592,13 @@ final class MediaDiagnostics {
             }
         }
 
-        void fps(int value) {
-            if (detached || terminal || value < 0 || value > 240) return;
-            synchronized (owner.lock) {
-                if (detached || terminal) return;
-                this.fps = value;
-            }
-        }
-
         void rtspSetup(String value) {
             if (detached || terminal || value == null) return;
-            String valid = enumOrNull(value, RTSP_SETUP_VALUES);
+            String valid = enumOr(value, RTSP_SETUP_VALUES, null);
             if (valid == null) return;
             synchronized (owner.lock) {
                 if (detached || terminal) return;
                 this.rtspSetup = valid;
-            }
-        }
-
-        void hlsSegments(long count) {
-            if (detached || terminal || count < 0) return;
-            synchronized (owner.lock) {
-                if (detached || terminal) return;
-                this.hlsSegments = Math.max(this.hlsSegments, clamp(count, 0L, 1_000_000L));
-                this.hasHlsSegments = true;
             }
         }
 
@@ -654,7 +622,6 @@ final class MediaDiagnostics {
         }
 
         void stageAt(String name, long nowMs) {
-            if (detached || terminal || name == null || !STAGE_KEYS.contains(name)) return;
             long offset = nowMs - startedMs;
             stageAtOffset(name, offset < 0 ? 0L : offset);
         }
@@ -840,7 +807,6 @@ final class MediaDiagnostics {
             if (jitterMs != null) row.put("jitter_ms", jitterMs);
             if (decodeAvgMs != null) row.put("decode_avg_ms", decodeAvgMs);
             if (bufferAvgMs != null) row.put("buffer_avg_ms", bufferAvgMs);
-            if (hasHlsSegments) row.put("hls_segments", hlsSegments);
             if (rtspSetup != null) row.put("rtsp_setup", rtspSetup);
             return row;
         }

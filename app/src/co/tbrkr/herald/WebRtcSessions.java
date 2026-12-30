@@ -237,7 +237,7 @@ final class WebRtcSessions {
             String start = client.getKey() + "~";
             boolean used = false;
             for (String key : known.keySet()) if (key.startsWith(start)) { used = true; break; }
-            for (String key : sessions.keySet()) if (!used && key.startsWith(start)) used = true;
+            if (!used) for (String key : sessions.keySet()) if (key.startsWith(start)) { used = true; break; }
             if (used) continue;
             prefixes.remove(client.getValue());
             it.remove();

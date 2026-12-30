@@ -16,15 +16,11 @@ import java.util.Map;
  */
 final class MonitorPreload {
     final MonitorSpec monitor;
-    private final Context context;
-    private final Backend backend;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Map<ExoPlayer, Player.Listener> listeners = new IdentityHashMap<>();
     private final WarmPool<ExoPlayer> pool;
 
     MonitorPreload(Context context, Backend backend, MonitorSpec monitor) {
-        this.context = context;
-        this.backend = backend;
         this.monitor = monitor;
         WarmPool.Scheduler scheduler = new WarmPool.Scheduler() {
             @Override public Object postDelayed(Runnable task, long delayMs) {
@@ -64,10 +60,6 @@ final class MonitorPreload {
                 unwatch(player);
                 VideoCard.releaseExoPlayer(player, null, false);
             }
-            @Override public boolean eligible(int index, CardSpec stream) {
-                return stream.video != null && stream.video.get("url") instanceof String
-                        && MjpegParser.surelyVideoUrl((String) stream.video.get("url"));
-            }
         };
         this.pool = new WarmPool<>(monitor, factory, scheduler);
     }
@@ -93,11 +85,6 @@ final class MonitorPreload {
 
     WarmPool.Take<ExoPlayer> takeWithMeta(int index) {
         return pool.take(index);
-    }
-
-    ExoPlayer take(int index) {
-        WarmPool.Take<ExoPlayer> taken = pool.take(index);
-        return taken == null ? null : taken.player;
     }
 
     void select(int index, int step) { pool.select(index, step); }

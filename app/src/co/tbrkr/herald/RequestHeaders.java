@@ -17,7 +17,7 @@ final class RequestHeaders {
     static final int MAX_VALUE_LENGTH = 2048;
     static final int MAX_TOTAL_LENGTH = 4096;
 
-    private static final Pattern NAME = Pattern.compile("^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$");
+    private static final Pattern NAME = Pattern.compile("^[A-Za-z0-9!#$%&'*+.^_`|~-]+$");
 
     static final Set<String> FORBIDDEN_NAMES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             "host", "content-length", "transfer-encoding", "connection", "keep-alive",
@@ -50,7 +50,7 @@ final class RequestHeaders {
             if (total > MAX_TOTAL_LENGTH) throw CardSpec.bad(errorField);
             out.put(key, value);
         }
-        return Collections.unmodifiableMap(new LinkedHashMap<>(out));
+        return Collections.unmodifiableMap(out);
     }
 
     static Map<String, String> of(Map<String, Object> container) {

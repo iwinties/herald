@@ -1075,186 +1075,6 @@ def measure(args):
         raise SystemExit("generated URL geometry unavailable on this browser")
 
 
-def startup():
-    """Replay both private lab variants against their exact, reviewed control in a disposable export."""
-    self_test()
-    plan = ROOT / ".ai/plans/PLAN-20261202-camera-playback-performance/evidence"
-    patch = plan / "T03-lab.patch"
-    if not patch.is_file():
-        raise SystemExit("The startup comparison requires the private lab candidate patch.")
-    match = re.fullmatch(r"# control ([0-9a-f]{40})", patch.read_text().splitlines()[0])
-    if match is None:
-        raise ValueError("lab patch must identify its exact control revision")
-    base = match.group(1)
-    java_dir = Path("app/src/co/tbrkr/herald")
-    paths = [Path(PAGE)] + [java_dir / (name + ".java") for name in (
-        "MediaState", "StallWatch", "WebRtcPlayer", "VideoCard", "WallCell")]
-    with tempfile.TemporaryDirectory(prefix="herald-startup-") as name:
-        temp = Path(name)
-        for path in paths:
-            (temp / path).parent.mkdir(parents=True, exist_ok=True)
-            (temp / path).write_bytes(subprocess.check_output(["git", "show", base + ":" + str(path)], cwd=ROOT))
-        before = track_cases((temp / PAGE).read_text(), False)
-        retry_cases(temp / java_dir / "StallWatch.java", False)
-        subprocess.run(["git", "apply", "--check", str(patch)], cwd=temp, check=True)
-        subprocess.run(["git", "apply", str(patch)], cwd=temp, check=True)
-        after = track_cases((temp / PAGE).read_text(), True)
-        retry_cases(temp / java_dir / "StallWatch.java", True)
-        assert before["trials"] == after["trials"] == 32
-        assert after["attachments"] < before["attachments"]
-        assert before["audio_only_estimates"] > 0 and after["audio_only_estimates"] == 0
-        print(json.dumps({"control": before, "candidate": after}))
-
-
-def track_cases(html, stable):
-    fixture = r"""
-const vm=require("node:vm"),assert=require("node:assert/strict");
-const source=require("node:fs").readFileSync(0,"utf8"),stable=process.argv[1]==="B";
-const result={trials:0,attachments:0,first_video:0,first_estimate:0,audio_only_estimates:0};
-async function run(audioFirst,grouped,muted,rvfc,cancel) {
-  const frames=new Map(), events=new Map(), timers=new Set(), callbacks=[];
-  let installed=null,attached=0,first=0,next=0,peer;
-  function event(s){for(const f of [...(events.get(s)||[])]) f();}
-  const v={videoWidth:0,videoHeight:0,paused:false, muted, play:async()=>{},
-    addEventListener(s,fn){if(!events.has(s))events.set(s,new Set());events.get(s).add(fn);},
-    removeEventListener(s,f){events.get(s)?.delete(f);},
-    get srcObject(){return installed;},set srcObject(x){installed=x;if(x)attached++;}};
-  if(rvfc){v.requestVideoFrameCallback=f=>{frames.set(++next,f);return next;};
-    v.cancelVideoFrameCallback=id=>frames.delete(id);}
-  class MediaStream {constructor(tracks=[]){this.tracks=[...tracks];}getTracks(){return [...this.tracks];}
-    getVideoTracks(){return this.tracks.filter(t=>t.kind==="video");}addTrack(t){this.tracks.push(t);}
-    removeTrack(t){this.tracks=this.tracks.filter(x=>x!==t);}}
-  const h={offer(){},log(){},size(){},firstFrame(){first++;},failed(){},peerFailed(){}};
-  const ctx={herald:h,document:{getElementById:()=>v},MediaStream,performance:{now:()=>0},clearTimeout,setTimeout,
-    setInterval(f){timers.add(f);return f;}, clearInterval(f){timers.delete(f);},
-    RTCPeerConnection:function(){peer=this;this.addTransceiver=()=>{};
-      this.createOffer=async()=>({sdp:"fixture"});this.setLocalDescription=async x=>{this.localDescription=x;};
-      this.iceGatheringState="complete";this.close=()=>{};}};
-  vm.createContext(ctx);vm.runInContext(source,ctx);await ctx.start("webrtc","",[],null,muted,false);
-  const video={kind:"video",id:"1"},audio={kind:"audio",id:"2"},replacement={kind:"video",id:"3"};
-  const tx={video:{},audio:{}}, group=new MediaStream([video,audio]);
-  function send(t){peer.ontrack({track:t,transceiver:tx[t.kind],streams:grouped?[group]:[]});}
-  if(audioFirst){send(audio);event("playing");assert.equal(first,0);send(video);}
-  else {send(video);send(audio);}
-  const old=[...frames.values()];
-  send(video);send(replacement);
-  if(cancel)ctx.stop();
-  // A playing event can come from audio while video dimensions are still zero.
-  if(!rvfc && !cancel && !audioFirst){
-    event("playing");
-    result.audio_only_estimates+=first;
-    if(stable)assert.equal(first,0);
-  }
-  v.videoWidth=640;v.videoHeight=360;
-  for(const f of old)f(0,{presentedFrames:1});
-  if(stable)assert.equal(first,0,"stale callback cannot qualify the replacement");
-  for(const f of [...frames.values()])f(1,{presentedFrames:2});
-  event("playing");
-  assert.equal(first,cancel?0:1);
-  if(!cancel){assert.equal(v.srcObject.getAudioTracks?.().length??v.srcObject.getTracks().filter(x=>x.kind==="audio").length,1);
-    if(stable)assert.equal(v.srcObject.getVideoTracks().length,1);
-    ctx.stop();}
-  if(stable)assert.equal(attached,1);
-  assert.equal(v.srcObject,null);
-  result.trials++;result.attachments+=attached;if(!cancel)result[rvfc?"first_video":"first_estimate"]++;
-}
-(async()=>{for(const a of [true,false])for(const g of [true,false])for(const m of [true,false])
-  for(const v of [true,false])for(const c of [true,false])await run(a,g,m,v,c);
-  console.log(JSON.stringify(result));})().catch(e=>{console.error(e);process.exitCode=1;});
-"""
-    script = html.split("<script>", 1)[1].split("</script>", 1)[0]
-    return json.loads(subprocess.check_output(["node", "-e", fixture, "B" if stable else "A"], input=script, text=True))
-
-
-def retry_cases(source, fast):
-    """Compile the actual private lab retry policy with a deterministic lifecycle driver."""
-    driver = r"""
-package co.tbrkr.herald;
-class RecoveryFixture {
-    public static void main(String[] args) {
-        int retries = 0;
-        long[] expected = {FIRST,15000,30000,60000,60000};
-        for (int cycle=0; cycle<30; cycle++) {
-            POLICY
-            int siblings=0;
-            for (int fail=0;fail<expected.length;fail++) {
-                long ms=DELAY;
-                if(ms!=expected[fail]) throw new AssertionError("retry budget");
-                siblings+=ms/1000; retries++;
-            }
-            if(siblings<160) throw new AssertionError("sibling clock");
-            if(AGAIN!=5000) throw new AssertionError("accelerated twice per visible occurrence");
-            if(StallWatch.retryMs(0)!=5000) throw new AssertionError("silent response deadline changed");
-        }
-        System.out.println("30 occurrences, 30 initial offers + "+retries+" timed retries, first delay FIRST ms, subsequent 15/30/60/60 s");
-    }
-}
-"""
-    driver = (driver.replace("FIRST", "1000" if fast else "5000")
-              .replace("POLICY", "StallWatch.Retry r=new StallWatch.Retry();" if fast else "")
-              .replace("DELAY", "r.delay(fail,true)" if fast else "StallWatch.retryMs(fail)")
-              .replace("AGAIN", "r.delay(0,true)" if fast else "StallWatch.retryMs(0)"))
-    if fast:
-        driver = driver.replace("        int retries = 0;", """
-        StallWatch.Retry persistent=new StallWatch.Retry();
-        java.util.TreeMap<Long,Integer> edges=new java.util.TreeMap<>();
-        long normal=0, candidate=0;
-        for(int index=0;index<60;index++) {
-            normal+=2000+StallWatch.retryMs(index);
-            candidate+=2000+persistent.delay(index,true);
-            if(normal-candidate!=4000) throw new AssertionError("unbounded retry advance");
-            edges.merge(candidate,1,Integer::sum);edges.merge(normal,-1,Integer::sum);
-        }
-        int extra=0;
-        for(int delta:edges.values()) {
-            extra+=delta;
-            if(extra<0 || extra>1) throw new AssertionError("more than one extra offer in a window");
-        }
-        if(extra!=0) throw new AssertionError("long-run offer count");
-        StallWatch.Retry policy=new StallWatch.Retry();
-        if(policy.delay(0,false)!=5000 || policy.delay(1,true)!=15000)
-            throw new AssertionError("an unclassified failure or a later slot was accelerated");
-        class Output implements MediaState.Output {
-            int releases, receipts;
-            public void releasePlayer(){releases++;}
-            public void show(boolean playing,String caption){}
-            public void receipt(String status,boolean after){receipts++;}
-        }
-        Output out=new Output();
-        MediaState state=new MediaState(new CardSpec(),(g,v)->{},out);
-        state.peerFailed(state.generation+1);
-        if(state.peerFailure || out.releases!=0) throw new AssertionError("stale failure");
-        state.peerFailed(state.generation); state.peerFailed(state.generation);
-        if(!state.peerFailure || out.releases!=1 || out.receipts!=1) throw new AssertionError("replayed failure");
-        state=new MediaState(new CardSpec(),(g,v)->{},out);state.timeout(state.generation);
-        if(state.peerFailure) throw new AssertionError("silent timeout");
-        state=new MediaState(new CardSpec(),(g,v)->{},out);state.release();state.peerFailed(state.generation);
-        if(state.peerFailure) throw new AssertionError("failure after close");
-        int retries = 0;""")
-    with tempfile.TemporaryDirectory(prefix="herald-retry-") as work:
-        wd = Path(work)
-        shutil.copy(source, wd / source.name)
-        if fast:
-            shutil.copy(source.with_name("MediaState.java"), wd / "MediaState.java")
-            (wd / "FixtureTypes.java").write_text("""
-package co.tbrkr.herald;
-interface Backend { void ownVideoAudio(long generation, boolean value); }
-class CardSpec {
-    static class Style { java.util.Map<String,Object> fields=new java.util.HashMap<>(); }
-    java.util.Map<String,Object> video=new java.util.HashMap<>();
-    Style style=new Style();
-}
-""")
-        (wd / "RecoveryFixture.java").write_text(driver)
-        if shutil.which("javac"):
-            subprocess.run(["javac", "-d", ".", *(f.name for f in wd.glob("*.java"))], cwd=wd, check=True)
-            subprocess.run(["java", "-cp", ".", "co.tbrkr.herald.RecoveryFixture"], cwd=wd, check=True)
-        else:
-            subprocess.run(["sudo", "-n", "docker", "run", "--rm", "--pull=never", "--network", "none",
-                            "-v", str(wd) + ":/fixture:ro", "herald-build:36-m3-1.11.1-bt1.18.3", "sh", "-ec",
-                            "javac -d /tmp /fixture/*.java && java -cp /tmp co.tbrkr.herald.RecoveryFixture"], check=True)
-
-
 def diagnostics():
     """Drive the bundled script with deterministic peer, frame and timer callbacks."""
     script = (ROOT / PAGE).read_text().split("<script>", 1)[1].split("</script>", 1)[0]
@@ -1327,7 +1147,7 @@ function setup(on, quality=false) {
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     mode = cli.add_mutually_exclusive_group(required=True)
-    for label in ("self-test", "diagnostics", "startup", "smoke", "matrix", "wall"):
+    for label in ("self-test", "diagnostics", "smoke", "matrix", "wall"):
         mode.add_argument("--" + label, action="store_true")
     mode.add_argument("--compare", nargs=2, type=Path)
     mode.add_argument("--generate", type=Path, metavar="DIRECTORY")
@@ -1359,8 +1179,6 @@ def main():
         measure(args)
     elif args.self_test:
         self_test()
-    elif args.startup:
-        startup()
     elif args.diagnostics:
         diagnostics()
     elif args.compare:

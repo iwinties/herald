@@ -146,19 +146,10 @@ def normalize_tour_name(value: object) -> str:
     return trimmed
 
 
-def valid_tour_name(value: object) -> bool:
-    """Return True when value is a valid camera tour display name."""
-    try:
-        normalize_tour_name(value)
-    except TourError:
-        return False
-    return True
-
-
 def suggest_tour_id(name: str, taken: set[str]) -> str:
     """Derive a valid, unused automation tour ID from a display name."""
     base = re.sub(r"[^a-z0-9_-]+", "_", name.lower().strip()).strip("._-")
-    if not base or not re.match(r"^[a-z0-9_-]", base):
+    if not base:
         base = "tour"
     base = base[:56]
     candidate = base

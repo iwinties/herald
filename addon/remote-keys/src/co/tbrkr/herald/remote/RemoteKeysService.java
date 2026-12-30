@@ -26,16 +26,13 @@ import android.view.ViewConfiguration;
 import android.view.accessibility.AccessibilityEvent;
 import co.tbrkr.herald.Json;
 import co.tbrkr.herald.KeyPolicy;
-import co.tbrkr.herald.RemoteBridgeContract;
 import co.tbrkr.herald.RemoteKeys;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 import static co.tbrkr.herald.RemoteBridgeContract.*;
 
@@ -294,7 +291,6 @@ public final class RemoteKeysService extends AccessibilityService {
         endSession();
         releaseBinding();
         main.removeCallbacksAndMessages(null);
-        main.removeCallbacks(reconnect);
         setFilter(false);
         consented = false;
         bridge = BRIDGE_OFF;

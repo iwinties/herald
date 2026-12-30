@@ -124,6 +124,21 @@ final class CameraPerf {
 
     boolean hasStage(String name) { return seen.contains(name); }
 
+    /** Ends the diagnostics attempt, naming a timeout or stall this window saw as the cause. */
+    void outcome(String outcome, String failure) {
+        if (attempt == null) return;
+        String resolved = outcome;
+        String resolvedFailure = failure;
+        if ("failed_before_frame".equals(outcome) && hasStage("timeout")) {
+            resolved = "timeout";
+            if (resolvedFailure == null) resolvedFailure = "no_picture";
+        } else if ("failed_after_frame".equals(outcome) && hasStage("stall_end")) {
+            resolved = "stall";
+            if (resolvedFailure == null) resolvedFailure = "timeout";
+        }
+        attempt.complete(resolved, resolvedFailure);
+    }
+
     void firstFrame() {
         if (!closed && attempt != null && !attempt.hasFirstFrame()) {
             attempt.stageAt("first_frame", tile.window.clock.getAsLong());

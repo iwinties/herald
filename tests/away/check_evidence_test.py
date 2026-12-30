@@ -206,6 +206,19 @@ class EvidenceCheckerTests(unittest.TestCase):
             )
         return BENCH.is_dir()
 
+    def test_what_the_bench_scrubs_is_accepted(self) -> None:
+        if not self._has_private_bench():
+            self.skipTest("bench drivers are not part of this tree")
+        sys.path.insert(0, str(BENCH))
+        try:
+            import _bench_common as bench
+        finally:
+            sys.path.remove(str(BENCH))
+        raw = {"note": ["Bearer abcdefgh1234", "10.1.2.3", "/home/someone/out.png"], "token": "abc"}
+        errors: list[dict[str, str]] = []
+        ce._scan_privacy_and_placeholders(bench.sanitize_evidence(raw), "", errors)
+        self.assertEqual(errors, [])
+
     def test_checker_refuses_a_missing_scene(self) -> None:
         if self._has_private_bench():
             proc = _run_cli(

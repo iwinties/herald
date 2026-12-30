@@ -106,6 +106,10 @@ final class RequestIds {
     synchronized void put(String id, String job, Map<String,Object> cardAnswer) {
         load();
         Map<String,Object> row = Json.fields("id", id, "job", job, "state", "queued", "at", clock.getAsLong());
+        store(id, row, cardAnswer);
+    }
+
+    private void store(String id, Map<String,Object> row, Map<String,Object> cardAnswer) {
         if (cardAnswer != null) row.put("card", cardFields(cardAnswer));
         Map<String,Map<String,Object>> next = new LinkedHashMap<>(records);
         next.put(id, row);
@@ -117,10 +121,7 @@ final class RequestIds {
         if (skippedReason == null || !SKIPPED_REASONS.contains(skippedReason)) throw failed();
         Map<String,Object> row = Json.fields("id", id, "job", "", "state", "stopped",
                 "skipped", skippedReason, "at", clock.getAsLong());
-        if (cardAnswer != null) row.put("card", cardFields(cardAnswer));
-        Map<String,Map<String,Object>> next = new LinkedHashMap<>(records);
-        next.put(id, row);
-        save(next);
+        store(id, row, cardAnswer);
     }
 
     synchronized void remove(String id) {
@@ -167,6 +168,39 @@ final class RequestIds {
     }
 }
 
+/** Which speech engine's start still counts, and whether the service still wants one. */
+final class EngineStart {
+    private int generation;
+    private long started;
+    private boolean pending, closed;
+
+    /** The new engine's generation, for {@link #finished}. */
+    synchronized int begin(long now) {
+        pending = true;
+        started = now;
+        return ++generation;
+    }
+
+    /** False for the late answer of a replaced engine, or after {@link #close}. */
+    synchronized boolean finished(int which) {
+        if (closed || which != generation) return false;
+        pending = false;
+        return true;
+    }
+
+    /** Posts {@code create}. It does not run once closed, or while the current engine has been starting for less than {@code limitMs}. */
+    void renew(Consumer<Runnable> post, LongSupplier clock, long limitMs, Runnable create) {
+        post.accept(() -> {
+            synchronized (this) {
+                if (closed || pending && clock.getAsLong() - started < limitMs) return;
+            }
+            create.run();
+        });
+    }
+
+    synchronized void close() { closed = true; }
+}
+
 /** All queue operations run under the service admission lock, including handing a job to the worker. */
 final class AudioQueue<T> {
     private final ArrayDeque<T> waiting = new ArrayDeque<>();
@@ -182,7 +216,6 @@ final class AudioQueue<T> {
     }
 
     List<T> stopWhere(Predicate<T> shouldStop, Consumer<T> cancelCurrent) {
-        if (current != null && shouldStop.test(current)) cancelCurrent.accept(current);
         List<T> drained = new ArrayList<>();
         Iterator<T> it = waiting.iterator();
         while (it.hasNext()) {
@@ -192,6 +225,7 @@ final class AudioQueue<T> {
                 drained.add(item);
             }
         }
+        if (current != null && shouldStop.test(current)) cancelCurrent.accept(current);
         return drained;
     }
 }

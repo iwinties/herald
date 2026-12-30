@@ -84,10 +84,6 @@ final class WallCell implements MediaState.Output {
     private androidx.media3.exoplayer.video.VideoFrameMetadataListener frameCounter;
     private Runnable framePoll;
 
-    WallCell(CardView view, int index, CardSpec cell, Backend backend, Report report, CameraPerf.Tile tile) {
-        this(view, index, cell, backend, report, tile, null);
-    }
-
     WallCell(CardView view, int index, CardSpec cell, Backend backend, Report report,
             CameraPerf.Tile tile, WebRtcWall sharedWall) {
         this.tile = tile;
@@ -237,7 +233,7 @@ final class WallCell implements MediaState.Output {
             player.addListener(listener);
             frameCounter = (presentationTimeUs, releaseTimeNs, format, mediaFormat) -> frames.incrementAndGet();
             player.setVideoFrameMetadataListener(frameCounter);
-            if (curPerf != null && curPerf.wantsSamples()) perfPoll = VideoCard.sampleDecoder(player, frames, main, curPerf);
+            if (curPerf != null && curPerf.wantsSamples()) perfPoll = new VideoCard.DecoderSample(player, frames, main, curPerf);
             player.setVideoTextureView(view.wallTexture(index));
             main.postDelayed(timeout, (int) cell.video.get("timeout") * 1000L);
             player.prepare();
@@ -295,18 +291,7 @@ final class WallCell implements MediaState.Output {
     }
 
     @Override public void diagOutcome(String outcome, String failure, String fallback) {
-        CameraPerf cur = perf;
-        if (cur == null || cur.attempt() == null) return;
-        String resolved = outcome;
-        String resolvedFailure = failure;
-        if ("failed_before_frame".equals(outcome) && cur.hasStage("timeout")) {
-            resolved = "timeout";
-            if (resolvedFailure == null) resolvedFailure = "no_picture";
-        } else if ("failed_after_frame".equals(outcome) && cur.hasStage("stall_end")) {
-            resolved = "stall";
-            if (resolvedFailure == null) resolvedFailure = "timeout";
-        }
-        cur.attempt().complete(resolved, resolvedFailure);
+        if (perf != null) perf.outcome(outcome, failure);
     }
 
     @Override public void releasePlayer() {

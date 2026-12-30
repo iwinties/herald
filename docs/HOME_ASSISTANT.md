@@ -185,7 +185,7 @@ Open **Configure → Quick Controls** and select entities in HUD order: lights, 
 |---|---|---|
 | Entities | 2 on New Free or 3 on Original Free, in a row or column | Up to 10 |
 | Panels | One current panel | [8 saved panels](QUICK_CONTROLS.md#saved-panels), with mode links and manual selection |
-| Appearance | `square`, `tile`, `icon`, `chip` or `compact`, with a `scrim` or floating dock | Adds filled `quick_control` cards, a two-column `grid`, optional `look`, `radial` and `paged` layouts, custom `panel` docks, room titles, a clock, slide animations and 64 more Looks |
+| Appearance | `square`, `tile`, `icon`, `chip` or `compact`, with a `scrim` or floating dock | Adds filled `quick_control` cards, a two-column `grid`, optional `look`, `radial` and `paged` layouts, custom `panel` docks, room titles, a clock, slide animations and 74 more Looks |
 | Hold **OK** | | Adjust brightness, fan speed, temperature, volume, position or source in a grid, and [on any layout](QUICK_CONTROLS.md#a-second-action-on-one-tile) change HVAC mode or skip tracks |
 
 **Configure → Edit a tile** changes one tile in a form: its name, icons, colors, size, arrow step and what **OK** does, such as a script or a [Herald action](QUICK_CONTROLS.md#safety-confirmations--custom-tap-actions). With Pro it can also show a [picture or a small graph](QUICK_CONTROLS.md#pictures-and-graphs-pro).
@@ -313,7 +313,7 @@ Signed proxy URLs last the card duration or `sticky_cap` (15 minutes to 24 hours
 
 | TV | Camera notes |
 |---|---|
-| Android TV, Fire TV | Every transport. Hardware decoding with software fallback (`select.<tv>_video_decoder`). |
+| Android TV, Fire TV | Direct streams, WebRTC, WHEP, MJPEG and snapshots (no `push`). Hardware decoding with software fallback (`select.<tv>_video_decoder`). |
 | Samsung Tizen 9.0+ | Direct HTTP/HLS, `rtsp://` and pinned `rtsps://` (remuxed on the TV), WebRTC, WHEP, `push`, MJPEG and snapshots. Camera framing (`camera_crop_v1`). |
 | Samsung Tizen 4.0-8.x | As above, but WebRTC and WHEP go through Herald’s own bridge where the TV has no browser engine, with `fallback.push` as backup. Reports `camera_crop_v1: false`, so `streams[].crop` is ignored. |
 | LG webOS | Direct streams, WebRTC, WHEP, `push`, MJPEG and snapshots. Camera framing (`camera_crop_v1`). Software H.264 on webOS 23 and later, where the TV passes Herald’s decode check (`video_decoders`, `soft_h264`). |
@@ -662,7 +662,7 @@ conditions:
 
 ### Blueprints
 
-Prefer your own? [Copy any of the ten workflows](../examples/automations.md) or the [door chip that follows a light](../examples/automations.md#a-chip-for-an-open-door). Otherwise select an import badge. [Compare the camera examples](EXAMPLES.md#find-an-example). **Already using one?** Update both parts, save local edits, choose **Re-import blueprint** in **Settings → Automations & scenes → Blueprints**, and recheck TVs, cameras, labels and actions on one TV first. A blank target in the doorbell blueprints sends to all paired TVs.
+Prefer your own? [Copy standalone automation and script recipes](../examples/automations.md), including the [door chip that follows a light](../examples/automations.md#a-chip-for-an-open-door) and the [AI doorbell summary](../examples/automations.md#ai-doorbell-summary-and-30-minute-snooze). Otherwise select an import badge. [Compare the camera examples](EXAMPLES.md#find-an-example). **Already using one?** Update both parts, save local edits, choose **Re-import blueprint** in **Settings → Automations & scenes → Blueprints**, and recheck TVs, cameras, labels and actions on one TV first. A blank target in the doorbell blueprints sends to all paired TVs.
 
 | Blueprint | What it does |
 |---|---|

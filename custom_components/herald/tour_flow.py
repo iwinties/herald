@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from copy import deepcopy
 import math
 import re
 
@@ -74,6 +73,21 @@ def _find_tour(items: list[dict], tour_id: str | None) -> dict | None:
 def _tour_option_label(item: Mapping) -> str:
     clean_name = " ".join(str(item["name"]).splitlines())
     return f"{clean_name} ({item['id']})"
+
+
+def _tour_dropdown(items: list, key: str = "tour_id") -> dict:
+    """A required tour picker field that lists the tours in the given order."""
+    options = [
+        selector.SelectOptionDict(value=item["id"], label=_tour_option_label(item))
+        for item in items
+    ]
+    return {
+        vol.Required(key, default=items[0]["id"] if items else ""): selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=options, mode=selector.SelectSelectorMode.DROPDOWN
+            )
+        )
+    }
 
 
 def _format_tour_inline(item: Mapping) -> str:
@@ -658,16 +672,37 @@ class TourOptionsMixin:
             },
         )
 
-    async def _create_tour_step(self, step_id: str, user_input=None, *, starter: bool):
+    async def _tour_step_context(self, user_input, *, require_paid: bool):
+        """Return (manager, gate error, snapshot, revision, early form) for a tour step."""
         manager, gate_error, early = await self._tour_guard(
+            user_input, require_paid=require_paid
+        )
+        if early is not None:
+            return None, None, None, None, early
+        try:
+            snapshot, revision = self._load_tour_draft(manager, user_input)
+        except HomeAssistantError as exc:
+            return None, None, None, None, self._show_tours_unavailable(tour_error_key(exc))
+        return manager, gate_error, snapshot, revision, None
+
+    async def _save_tours(self, manager, revision, items, notice: str):
+        """Save against the displayed revision and return (next step, error key)."""
+        try:
+            validated = validate({"v": 1, "revision": revision, "items": items})
+            fresh_book = validate(await manager.save(revision, validated["items"]))
+        except HomeAssistantError as exc:
+            if self._tour_is_guest(manager):
+                return self._show_tours_guest("tour_denied"), None
+            # Preserve displayed revision and user draft without silent rebase.
+            return None, tour_error_key(exc)
+        return await self.async_step_camera_tours(book=fresh_book, notice=notice), None
+
+    async def _create_tour_step(self, step_id: str, user_input=None, *, starter: bool):
+        manager, gate_error, snapshot, revision, early = await self._tour_step_context(
             user_input, require_paid=True
         )
         if early is not None:
             return early
-        try:
-            snapshot, revision = self._load_tour_draft(manager, user_input)
-        except HomeAssistantError as exc:
-            return self._show_tours_unavailable(tour_error_key(exc))
 
         errors: dict[str, str] = {}
         if user_input is not None:
@@ -685,27 +720,10 @@ class TourOptionsMixin:
                 )
                 errors.update(form_errors)
                 if not errors and item is not None:
-                    next_items = [*deepcopy(snapshot["items"]), item]
-                    try:
-                        validated = validate(
-                            {
-                                "v": 1,
-                                "revision": revision,
-                                "items": next_items,
-                            }
-                        )
-                        fresh = await manager.save(revision, validated["items"])
-                        fresh_book = validate(fresh)
-                    except HomeAssistantError as exc:
-                        if self._tour_is_guest(manager):
-                            return self._show_tours_guest("tour_denied")
-                        # Preserve displayed revision and user draft without silent rebase.
-                        errors["base"] = tour_error_key(exc)
-                    else:
-                        self._clear_tour_draft()
-                        return await self.async_step_camera_tours(
-                            book=fresh_book, notice="created"
-                        )
+                    step, error = await self._save_tours(manager, revision, [*snapshot["items"], item], "created")
+                    if step is not None:
+                        return step
+                    errors["base"] = error
 
         text = await self._tour_text()
         taken = {item["id"] for item in snapshot["items"]}
@@ -750,15 +768,11 @@ class TourOptionsMixin:
         return await self._create_tour_step("tours_starter", user_input, starter=True)
 
     async def async_step_tours_edit(self, user_input=None):
-        manager, gate_error, early = await self._tour_guard(
+        manager, gate_error, snapshot, _revision, early = await self._tour_step_context(
             user_input, require_paid=True
         )
         if early is not None:
             return early
-        try:
-            snapshot, _revision = self._load_tour_draft(manager, user_input)
-        except HomeAssistantError as exc:
-            return self._show_tours_unavailable(tour_error_key(exc))
         items = snapshot["items"]
         if not items:
             return await self.async_step_camera_tours(book=snapshot)
@@ -775,22 +789,7 @@ class TourOptionsMixin:
                     self._tour_edit_id = chosen_id
                     return await self.async_step_tours_edit_form()
 
-        options = [
-            selector.SelectOptionDict(
-                value=item["id"], label=_tour_option_label(item)
-            )
-            for item in items
-        ]
-        schema = vol.Schema(
-            {
-                vol.Required("tour_id", default=items[0]["id"]): selector.SelectSelector(
-                    selector.SelectSelectorConfig(
-                        options=options,
-                        mode=selector.SelectSelectorMode.DROPDOWN,
-                    )
-                )
-            }
-        )
+        schema = vol.Schema(_tour_dropdown(items))
         return self.async_show_form(
             step_id="tours_edit",
             data_schema=schema,
@@ -811,7 +810,6 @@ class TourOptionsMixin:
             return await self.async_step_tours_edit()
         existing = _find_tour(snapshot["items"], edit_id)
         if existing is None:
-            self._clear_tour_draft()
             return await self.async_step_camera_tours()
 
         errors: dict[str, str] = {}
@@ -831,29 +829,13 @@ class TourOptionsMixin:
                 errors.update(form_errors)
                 if not errors and updated is not None:
                     next_items = [
-                        updated if item["id"] == edit_id else deepcopy(item)
+                        updated if item["id"] == edit_id else item
                         for item in snapshot["items"]
                     ]
-                    try:
-                        validated = validate(
-                            {
-                                "v": 1,
-                                "revision": revision,
-                                "items": next_items,
-                            }
-                        )
-                        fresh = await manager.save(revision, validated["items"])
-                        fresh_book = validate(fresh)
-                    except HomeAssistantError as exc:
-                        if self._tour_is_guest(manager):
-                            return self._show_tours_guest("tour_denied")
-                        # Keep original displayed revision and draft intact on conflict/error.
-                        errors["base"] = tour_error_key(exc)
-                    else:
-                        self._clear_tour_draft()
-                        return await self.async_step_camera_tours(
-                            book=fresh_book, notice="updated"
-                        )
+                    step, error = await self._save_tours(manager, revision, next_items, "updated")
+                    if step is not None:
+                        return step
+                    errors["base"] = error
 
         text = await self._tour_text()
         defaults = {
@@ -897,15 +879,11 @@ class TourOptionsMixin:
         )
 
     async def async_step_tours_reorder(self, user_input=None):
-        manager, gate_error, early = await self._tour_guard(
+        manager, gate_error, snapshot, _revision, early = await self._tour_step_context(
             user_input, require_paid=True
         )
         if early is not None:
             return early
-        try:
-            snapshot, _revision = self._load_tour_draft(manager, user_input)
-        except HomeAssistantError as exc:
-            return self._show_tours_unavailable(tour_error_key(exc))
         reorderable = [item for item in snapshot["items"] if len(item["feeds"]) >= 2]
         if not reorderable:
             return await self.async_step_camera_tours(book=snapshot)
@@ -922,24 +900,7 @@ class TourOptionsMixin:
                     self._tour_reorder_id = chosen_id
                     return await self.async_step_tours_reorder_form()
 
-        options = [
-            selector.SelectOptionDict(
-                value=item["id"], label=_tour_option_label(item)
-            )
-            for item in reorderable
-        ]
-        schema = vol.Schema(
-            {
-                vol.Required(
-                    "tour_id", default=reorderable[0]["id"]
-                ): selector.SelectSelector(
-                    selector.SelectSelectorConfig(
-                        options=options,
-                        mode=selector.SelectSelectorMode.DROPDOWN,
-                    )
-                )
-            }
-        )
+        schema = vol.Schema(_tour_dropdown(reorderable))
         return self.async_show_form(
             step_id="tours_reorder",
             data_schema=schema,
@@ -960,7 +921,6 @@ class TourOptionsMixin:
             return await self.async_step_tours_reorder()
         existing = _find_tour(snapshot["items"], reorder_id)
         if existing is None or len(existing["feeds"]) < 2:
-            self._clear_tour_draft()
             return await self.async_step_camera_tours()
 
         original_feeds = list(existing["feeds"])
@@ -983,34 +943,18 @@ class TourOptionsMixin:
                     else:
                         seen_slots.add(choice)
                         new_feeds.append(choice)
-                if not errors and len(new_feeds) == len(original_feeds):
+                if not errors:
                     if new_feeds == original_feeds:
-                        self._clear_tour_draft()
                         return await self.async_step_camera_tours(book=snapshot)
-                    updated = {**deepcopy(existing), "feeds": new_feeds}
+                    updated = {**existing, "feeds": new_feeds}
                     next_items = [
-                        updated if item["id"] == reorder_id else deepcopy(item)
+                        updated if item["id"] == reorder_id else item
                         for item in snapshot["items"]
                     ]
-                    try:
-                        validated = validate(
-                            {
-                                "v": 1,
-                                "revision": revision,
-                                "items": next_items,
-                            }
-                        )
-                        fresh = await manager.save(revision, validated["items"])
-                        fresh_book = validate(fresh)
-                    except HomeAssistantError as exc:
-                        if self._tour_is_guest(manager):
-                            return self._show_tours_guest("tour_denied")
-                        errors["base"] = tour_error_key(exc)
-                    else:
-                        self._clear_tour_draft()
-                        return await self.async_step_camera_tours(
-                            book=fresh_book, notice="reordered"
-                        )
+                    step, error = await self._save_tours(manager, revision, next_items, "reordered")
+                    if step is not None:
+                        return step
+                    errors["base"] = error
 
         text = await self._tour_text()
         unavailable_tag = text["unavailable_tag"]
@@ -1052,15 +996,11 @@ class TourOptionsMixin:
         )
 
     async def async_step_tours_duplicate(self, user_input=None):
-        manager, gate_error, early = await self._tour_guard(
+        manager, gate_error, snapshot, revision, early = await self._tour_step_context(
             user_input, require_paid=True
         )
         if early is not None:
             return early
-        try:
-            snapshot, revision = self._load_tour_draft(manager, user_input)
-        except HomeAssistantError as exc:
-            return self._show_tours_unavailable(tour_error_key(exc))
         items = snapshot["items"]
         if not items and user_input is None:
             return await self.async_step_camera_tours(book=snapshot)
@@ -1100,44 +1040,16 @@ class TourOptionsMixin:
                     tour_id = suggest_tour_id(name, taken)
 
                 if not errors and source is not None:
-                    copied = {**deepcopy(source), "id": tour_id, "name": name}
-                    next_items = [*deepcopy(items), copied]
-                    try:
-                        validated = validate(
-                            {
-                                "v": 1,
-                                "revision": revision,
-                                "items": next_items,
-                            }
-                        )
-                        fresh = await manager.save(revision, validated["items"])
-                        fresh_book = validate(fresh)
-                    except HomeAssistantError as exc:
-                        if self._tour_is_guest(manager):
-                            return self._show_tours_guest("tour_denied")
-                        errors["base"] = tour_error_key(exc)
-                    else:
-                        self._clear_tour_draft()
-                        return await self.async_step_camera_tours(
-                            book=fresh_book, notice="duplicated"
-                        )
+                    copied = {**source, "id": tour_id, "name": name}
+                    step, error = await self._save_tours(manager, revision, [*items, copied], "duplicated")
+                    if step is not None:
+                        return step
+                    errors["base"] = error
 
-        options = [
-            selector.SelectOptionDict(
-                value=item["id"], label=_tour_option_label(item)
-            )
-            for item in items
-        ]
         valid_ids = {item["id"] for item in items}
-        default_source = items[0]["id"] if items else ""
         schema = vol.Schema(
             {
-                vol.Required("source", default=default_source): selector.SelectSelector(
-                    selector.SelectSelectorConfig(
-                        options=options,
-                        mode=selector.SelectSelectorMode.DROPDOWN,
-                    )
-                ),
+                **_tour_dropdown(items, "source"),
                 vol.Required("name"): selector.TextSelector({"type": "text"}),
                 vol.Optional("tour_id"): selector.TextSelector({"type": "text"}),
             }
@@ -1163,15 +1075,11 @@ class TourOptionsMixin:
 
     async def async_step_tours_delete(self, user_input=None):
         # Pure deletion is allowed both on Pro and after Pro expiry.
-        manager, _gate_error, early = await self._tour_guard(
+        _manager, _gate_error, snapshot, _revision, early = await self._tour_step_context(
             user_input, require_paid=False
         )
         if early is not None:
             return early
-        try:
-            snapshot, _revision = self._load_tour_draft(manager, user_input)
-        except HomeAssistantError as exc:
-            return self._show_tours_unavailable(tour_error_key(exc))
         items = snapshot["items"]
         if not items:
             return await self.async_step_camera_tours(book=snapshot)
@@ -1185,22 +1093,7 @@ class TourOptionsMixin:
                 self._tour_delete_id = chosen_id
                 return await self.async_step_tours_delete_confirm()
 
-        options = [
-            selector.SelectOptionDict(
-                value=item["id"], label=_tour_option_label(item)
-            )
-            for item in items
-        ]
-        schema = vol.Schema(
-            {
-                vol.Required("tour_id", default=items[0]["id"]): selector.SelectSelector(
-                    selector.SelectSelectorConfig(
-                        options=options,
-                        mode=selector.SelectSelectorMode.DROPDOWN,
-                    )
-                )
-            }
-        )
+        schema = vol.Schema(_tour_dropdown(items))
         return self.async_show_form(
             step_id="tours_delete",
             data_schema=schema,
@@ -1222,7 +1115,6 @@ class TourOptionsMixin:
             return await self.async_step_tours_delete()
         target = _find_tour(snapshot["items"], delete_id)
         if target is None:
-            self._clear_tour_draft()
             return await self.async_step_camera_tours()
 
         errors: dict[str, str] = {}
@@ -1230,30 +1122,11 @@ class TourOptionsMixin:
             if not user_input.get("confirm"):
                 errors["confirm"] = "tour_confirm"
             else:
-                remaining = [
-                    deepcopy(item)
-                    for item in snapshot["items"]
-                    if item["id"] != delete_id
-                ]
-                try:
-                    validated = validate(
-                        {
-                            "v": 1,
-                            "revision": revision,
-                            "items": remaining,
-                        }
-                    )
-                    fresh = await manager.save(revision, validated["items"])
-                    fresh_book = validate(fresh)
-                except HomeAssistantError as exc:
-                    if self._tour_is_guest(manager):
-                        return self._show_tours_guest("tour_denied")
-                    errors["base"] = tour_error_key(exc)
-                else:
-                    self._clear_tour_draft()
-                    return await self.async_step_camera_tours(
-                        book=fresh_book, notice="deleted"
-                    )
+                remaining = [item for item in snapshot["items"] if item["id"] != delete_id]
+                step, error = await self._save_tours(manager, revision, remaining, "deleted")
+                if step is not None:
+                    return step
+                errors["base"] = error
 
         schema = vol.Schema(
             {vol.Required("confirm", default=False): selector.BooleanSelector()}
@@ -1270,15 +1143,11 @@ class TourOptionsMixin:
         )
 
     async def async_step_tours_yaml(self, user_input=None):
-        manager, _gate_error, early = await self._tour_guard(
+        _manager, _gate_error, snapshot, _revision, early = await self._tour_step_context(
             user_input, require_paid=False
         )
         if early is not None:
             return early
-        try:
-            snapshot, _revision = self._load_tour_draft(manager, user_input)
-        except HomeAssistantError as exc:
-            return self._show_tours_unavailable(tour_error_key(exc))
         items = snapshot["items"]
         if not items:
             return await self.async_step_camera_tours(book=snapshot)
@@ -1296,12 +1165,6 @@ class TourOptionsMixin:
                 return await self.async_step_tours_yaml_show()
 
         text = await self._tour_text()
-        tour_options = [
-            selector.SelectOptionDict(
-                value=item["id"], label=_tour_option_label(item)
-            )
-            for item in items
-        ]
         action_options = [
             selector.SelectOptionDict(
                 value=act, label=text[f"action_{act}"]
@@ -1310,12 +1173,7 @@ class TourOptionsMixin:
         ]
         schema = vol.Schema(
             {
-                vol.Required("tour_id", default=items[0]["id"]): selector.SelectSelector(
-                    selector.SelectSelectorConfig(
-                        options=tour_options,
-                        mode=selector.SelectSelectorMode.DROPDOWN,
-                    )
-                ),
+                **_tour_dropdown(items),
                 vol.Required("action", default="start"): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=action_options,
@@ -1333,7 +1191,6 @@ class TourOptionsMixin:
 
     async def async_step_tours_yaml_show(self, user_input=None):
         if user_input is not None:
-            self._clear_tour_draft()
             return await self.async_step_camera_tours()
         manager, _gate_error, early = await self._tour_guard(
             None, require_paid=False
@@ -1347,7 +1204,6 @@ class TourOptionsMixin:
         tour_id, action = selection
         target = _find_tour(snapshot["items"], tour_id)
         if target is None or action not in TOUR_ACTIONS:
-            self._clear_tour_draft()
             return await self.async_step_camera_tours()
 
         text = await self._tour_text()

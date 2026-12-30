@@ -471,9 +471,8 @@ Show up to four cameras at once, full screen. Press Back to return to the corner
 
 ```yaml
 action: herald.show_monitor
-target:
-  entity_id: notify.living_room_tv
 data:
+  entity_id: notify.living_room_tv
   id: wall
   mode: wall
   max: 4
@@ -492,9 +491,8 @@ On Original Free or Pro, to cycle through the cameras one at a time instead, use
 
 ```yaml
 action: herald.show_monitor
-target:
-  entity_id: notify.living_room_tv
 data:
+  entity_id: notify.living_room_tv
   id: cameras
   mode: single
   streams: [camera.driveway, camera.front_door, camera.yard, camera.garage]
@@ -531,9 +529,8 @@ If the wall has more cameras than `max`, press **Left** or **Right** to turn pag
 
 ```yaml
 action: herald.show_monitor
-target:
-  entity_id: notify.living_room_tv
 data:
+  entity_id: notify.living_room_tv
   id: wall
   mode: wall
   max: 4

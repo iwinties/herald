@@ -606,10 +606,6 @@ async def async_pair_wireless(
                     "TV returned an invalid Wireless debugging device identifier.",
                 )
             return guid
-    except asyncio.CancelledError:
-        raise
-    except AdbUpdateError:
-        raise
     except (InvalidTag, ValueError, UnicodeDecodeError):
         raise AdbUpdateError(
             "adb_pair_failed",

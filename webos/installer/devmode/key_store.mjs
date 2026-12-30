@@ -432,7 +432,7 @@ function writeFileAtomic(targetPath, content, mode = 0o600) {
   }
 }
 
-function redactSecretInText(text, secret) {
+export function redactSecretInText(text, secret) {
   if (text === null || text === undefined) {
     return null;
   }
@@ -517,7 +517,7 @@ function normalizeHostForComparison(host) {
   return trimmed;
 }
 
-function canonicalizePathForLock(targetPath) {
+export function canonicalizePath(targetPath) {
   const abs = path.resolve(targetPath);
   const tail = [];
   let cursor = abs;
@@ -719,7 +719,7 @@ export class TvProfileStore {
         return await fn(null);
       }
 
-      const canonicalTvDir = canonicalizePathForLock(tvDir);
+      const canonicalTvDir = canonicalizePath(tvDir);
       const abstractAddr = `\0herald-tvstore-v1-${crypto
         .createHash("sha256")
         .update(canonicalTvDir)

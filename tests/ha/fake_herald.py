@@ -16,7 +16,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
-import base64
 import json
 from aiohttp import web
 from cryptography import x509
@@ -1445,6 +1444,30 @@ async def action(hass, service, **data):
     return await hass.services.async_call(
         "herald", service, data, blocking=True, return_response=True
     )
+
+
+@contextmanager
+def broken_storage(key, *, writes=False, reads=False):
+    """The disk refuses one .storage file. Home Assistant's real Store sees it, and hides a failed write."""
+    from unittest.mock import patch
+
+    from homeassistant.exceptions import HomeAssistantError
+    from homeassistant.helpers import storage
+    from homeassistant.util.file import WriteError
+
+    def on(fails, real, error):
+        def call(path, *args, **kwargs):
+            if fails and Path(path).name == key:
+                raise error("the disk refused it")
+            return real(path, *args, **kwargs)
+        return call
+
+    with (
+        patch.object(storage, "write_utf8_file", on(writes, storage.write_utf8_file, WriteError)),
+        patch.object(storage, "write_utf8_file_atomic", on(writes, storage.write_utf8_file_atomic, WriteError)),
+        patch.object(storage.json_util, "load_json", on(reads, storage.json_util.load_json, HomeAssistantError)),
+    ):
+        yield
 
 
 async def until(condition, timeout=60):

@@ -165,11 +165,8 @@ final class MjpegParser {
             } else if (phase == 1) {
                 // Handle empty-header parts ("--b\r\n\r\n<JPEG>") and headerless parts ("--b\r\n<JPEG>").
                 int rem = len - pos;
-                if (rem == 0) break;
                 if (data[pos] == '\n') {
                     pos += 1;
-                    expectedLength = -1;
-                    scanCursor = 0;
                     phase = 2;
                     continue;
                 }
@@ -177,8 +174,6 @@ final class MjpegParser {
                     if (rem < 2) break;
                     if (data[pos + 1] == '\n') {
                         pos += 2;
-                        expectedLength = -1;
-                        scanCursor = 0;
                         phase = 2;
                         continue;
                     }
@@ -186,8 +181,6 @@ final class MjpegParser {
                 if ((data[pos] & 0xFF) == 0xFF) {
                     if (rem < 2) break;
                     if ((data[pos + 1] & 0xFF) == 0xD8) {
-                        expectedLength = -1;
-                        scanCursor = 0;
                         phase = 2;
                         continue;
                     }
@@ -216,7 +209,7 @@ final class MjpegParser {
                 if (expectedLength > 0) {
                     if (len - pos < expectedLength) {
                         // Also check whether an overstated Content-Length ran past the next boundary already in buffer.
-                        int early = indexOf(data, pos + Math.max(0, scanCursor), len, delimiter);
+                        int early = indexOf(data, pos + scanCursor, len, delimiter);
                         if (early >= pos) {
                             emitTrimmed(data, pos, early, frames);
                             pos = early;
@@ -229,7 +222,7 @@ final class MjpegParser {
                         break;
                     }
                     int searchEnd = Math.min(len, pos + expectedLength + delimiter.length - 1);
-                    int early = indexOf(data, pos + Math.max(0, scanCursor), searchEnd, delimiter);
+                    int early = indexOf(data, pos + scanCursor, searchEnd, delimiter);
                     if (early >= pos && early < pos + expectedLength) {
                         emitTrimmed(data, pos, early, frames);
                         pos = early;
@@ -247,7 +240,7 @@ final class MjpegParser {
                     expectedLength = -1;
                     scanCursor = 0;
                 } else {
-                    int searchFrom = pos + Math.max(0, scanCursor);
+                    int searchFrom = pos + scanCursor;
                     int idx = indexOf(data, searchFrom, len, delimiter);
                     if (idx < 0) {
                         if (len - pos > MAX_FRAME_BYTES) {

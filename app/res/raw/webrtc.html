@@ -249,13 +249,13 @@ function classifyPlayError(v, err) {
 
 function readStatsDecoded(stats, p) {
   if (!stats || typeof stats.forEach !== 'function') {
-    return {supported: false, decoded: 0, width: 0, height: 0};
+    return {decoded: 0, width: 0, height: 0};
   }
   var transceiver = p && typeof p.getTransceivers === 'function'
     ? p.getTransceivers().find(function (t) { return t && t.receiver && t.receiver.track && t.receiver.track.kind === 'video'; })
     : null;
   var track = transceiver && transceiver.receiver.track;
-  var supported = false, decoded = 0, width = 0, height = 0, seen = {}, rows = 0;
+  var decoded = 0, width = 0, height = 0, seen = {}, rows = 0;
   stats.forEach(function (r) {
     if (!r || r.type !== 'inbound-rtp' || (r.kind || r.mediaType) !== 'video' || r.isRemote) return;
     if (track && r.trackIdentifier && r.trackIdentifier !== track.id) return;
@@ -268,7 +268,6 @@ function readStatsDecoded(stats, p) {
     seen[id] = true;
     rows += 1;
     if (Number.isFinite(r.framesDecoded)) {
-      supported = true;
       decoded += r.framesDecoded;
     }
     if (Number.isFinite(r.frameWidth) && r.frameWidth > width) {
@@ -276,7 +275,7 @@ function readStatsDecoded(stats, p) {
       height = Number.isFinite(r.frameHeight) ? r.frameHeight : height;
     }
   });
-  return {supported: supported, decoded: decoded, width: width, height: height};
+  return {decoded: decoded, width: width, height: height};
 }
 
 function readSyncDecodedDelta(s, v) {
@@ -292,7 +291,7 @@ function readSyncDecodedDelta(s, v) {
     if (s.baseWebkit === null || w < s.baseWebkit) s.baseWebkit = 0;
     wDelta = w - s.baseWebkit;
   }
-  return {hasDom: (qDelta >= 0 || wDelta >= 0), domFrames: Math.max(0, qDelta, wDelta)};
+  return {domFrames: Math.max(0, qDelta, wDelta)};
 }
 
 function currentProbeFrames(s, v) {
@@ -335,7 +334,6 @@ function maybePollStats(s, v, minIntervalMs) {
     s.statsInFlight = false;
     s.statsErrors = 0;
     var info = readStatsDecoded(stats, pRef);
-    if (info.supported) s.statsSupported = true;
     if (info.width > 0 && info.height > 0) { s.statsWidth = info.width; s.statsHeight = info.height; }
     if (info.decoded > s.statsDecoded) {
       s.statsDecoded = info.decoded;
@@ -639,7 +637,7 @@ async function startSlot(slot, gen, kind, url, servers, channel, muted, diagnost
     gotAnswer: false, failedSent: false, disconnectTimer: null, frameRead: null,
     diag: null, timers: [], rVfcId: null, probeFrames: probeFrames, watchingFirst: false,
     playSeq: 0, rvfcCount: 0, baseQuality: probeFrames ? readPlaybackQuality(v) : null,
-    baseWebkit: probeFrames ? readWebkitDecoded(v) : null, statsDecoded: 0, statsSupported: false,
+    baseWebkit: probeFrames ? readWebkitDecoded(v) : null, statsDecoded: 0,
     statsInFlight: false, statsPendingSince: 0, statsLastAt: -1, statsErrors: 0,
     statsDisabled: false, statsSeq: 0, statsWidth: 0, statsHeight: 0, lastSyncFrames: 0,
     probeTimer: null, playingHandler: null

@@ -13,6 +13,7 @@ from homeassistant.util import dt
 
 from . import diagnostics, services
 from .const import DOMAIN
+from .webos_playback import _box_stream
 
 _TRANSPORT = {
     "direct": "Direct stream",
@@ -384,15 +385,6 @@ def _failure_detail(attempt):
     return ", ".join(parts)
 
 
-def _box_stream(box):
-    stream = getattr(box, "event_stream", None)
-    if isinstance(stream, str) and stream:
-        return stream
-    data = getattr(box, "data", None)
-    data_stream = data.get("stream") if isinstance(data, dict) else None
-    return data_stream if isinstance(data_stream, str) and data_stream else None
-
-
 def last_screen_summary(box):
     """A failed test cannot establish that the TV is asleep."""
     health = box.health.snapshot()
@@ -632,7 +624,6 @@ class Observation:
             ms = details.get("ms") if playing else None
             if self.first_ms is None and _valid_ms(ms):
                 self.first_ms = ms
-                self.played = True
             return
 
     def apply_diagnostics(self, primary, fallback):
@@ -1152,7 +1143,7 @@ def suggest_route(routes, *, overlay_visible="unknown", playback_continued="unkn
     best_tv, best_df = _pick_best_routes(routes)
 
     if vis == "no":
-        if best_df is not None and (best_tv is None or best_tv["route"] not in _DECODER_FREE_ROUTES):
+        if best_df is not None and best_tv["route"] not in _DECODER_FREE_ROUTES:
             return (
                 f"Overlay was not visible on screen. Try **{best_df['label']}** (decoder-free) "
                 "or verify Herald overlay display while the TV is idle."
@@ -1193,11 +1184,6 @@ def suggest_route(routes, *, overlay_visible="unknown", playback_continued="unkn
             return (
                 f"**{best_tv['label']}** (first frame {best_tv['timing']}). "
                 "Overlay visibility and uninterrupted playback were confirmed."
-            )
-        if best_df is not None:
-            return (
-                f"**{best_df['label']}** (first frame {best_df['timing']}). "
-                "Overlay visibility and uninterrupted playback were confirmed without fallback."
             )
         return (
             f"**{best_tv['label']}** used the backup. You confirmed the camera appeared "

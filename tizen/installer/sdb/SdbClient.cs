@@ -1095,10 +1095,6 @@ public sealed class SdbClient : IAsyncDisposable, IDisposable
             {
                 throw;
             }
-            catch (InvalidDataException)
-            {
-                throw;
-            }
             catch (OperationCanceledException ex) when (!callerToken.IsCancellationRequested)
             {
                 throw new SdbException(publicKeySent

@@ -23,7 +23,7 @@ Expanding a section only changes the editor. Keep the same keys under `data` in 
 
 ### Common options
 
-**Look** on a card, status chip or camera monitor and **Chip Look** in **Change TV display** offer all 74 built-in Looks. You can also type a saved Look’s exact name or ID. Home Assistant checks each selected TV separately. For example, `Movie Night` can use different colors on two TVs. An exact ID takes precedence. If two Looks have the same name, the error lists the IDs so you can choose one.
+**Look** on a card, status chip or camera monitor and **Chip Look** in **Change TV display** offer all 84 built-in Looks. You can also type a saved Look’s exact name or ID. Home Assistant checks each selected TV separately. For example, `Movie Night` can use different colors on two TVs. An exact ID takes precedence. If two Looks have the same name, the error lists the IDs so you can choose one.
 
 [Move artwork on a card](EXAMPLES.md#move-the-artwork) with `style.effect_x`, `style.effect_y` and `style.effect_scale`. For patterns on cards or chips, use `pattern_x`, `pattern_y`, `pattern_scale` and `pattern_mode` under `style`. Coordinates use 0 to 100, or -1 for Auto. Sizes use 40 to 600 in steps of 10. The new visual options require 0.8.0 and Pro on the TV. [Style reference](API.md#position-effects-and-patterns)
 

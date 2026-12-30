@@ -1682,7 +1682,8 @@
       "tour_duplicate_camera": "Vsako kamero izberite le enkrat.",
       "tour_confirm": "Za izbris tega obhoda kamer označite potrditveno polje.",
       "webos_only": "Nastavitve predvajanja kamer webOS veljajo le za televizorje LG webOS.",
-      "invalid_mac": "Vnesite naslov MAC televizorja, na primer 00:00:5E:00:53:01."
+      "invalid_mac": "Vnesite naslov MAC televizorja, na primer 00:00:5E:00:53:01.",
+      "usage_stats_save_failed": "Home Assistant ni mogel shraniti nastavitve statistike uporabe. Poskusite znova."
     }
   },
   "issues": {

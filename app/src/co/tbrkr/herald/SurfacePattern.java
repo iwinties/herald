@@ -77,14 +77,7 @@ final class SurfacePattern extends GradientDrawable {
     void configureCard(Map<String,Object> style, int height, int accent, int background, int alpha) {
         lightVisible(false);
         if (LookMotif.isActive(style)) {
-            motifStyle = style;
-            motifSurface = "card";
-            motifAccentHex = LookMotif.rgbHex(accent & 0xffffff);
-            motifLevel = LookMotif.LiveLevel.idleDefault();
-            if (motifCanvas == null) motifCanvas = new MotifCanvas();
-            light = null;
-            ink = null;
-            invalidateSelf();
+            configureMotif(style, "card", LookMotif.rgbHex(accent & 0xffffff), null);
             return;
         }
         motifSurface = null;
@@ -95,22 +88,19 @@ final class SurfacePattern extends GradientDrawable {
     }
 
     void configureMotifChip(Map<String, Object> style, String accentHex, LookMotif.LiveLevel level) {
-        motifStyle = style;
-        motifSurface = "chip";
-        motifAccentHex = accentHex;
-        motifLevel = level != null ? level : LookMotif.LiveLevel.idleDefault();
-        if (motifCanvas == null) motifCanvas = new MotifCanvas();
-        light = null;
-        ink = null;
-        invalidateSelf();
+        configureMotif(style, "chip", accentHex, level);
     }
 
     void configureMotifTile(Map<String, Object> style, String accentHex, int slotIdx, boolean focused, LookMotif.LiveLevel level) {
-        motifStyle = style;
-        motifSurface = "tile";
-        motifAccentHex = accentHex;
         motifSlot = slotIdx;
         motifFocused = focused;
+        configureMotif(style, "tile", accentHex, level);
+    }
+
+    private void configureMotif(Map<String, Object> style, String surface, String accentHex, LookMotif.LiveLevel level) {
+        motifStyle = style;
+        motifSurface = surface;
+        motifAccentHex = accentHex;
         motifLevel = level != null ? level : LookMotif.LiveLevel.idleDefault();
         if (motifCanvas == null) motifCanvas = new MotifCanvas();
         light = null;

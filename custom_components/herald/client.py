@@ -314,24 +314,7 @@ class HeraldClient:
                 if not isinstance(data, dict) or not (
                     200 <= response.status < 300 and data.get("ok") is True
                 ):
-                    error = data.get("error") if isinstance(data, dict) else None
-                    if response.status == 402:
-                        pro_msg = (
-                            error
-                            if isinstance(error, str)
-                            and re.fullmatch(
-                                r"Herald Pro required for [A-Za-z0-9 _.-]{1,64}(?: \(https://herald\.tbrkr\.co\))?",
-                                error,
-                            )
-                            else "Herald Pro required. Open Herald Pro on your TV to activate it."
-                        )
-                        raise ApiError(402, pro_msg)
-                    raise ApiError(
-                        response.status,
-                        error
-                        if isinstance(error, str) and error in SAFE_ERRORS
-                        else "request failed",
-                    )
+                    self._raise_http_error(response.status, data)
                 return data
         except aiohttp.ServerFingerprintMismatch:
             raise ApiError(0, "certificate changed") from None
@@ -347,6 +330,27 @@ class HeraldClient:
                 error=network_error(exc),
                 lost=uncertain and announcement is not None and announcement.sent,
             ) from None
+
+    @staticmethod
+    def _raise_http_error(status, data):
+        error = data.get("error") if isinstance(data, dict) else None
+        if status == 402:
+            pro_msg = (
+                error
+                if isinstance(error, str)
+                and re.fullmatch(
+                    r"Herald Pro required for [A-Za-z0-9 _.-]{1,64}(?: \(https://herald\.tbrkr\.co\))?",
+                    error,
+                )
+                else "Herald Pro required. Open Herald Pro on your TV to activate it."
+            )
+            raise ApiError(402, pro_msg)
+        raise ApiError(
+            status,
+            error
+            if isinstance(error, str) and error in SAFE_ERRORS
+            else "request failed",
+        )
 
     async def request_bytes(self, method, path, *, max_bytes=262144):
         if self.fingerprint is None:
@@ -370,24 +374,7 @@ class HeraldClient:
                         data = await response.json(content_type=None)
                     except ValueError:
                         data = {}
-                    error = data.get("error") if isinstance(data, dict) else None
-                    if response.status == 402:
-                        pro_msg = (
-                            error
-                            if isinstance(error, str)
-                            and re.fullmatch(
-                                r"Herald Pro required for [A-Za-z0-9 _.-]{1,64}(?: \(https://herald\.tbrkr\.co\))?",
-                                error,
-                            )
-                            else "Herald Pro required. Open Herald Pro on your TV to activate it."
-                        )
-                        raise ApiError(402, pro_msg)
-                    raise ApiError(
-                        response.status,
-                        error
-                        if isinstance(error, str) and error in SAFE_ERRORS
-                        else "request failed",
-                    )
+                    self._raise_http_error(response.status, data)
                 if response.content_length is not None and response.content_length > max_bytes:
                     raise ApiError(413, "body too large")
                 buf = bytearray()
@@ -396,8 +383,6 @@ class HeraldClient:
                         raise ApiError(413, "body too large")
                     buf.extend(chunk)
                 return bytes(buf), (response.content_type or "application/octet-stream")
-        except ApiError:
-            raise
         except aiohttp.ServerFingerprintMismatch:
             raise ApiError(0, "certificate changed") from None
         except aiohttp.ClientSSLError:

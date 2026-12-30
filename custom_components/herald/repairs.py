@@ -223,7 +223,6 @@ class ShortcutRepair(RepairsFlow):
                     )
                 if refusal is not None:
                     return self.async_abort(reason=refusal)
-                options = entry.options or {}
                 target = adb_updater.adb_target_from_entry(entry)
                 async with adb_remote.paused(box):
                     await adb_updater.enable_shortcut_over_adb(
@@ -263,136 +262,78 @@ class ShortcutRepair(RepairsFlow):
         )
 
 
-class OverlayRepair(RepairsFlow):
+class _AdbGrantRepair(RepairsFlow):
+    _data_attr: str
+    _grant_attr: str
+
+    async def async_step_init(self, user_input=None):
+        errors = {}
+        entry = self.hass.config_entries.async_get_entry(
+            getattr(self, self._data_attr).get("entry_id")
+        )
+        if entry is None:
+            return self.async_abort(reason="unknown_entry")
+        box = getattr(entry, "runtime_data", None)
+        if is_non_android_edition(getattr(box, "data", None)):
+            return self.async_abort(reason="unsupported_edition")
+        if _is_submitted(user_input):
+            options = entry.options or {}
+            target = adb_updater.adb_target_from_entry(entry)
+            key_kwargs = {"require_pub": False} if target.mode == adb_updater.ADB_MODE_WIRELESS else {}
+            try:
+                key_path, _ = await adb_updater.ensure_adb_key(
+                    self.hass, options.get("adb_key_path") or None, **key_kwargs
+                )
+                async with adb_remote.paused(box):
+                    await getattr(adb_updater, self._grant_attr)(
+                        self.hass,
+                        target.host,
+                        target.port,
+                        key_path,
+                        **adb_updater.wireless_kwargs(target),
+                    )
+            except adb_updater.AdbUpdateError as exc:
+                errors["base"] = "grant_failed" if exc.code == "adb_grant_failed" else "cannot_connect"
+                await _note_adb(entry, exc)
+            else:
+                await _note_adb(entry)
+                box = getattr(entry, "runtime_data", None)
+                if box is not None:
+                    await box.async_request_refresh()
+                return self.async_create_entry(data={})
+        return self.async_show_form(
+            step_id="init", data_schema=vol.Schema({}), errors=errors
+        )
+
+
+class OverlayRepair(_AdbGrantRepair):
     """Allow Herald's overlay over ADB, where Fire OS has no setting for it (PLAN-20261209-fire-tv-support T03)."""
+
+    _data_attr = "overlay_data"
+    _grant_attr = "grant_overlay_over_adb"
 
     def __init__(self, data):
         self.overlay_data = data or {}
 
-    async def async_step_init(self, user_input=None):
-        errors = {}
-        entry = self.hass.config_entries.async_get_entry(self.overlay_data.get("entry_id"))
-        if entry is None:
-            return self.async_abort(reason="unknown_entry")
-        box = getattr(entry, "runtime_data", None)
-        if is_non_android_edition(getattr(box, "data", None)):
-            return self.async_abort(reason="unsupported_edition")
-        if _is_submitted(user_input):
-            options = entry.options or {}
-            target = adb_updater.adb_target_from_entry(entry)
-            key_kwargs = {"require_pub": False} if target.mode == adb_updater.ADB_MODE_WIRELESS else {}
-            try:
-                key_path, _ = await adb_updater.ensure_adb_key(
-                    self.hass, options.get("adb_key_path") or None, **key_kwargs
-                )
-                async with adb_remote.paused(box):
-                    await adb_updater.grant_overlay_over_adb(
-                        self.hass,
-                        target.host,
-                        target.port,
-                        key_path,
-                        **adb_updater.wireless_kwargs(target),
-                    )
-            except adb_updater.AdbUpdateError as exc:
-                errors["base"] = "grant_failed" if exc.code == "adb_grant_failed" else "cannot_connect"
-                await _note_adb(entry, exc)
-            else:
-                await _note_adb(entry)
-                box = getattr(entry, "runtime_data", None)
-                if box is not None:
-                    await box.async_request_refresh()
-                return self.async_create_entry(data={})
-        return self.async_show_form(
-            step_id="init", data_schema=vol.Schema({}), errors=errors
-        )
 
-
-class UsageStatsRepair(RepairsFlow):
+class UsageStatsRepair(_AdbGrantRepair):
     """Grant Herald foreground app access (GET_USAGE_STATS) over ADB."""
+
+    _data_attr = "usage_data"
+    _grant_attr = "grant_usage_stats_over_adb"
 
     def __init__(self, data):
         self.usage_data = data or {}
 
-    async def async_step_init(self, user_input=None):
-        errors = {}
-        entry = self.hass.config_entries.async_get_entry(self.usage_data.get("entry_id"))
-        if entry is None:
-            return self.async_abort(reason="unknown_entry")
-        box = getattr(entry, "runtime_data", None)
-        if is_non_android_edition(getattr(box, "data", None)):
-            return self.async_abort(reason="unsupported_edition")
-        if _is_submitted(user_input):
-            options = entry.options or {}
-            target = adb_updater.adb_target_from_entry(entry)
-            key_kwargs = {"require_pub": False} if target.mode == adb_updater.ADB_MODE_WIRELESS else {}
-            try:
-                key_path, _ = await adb_updater.ensure_adb_key(
-                    self.hass, options.get("adb_key_path") or None, **key_kwargs
-                )
-                async with adb_remote.paused(box):
-                    await adb_updater.grant_usage_stats_over_adb(
-                        self.hass,
-                        target.host,
-                        target.port,
-                        key_path,
-                        **adb_updater.wireless_kwargs(target),
-                    )
-            except adb_updater.AdbUpdateError as exc:
-                errors["base"] = "grant_failed" if exc.code == "adb_grant_failed" else "cannot_connect"
-                await _note_adb(entry, exc)
-            else:
-                await _note_adb(entry)
-                box = getattr(entry, "runtime_data", None)
-                if box is not None:
-                    await box.async_request_refresh()
-                return self.async_create_entry(data={})
-        return self.async_show_form(
-            step_id="init", data_schema=vol.Schema({}), errors=errors
-        )
 
-
-class MediaListenerRepair(RepairsFlow):
+class MediaListenerRepair(_AdbGrantRepair):
     """Grant Herald media-session listener access over ADB."""
+
+    _data_attr = "listener_data"
+    _grant_attr = "grant_media_listener_over_adb"
 
     def __init__(self, data):
         self.listener_data = data or {}
-
-    async def async_step_init(self, user_input=None):
-        errors = {}
-        entry = self.hass.config_entries.async_get_entry(self.listener_data.get("entry_id"))
-        if entry is None:
-            return self.async_abort(reason="unknown_entry")
-        box = getattr(entry, "runtime_data", None)
-        if is_non_android_edition(getattr(box, "data", None)):
-            return self.async_abort(reason="unsupported_edition")
-        if _is_submitted(user_input):
-            options = entry.options or {}
-            target = adb_updater.adb_target_from_entry(entry)
-            key_kwargs = {"require_pub": False} if target.mode == adb_updater.ADB_MODE_WIRELESS else {}
-            try:
-                key_path, _ = await adb_updater.ensure_adb_key(
-                    self.hass, options.get("adb_key_path") or None, **key_kwargs
-                )
-                async with adb_remote.paused(box):
-                    await adb_updater.grant_media_listener_over_adb(
-                        self.hass,
-                        target.host,
-                        target.port,
-                        key_path,
-                        **adb_updater.wireless_kwargs(target),
-                    )
-            except adb_updater.AdbUpdateError as exc:
-                errors["base"] = "grant_failed" if exc.code == "adb_grant_failed" else "cannot_connect"
-                await _note_adb(entry, exc)
-            else:
-                await _note_adb(entry)
-                box = getattr(entry, "runtime_data", None)
-                if box is not None:
-                    await box.async_request_refresh()
-                return self.async_create_entry(data={})
-        return self.async_show_form(
-            step_id="init", data_schema=vol.Schema({}), errors=errors
-        )
 
 
 class AdbRepair(RepairsFlow):
@@ -414,11 +355,9 @@ class AdbRepair(RepairsFlow):
         errors = {}
         if _is_submitted(user_input):
             options = entry.options or {}
-            initial_target = adb_updater.adb_target_from_entry(entry)
-            key_kwargs = {"require_pub": False} if initial_target.mode == adb_updater.ADB_MODE_WIRELESS else {}
             try:
                 key_path, _ = await adb_updater.ensure_adb_key(
-                    self.hass, options.get("adb_key_path") or None, **key_kwargs
+                    self.hass, options.get("adb_key_path") or None
                 )
                 async with adb_remote.paused(box):
                     await adb_updater.test_adb_connection(
@@ -537,12 +476,12 @@ class NotReceivingRepair(RepairsFlow):
         self.not_receiving_data = data or {}
 
     async def async_step_init(self, user_input=None):
-        entry = self.hass.config_entries.async_get_entry(
-            self.not_receiving_data.get("entry_id")
-        )
+        entry_id = self.not_receiving_data.get("entry_id")
+        entry = self.hass.config_entries.async_get_entry(entry_id)
         box = getattr(entry, "runtime_data", None) if entry is not None else None
         if entry is None or box is None:
             return self.async_abort(reason="unknown_entry")
+
         errors = {}
         if _is_submitted(user_input):
             if user_input.get("disable_offline_warnings"):
@@ -554,45 +493,58 @@ class NotReceivingRepair(RepairsFlow):
             await box.async_refresh()
             if box.last_update_success:
                 return self.async_create_entry(data={})
-            options = entry.options or {}
             # An LG TV that is on: one quiet launch through the LG webOS TV integration, then check again.
             if await lg_wake.get(self.hass).async_wake_now(entry):
                 await asyncio.sleep(lg_wake.SETTLE)
                 await box.async_refresh()
                 if box.last_update_success:
                     return self.async_create_entry(data={})
+            live_entry = self.hass.config_entries.async_get_entry(entry_id)
+            if live_entry is None or getattr(live_entry, "runtime_data", None) is not box:
+                return self.async_abort(reason="unknown_entry")
             reach = await adb_updater.probe_tcp(
-                entry.data["host"], int(entry.data.get("port") or PORT)
+                live_entry.data["host"], int(live_entry.data.get("port") or PORT)
             )
-            if (
-                reach != "unreachable"
-                and not is_non_android_edition(box.data)
-                and options.get("adb_update_enabled")
-                and options.get("adb_restart_enabled", True)
-            ):
+            live_entry = self.hass.config_entries.async_get_entry(entry_id)
+            if live_entry is None or getattr(live_entry, "runtime_data", None) is not box:
+                return self.async_abort(reason="unknown_entry")
+            setup = box.adb_restart_setup()
+            if reach != "unreachable" and setup is not None:
+                restarted = False
+                target, key_opt = setup
                 try:
-                    target = adb_updater.adb_target_from_entry(entry)
                     key_kwargs = {"require_pub": False} if target.mode == adb_updater.ADB_MODE_WIRELESS else {}
                     key_path, _ = await adb_updater.ensure_adb_key(
-                        self.hass, options.get("adb_key_path") or None, **key_kwargs
+                        self.hass, key_opt, **key_kwargs
                     )
+
+                    def still_allowed():
+                        return box.adb_restart_setup() == setup
+
                     async with adb_remote.paused(box):
-                        await adb_updater.restart_receiver_over_adb(
-                            self.hass,
-                            target.host,
-                            target.port,
-                            key_path,
-                            **adb_updater.wireless_kwargs(target),
-                        )
+                        if still_allowed():
+                            restarted = await adb_updater.restart_receiver_over_adb(
+                                self.hass,
+                                target.host,
+                                target.port,
+                                key_path,
+                                still_allowed=still_allowed,
+                                **adb_updater.wireless_kwargs(target),
+                            ) != "not_allowed"
                 except adb_updater.AdbUpdateError as exc:
-                    await _note_adb(entry, exc)
+                    await _note_adb(live_entry or entry, exc)
                 else:
-                    await _note_adb(entry)
-                    await asyncio.sleep(RESTART_SETTLE_S)
-                    await box.async_refresh()
-                    if box.last_update_success:
-                        return self.async_create_entry(data={})
+                    if restarted:
+                        await _note_adb(live_entry or entry)
+                        await asyncio.sleep(RESTART_SETTLE_S)
+                        await box.async_refresh()
+                        if box.last_update_success:
+                            return self.async_create_entry(data={})
+                live_entry = self.hass.config_entries.async_get_entry(entry_id)
+                if live_entry is None or getattr(live_entry, "runtime_data", None) is not box:
+                    return self.async_abort(reason="unknown_entry")
             errors["base"] = "offline" if reach == "unreachable" else "not_running"
+            entry = live_entry
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(

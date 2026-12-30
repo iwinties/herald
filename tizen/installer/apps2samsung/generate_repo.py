@@ -279,9 +279,7 @@ def generate_keypair(out_key: Path, out_pub: Path, bits: int = DEFAULT_RSA_BITS)
         ["genpkey", "-algorithm", "RSA", "-pkeyopt", f"rsa_keygen_bits:{bits}"]
     )
     pub_pem = _run_openssl(["pkey", "-pubout"], input_bytes=priv_pem)
-    actual_bits, fingerprint = inspect_rsa_public_key(pub_pem)
-    if actual_bits < MIN_RSA_BITS:
-        raise RuntimeError(f"Generated RSA key too small: {actual_bits} bits")
+    _, fingerprint = inspect_rsa_public_key(pub_pem)
     _write_atomic(out_key, priv_pem, 0o600)
     _write_atomic(out_pub, pub_pem, 0o644)
     return fingerprint

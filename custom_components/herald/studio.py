@@ -214,9 +214,7 @@ class Allowance:
                     return "retry", row
                 # At review time a Quick Controls panel has no entity bindings
                 # yet. Only a previously imported target can be an exact retry.
-                if len(self.rows) >= LIMIT:
-                    return "limit", row
-                break
+                return "limit", row
         return ("new" if len(self.rows) < LIMIT else "limit"), None
 
     async def review(self, target, fingerprint, *, needs_bindings=False):

@@ -110,27 +110,30 @@ public sealed class HeraldReleaseClient : IDisposable
     public void ValidateDownloadUri(Uri uri)
     {
         ArgumentNullException.ThrowIfNull(uri);
+        ValidateUri(uri, "Download", "download", AllowedDownloadHosts, "is not in the GitHub release allowlist");
+    }
 
+    private void ValidateUri(Uri uri, string label, string loopbackLabel, HashSet<string> allowedHosts, string hostProblem)
+    {
         if (!uri.IsAbsoluteUri)
-            throw new InvalidOperationException("Download URL must be an absolute URI.");
+            throw new InvalidOperationException($"{label} URL must be an absolute URI.");
 
         if (!string.IsNullOrEmpty(uri.UserInfo))
-            throw new InvalidOperationException("Download URL must not contain embedded user credentials.");
+            throw new InvalidOperationException($"{label} URL must not contain embedded user credentials.");
 
         if (_allowLoopbackHttp && string.Equals(uri.Host, "127.0.0.1", StringComparison.Ordinal))
         {
             if (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
                 return;
 
-            throw new InvalidOperationException($"Loopback download URL must use http or https (got '{uri.Scheme}').");
+            throw new InvalidOperationException($"Loopback {loopbackLabel} URL must use http or https (got '{uri.Scheme}').");
         }
 
         if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException($"Download URL '{uri}' must use HTTPS.");
+            throw new InvalidOperationException($"{label} URL '{uri}' must use HTTPS.");
 
-        if (!AllowedDownloadHosts.Contains(uri.Host))
-            throw new InvalidOperationException(
-                $"Download host '{uri.Host}' is not in the GitHub release allowlist.");
+        if (!allowedHosts.Contains(uri.Host))
+            throw new InvalidOperationException($"{label} host '{uri.Host}' {hostProblem}.");
     }
 
     /// <summary>
@@ -538,28 +541,8 @@ public sealed class HeraldReleaseClient : IDisposable
         throw new InvalidOperationException($"Exceeded maximum redirect count ({MaxRedirects}).");
     }
 
-    private void ValidateApiUri(Uri uri)
-    {
-        if (!uri.IsAbsoluteUri)
-            throw new InvalidOperationException("GitHub API URL must be an absolute URI.");
-
-        if (!string.IsNullOrEmpty(uri.UserInfo))
-            throw new InvalidOperationException("GitHub API URL must not contain embedded user credentials.");
-
-        if (_allowLoopbackHttp && string.Equals(uri.Host, "127.0.0.1", StringComparison.Ordinal))
-        {
-            if (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
-                return;
-
-            throw new InvalidOperationException($"Loopback API URL must use http or https (got '{uri.Scheme}').");
-        }
-
-        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException($"GitHub API URL '{uri}' must use HTTPS.");
-
-        if (!AllowedApiHosts.Contains(uri.Host))
-            throw new InvalidOperationException($"GitHub API host '{uri.Host}' is not allowed.");
-    }
+    private void ValidateApiUri(Uri uri) =>
+        ValidateUri(uri, "GitHub API", "API", AllowedApiHosts, "is not allowed");
 
     private static bool IsRedirectStatus(HttpStatusCode status) =>
         status is HttpStatusCode.MovedPermanently

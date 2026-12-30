@@ -5,7 +5,7 @@ from homeassistant.exceptions import HomeAssistantError
 
 from . import pages, viewing
 from .client import ApiError
-from .coordinator import BoxEntity
+from .coordinator import BoxEntity, has_speaker as _has_speaker
 from .services import Failure
 
 CHIP_VISIBILITY_OPTIONS = ["always", "with_cards", "on_demand"]
@@ -14,19 +14,42 @@ SPEAKER_AT_NIGHT_OPTIONS = ["always", "urgent", "never"]
 VIEWING_MODE_OPTIONS = list(viewing.MODES)
 
 
-def _has_speaker(box):
-    data = box.data
-    outputs = data.get("outputs") if isinstance(data, dict) else None
-    return isinstance(outputs, (list, tuple)) and "speaker" in outputs
-
-
 def _has_viewing(box):
     data = box.data
     return isinstance(data, dict) and data.get("viewing_v1") is True
 
 
-class HeraldChipVisibilitySelect(BoxEntity, SelectEntity):
+class _SettingsSelect(BoxEntity, SelectEntity):
     _attr_entity_category = EntityCategory.CONFIG
+    _section: str
+    _setting_key: str
+
+    def _section_data(self):
+        return getattr(self.coordinator, self._section)
+
+    @property
+    def available(self):
+        return super().available and self._setting_key in self._section_data()
+
+    @property
+    def current_option(self):
+        value = self._section_data().get(self._setting_key)
+        return value if value in self._attr_options else None
+
+    async def async_select_option(self, option):
+        try:
+            await self.coordinator.request(
+                "PUT", "settings", {self._section: {self._setting_key: option}}
+            )
+            await self.coordinator.snapshot()
+            self.coordinator.async_update_listeners()
+        except ApiError as exc:
+            raise HomeAssistantError(exc.error) from None
+
+
+class HeraldChipVisibilitySelect(_SettingsSelect):
+    _section = "display"
+    _setting_key = "chip_visibility"
     _attr_options = CHIP_VISIBILITY_OPTIONS
 
     def __init__(self, box):
@@ -34,28 +57,10 @@ class HeraldChipVisibilitySelect(BoxEntity, SelectEntity):
         self._attr_name = "Chip visibility"
         self._attr_icon = "mdi:label-multiple-outline"
 
-    @property
-    def available(self):
-        return super().available and "chip_visibility" in self.coordinator.display
 
-    @property
-    def current_option(self):
-        value = self.coordinator.display.get("chip_visibility")
-        return value if value in CHIP_VISIBILITY_OPTIONS else None
-
-    async def async_select_option(self, option):
-        try:
-            await self.coordinator.request(
-                "PUT", "settings", {"display": {"chip_visibility": option}}
-            )
-            await self.coordinator.snapshot()
-            self.coordinator.async_update_listeners()
-        except ApiError as exc:
-            raise HomeAssistantError(exc.error) from None
-
-
-class HeraldVideoDecoderSelect(BoxEntity, SelectEntity):
-    _attr_entity_category = EntityCategory.CONFIG
+class HeraldVideoDecoderSelect(_SettingsSelect):
+    _section = "display"
+    _setting_key = "video_decoder"
     _attr_options = VIDEO_DECODER_OPTIONS
 
     def __init__(self, box):
@@ -63,28 +68,10 @@ class HeraldVideoDecoderSelect(BoxEntity, SelectEntity):
         self._attr_name = "Video decoder"
         self._attr_icon = "mdi:chip"
 
-    @property
-    def available(self):
-        return super().available and "video_decoder" in self.coordinator.display
 
-    @property
-    def current_option(self):
-        value = self.coordinator.display.get("video_decoder")
-        return value if value in VIDEO_DECODER_OPTIONS else None
-
-    async def async_select_option(self, option):
-        try:
-            await self.coordinator.request(
-                "PUT", "settings", {"display": {"video_decoder": option}}
-            )
-            await self.coordinator.snapshot()
-            self.coordinator.async_update_listeners()
-        except ApiError as exc:
-            raise HomeAssistantError(exc.error) from None
-
-
-class HeraldSpeakerAtNightSelect(BoxEntity, SelectEntity):
-    _attr_entity_category = EntityCategory.CONFIG
+class HeraldSpeakerAtNightSelect(_SettingsSelect):
+    _section = "audio"
+    _setting_key = "speaker_at_night"
     _attr_options = SPEAKER_AT_NIGHT_OPTIONS
     _attr_icon = "mdi:weather-night"
 
@@ -93,26 +80,7 @@ class HeraldSpeakerAtNightSelect(BoxEntity, SelectEntity):
 
     @property
     def available(self):
-        return (
-            super().available
-            and _has_speaker(self.coordinator)
-            and "speaker_at_night" in self.coordinator.audio
-        )
-
-    @property
-    def current_option(self):
-        value = self.coordinator.audio.get("speaker_at_night")
-        return value if value in SPEAKER_AT_NIGHT_OPTIONS else None
-
-    async def async_select_option(self, option):
-        try:
-            await self.coordinator.request(
-                "PUT", "settings", {"audio": {"speaker_at_night": option}}
-            )
-            await self.coordinator.snapshot()
-            self.coordinator.async_update_listeners()
-        except ApiError as exc:
-            raise HomeAssistantError(exc.error) from None
+        return _has_speaker(self.coordinator) and super().available
 
 
 class HeraldViewingModeSelect(BoxEntity, SelectEntity):

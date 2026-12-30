@@ -1302,7 +1302,7 @@
           row.className = "update-row";
           const details = document.createElement("div");
           const name = document.createElement("strong");
-          name.textContent = item.host + " · Herald " + item.version + (item.profile ? " · " + item.profile : "");
+          name.textContent = item.host + " · Herald " + item.version;
           const when = document.createElement("div");
           when.className = "muted";
           when.textContent = item.status === "repair" ? "No check scheduled" :

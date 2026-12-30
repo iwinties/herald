@@ -36,7 +36,7 @@ final class WatchNext {
         Integer season = part(newest.get("season_display_number")), part = part(newest.get("episode_display_number"));
         boolean series = type != null && type == EPISODE || episode != null || part != null;
         Map<String, Object> out = Json.fields("package", app);
-        put(out, "title", series && episode != null ? episode : title);
+        put(out, "title", episode != null ? episode : title);
         if (series) {
             put(out, "series", title);
             put(out, "season", season);

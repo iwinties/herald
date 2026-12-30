@@ -179,11 +179,15 @@ final class CompanionTest {
         pass("companion reply privacy, same-key isolation, updates, clear and closed field validation");
     }
 
+    private void useAccess(Entitlements access, String version) {
+        f.settings.setEntitlements(access);
+        f.api = new Api(f,f.auth,f.events,f.settings,(r,p) -> {},"device","Fixture",version,
+                f.cards,f.chips,f.images,f.requestIds,access);
+    }
+
     private void permissions() throws IOException {
         Entitlements free = Entitlements.memory(false);
-        f.settings.setEntitlements(free);
-        f.api = new Api(f,f.auth,f.events,f.settings,(r,p) -> {},"device","Fixture","0.9",
-                f.cards,f.chips,f.images,f.requestIds,free);
+        useAccess(free, "0.9");
         String sender = pair("sender");
         Map<String,Object> meta = ok(call(sender,"GET",ROOT));
         eq(false,meta.get("pro"),"read actual TV entitlement");
@@ -205,9 +209,7 @@ final class CompanionTest {
     private void phoneContract(Map<?,?> state, Map<String,Object> contract) throws IOException {
         FreePolicy policy = "existing".equals(state.get("baseline")) ? FreePolicy.EXISTING : FreePolicy.CURRENT;
         Entitlements access = Entitlements.memory(Boolean.TRUE.equals(state.get("pro")), policy);
-        f.settings.setEntitlements(access);
-        f.api = new Api(f,f.auth,f.events,f.settings,(r,p) -> {},"device","Fixture","0.10.3",
-                f.cards,f.chips,f.images,f.requestIds,access);
+        useAccess(access, "0.10.3");
         String sender = pair("sender"), other = pair("household");
         int max = ((Number)state.get("limit")).intValue();
         for (String phone : List.of(sender, other)) {
@@ -231,9 +233,7 @@ final class CompanionTest {
 
     private void replyLimits() throws IOException {
         Entitlements access = Entitlements.memory(false, FreePolicy.CURRENT);
-        f.settings.setEntitlements(access);
-        f.api = new Api(f,f.auth,f.events,f.settings,(r,p) -> {},"device","Fixture","0.10.3",
-                f.cards,f.chips,f.images,f.requestIds,access);
+        useAccess(access, "0.10.3");
         String sender = pair("sender");
         Map<String,Object> data = ok(call(sender,"GET",ROOT));
         eq(2,((Number)data.get("reply_limit")).intValue(),"two replies on new Free");
@@ -494,8 +494,6 @@ final class CompanionTest {
     private void announceViewingPolicy() throws IOException {
         String admin = f.issue("Home Assistant");
         String sender = pair("sender");
-        int seq = 0;
-
         // DND silences non-urgent companion announce with 409 dnd, permits urgent=true.
         ok(call(admin, "PUT", "/v1/settings", "display", fields("dnd", true)));
         error(call(sender, "POST", SAY, "request_id", "dnd_n", "text", "Hello"), 409, "dnd");
@@ -513,7 +511,7 @@ final class CompanionTest {
         List<Map<String,Object>> presets = (List<Map<String,Object>>) ok(call(admin, "GET", "/v1/viewing")).get("presets");
         for (Map<String,Object> p : presets) if ("cinema".equals(p.get("id"))) p.put("allow_audio", "all");
         ok(call(admin, "PUT", "/v1/viewing", "revision", 1, "selection", "cinema", "presets", presets));
-        ok(call(sender, "POST", SAY, "request_id", "cin_all_" + (seq++), "text", "Hello"));
+        ok(call(sender, "POST", SAY, "request_id", "cin_all_0", "text", "Hello"));
         drain();
         for (Map<String,Object> p : presets) if ("cinema".equals(p.get("id"))) p.put("allow_audio", "none");
         ok(call(admin, "PUT", "/v1/viewing", "revision", 2, "selection", "cinema", "presets", presets));
@@ -928,9 +926,7 @@ final class CompanionTest {
 
         // Free TV (reply_limit=2) allows 2 replies + image_key + auto-expand, rejects 3 replies with 402.
         Entitlements freeCurrent = Entitlements.memory(false, FreePolicy.CURRENT);
-        f.settings.setEntitlements(freeCurrent);
-        f.api = new Api(f,f.auth,f.events,f.settings,(r,p) -> {},"device","Fixture","0.10.4",
-                f.cards,f.chips,f.images,f.requestIds,freeCurrent);
+        useAccess(freeCurrent, "0.10.4");
         String freeKey = photo(sender,bitmap());
         ok(call(sender,"POST",CARDS,"id","free0","image_key",freeKey));
         ok(call(sender,"DELETE",CARDS+"/free0"));
@@ -943,9 +939,7 @@ final class CompanionTest {
                 "3 replies + photo rejected with 402 on new Free");
         // Original Free (reply_limit=4) allows 4 replies + image_key + auto-expand (5 total buttons).
         Entitlements freeExisting = Entitlements.memory(false, FreePolicy.EXISTING);
-        f.settings.setEntitlements(freeExisting);
-        f.api = new Api(f,f.auth,f.events,f.settings,(r,p) -> {},"device","Fixture","0.10.4",
-                f.cards,f.chips,f.images,f.requestIds,freeExisting);
+        useAccess(freeExisting, "0.10.4");
         String existKey = photo(sender,bitmap());
         ok(call(sender,"POST",CARDS,"id","exist4","image_key",existKey,"buttons",List.of(
                 fields("id","a","label","A"),fields("id","b","label","B"),
@@ -1196,9 +1190,7 @@ final class CompanionTest {
         } catch (java.security.GeneralSecurityException e) { throw new AssertionError(e); }
         long cutoff = LicenseToken.COMPANION_GRANDFATHER_CUTOFF;
         Entitlements license = new Entitlements(null,key);
-        f.settings.setEntitlements(license);
-        f.api = new Api(f,f.auth,f.events,f.settings,(r,p) -> {},"device","Fixture","0.9",
-                f.cards,f.chips,f.images,f.requestIds,license);
+        useAccess(license, "0.9");
         String admin = f.issue("Home Assistant");
         List<String> phones = List.of(pair("sender"),pair("household"),pair("manager"));
         Map<String,Object> token = fields("v",1,"tier","pro","id","ord_phone");

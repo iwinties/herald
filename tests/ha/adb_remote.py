@@ -76,6 +76,34 @@ add device 7: /dev/input/event1
     KEY (0001): KEY_A KEY_B KEY_Z KEY_BACK KEY_MENU KEY_RED KEY_INFO
 """
 
+GOOGLE_TV_CAPS = b"""add device 1: /dev/input/event4
+  name:     "Chromecast Remote"
+  events:
+    KEY (0001): KEY_UP KEY_LEFT KEY_RIGHT KEY_DOWN KEY_MUTE KEY_VOLUMEDOWN KEY_VOLUMEUP
+                KEY_POWER KEY_BACK KEY_HOMEPAGE KEY_SEARCH KEY_SELECT
+add device 2: /dev/input/event6
+  name:     "Google TV Remote Keyboard"
+  events:
+    KEY (0001): KEY_UP  KEY_LEFT  KEY_RIGHT  KEY_DOWN  KEY_MUTE  KEY_VOLUMEDOWN  KEY_VOLUMEUP
+                KEY_POWER  KEY_BACK  KEY_HOMEPAGE  KEY_SEARCH  KEY_UNKNOWN  KEY_SELECT  KEY_SPREADSHEET
+add device 3: /dev/input/event7
+  name:     "G10 Keyboard"
+  events:
+    KEY (0001): KEY_UP KEY_LEFT KEY_RIGHT KEY_DOWN KEY_BACK KEY_VOLUMEUP
+add device 4: /dev/input/event8
+  name:     "USB Keyboard"
+  events:
+    KEY (0001): KEY_MUTE KEY_VOLUMEUP
+add device 5: /dev/input/event9
+  name:     "Full USB Keyboard"
+  events:
+    KEY (0001): KEY_UP KEY_LEFT KEY_RIGHT KEY_DOWN KEY_A KEY_BACK KEY_MUTE
+add device 6: /dev/input/event10
+  name:     "virtual-remote"
+  events:
+    KEY (0001): KEY_UP KEY_LEFT KEY_RIGHT KEY_DOWN KEY_BACK KEY_MENU
+"""
+
 
 class Device:
     def __init__(self, inventory=CAPS, port=5557):
@@ -185,31 +213,33 @@ async def exercise(hass, east, west, root):
             continue
         raise AssertionError("unsafe remote selector accepted")
 
+    async def detect_sh(script, feed):
+        proc = await asyncio.create_subprocess_exec(
+            "/bin/sh", "-c", "cat | " + script.split(" | ", 1)[1],
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+        )
+        output, _ = await proc.communicate(feed)
+        assert proc.returncode == 0, (proc.returncode, feed)
+        return output
+
     # Single-node 2-arg and 1-arg command parity and TV-side shell filter.
     script = remote.command("event32", ["KEY_RED", "KEY_BACK"])
     b_single = remote.Binding("event32", found["event32"].identity, frozenset({"KEY_RED", "KEY_BACK"}), "Remote")
     assert remote.command([b_single]) == script
     assert "getevent -ql /dev/input/event32 " in script
-    proc = await asyncio.create_subprocess_exec(
-        "/bin/sh", "-c", "cat | " + script.split(" | ", 1)[1],
-        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-    )
-    output, _ = await proc.communicate(
+    assert await detect_sh(
+        script,
         b"EV_KEY KEY_RED DOWN  \nEV_KEY KEY_A DOWN\nEV_KEY KEY_RED REPEAT\n"
-        b"EV_KEY KEY_BLUE UP\nEV_REL KEY_BACK UP\nEV_KEY KEY_RED UP\n"
-    )
-    assert proc.returncode == 0 and output == b"KEY_RED DOWN\nKEY_RED UP\n"
+        b"EV_KEY KEY_BLUE UP\nEV_REL KEY_BACK UP\nEV_KEY KEY_RED UP\n",
+    ) == b"KEY_RED DOWN\nKEY_RED UP\n"
 
     # Multi-node command filters each node strictly to its own keys.
     b_nav = remote.Binding("event32", split_found["event32"].identity, frozenset({"KEY_BACK"}), "SecretRemoteNav")
     b_cc = remote.Binding("event33", split_found["event33"].identity, frozenset({"KEY_MENU"}), "SecretConsumerControl")
     multi_script = remote.command([b_cc, b_nav])
     assert "getevent -ql 2>/dev/null |" in multi_script
-    proc = await asyncio.create_subprocess_exec(
-        "/bin/sh", "-c", "cat | " + multi_script.split(" | ", 1)[1],
-        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-    )
-    output, _ = await proc.communicate(
+    assert await detect_sh(
+        multi_script,
         b"/dev/input/event32: EV_KEY KEY_BACK DOWN\n"
         b"/dev/input/event32: EV_KEY KEY_MENU DOWN\n"
         b"/dev/input/event33: EV_KEY KEY_MENU DOWN\n"
@@ -218,9 +248,8 @@ async def exercise(hass, east, west, root):
         b"/dev/input/event99: EV_KEY KEY_BACK DOWN\n"
         b"/dev/input/event33: EV_KEY KEY_MENU DOWN extra\n"
         b"/dev/input/event32: EV_KEY KEY_BACK UP\n"
-        b"/dev/input/event33: EV_KEY KEY_MENU UP\n"
-    )
-    assert proc.returncode == 0 and output == b"KEY_BACK DOWN\nKEY_MENU DOWN\nKEY_BACK UP\nKEY_MENU UP\n"
+        b"/dev/input/event33: EV_KEY KEY_MENU UP\n",
+    ) == b"KEY_BACK DOWN\nKEY_MENU DOWN\nKEY_BACK UP\nKEY_MENU UP\n"
 
     # Reject overlapping keys across bindings.
     try:
@@ -236,38 +265,21 @@ async def exercise(hass, east, west, root):
     # Single-node and multi-node detect_command shell execution via /bin/sh.
     det_single = remote.detect_command({"event32": found["event32"]}, timeout_s=20)
     assert "timeout 20 getevent -ql /dev/input/event32 " in det_single
-    proc = await asyncio.create_subprocess_exec(
-        "/bin/sh", "-c", "cat | " + det_single.split(" | ", 1)[1],
-        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-    )
-    output, _ = await proc.communicate(
+    assert await detect_sh(
+        det_single,
         b"EV_KEY KEY_BACK UP\nEV_KEY KEY_A DOWN\nEV_KEY KEY_BACK REPEAT\n"
-        b"EV_KEY KEY_BACK DOWN\nEV_KEY KEY_RED DOWN\n"
-    )
-    assert proc.returncode == 0 and output == b"event32 KEY_BACK\n"
+        b"EV_KEY KEY_BACK DOWN\nEV_KEY KEY_RED DOWN\n",
+    ) == b"event32 KEY_BACK\n"
 
     det_multi = remote.detect_command(split_found, timeout_s=15)
     assert "timeout 15 getevent -ql 2>/dev/null |" in det_multi
-    proc = await asyncio.create_subprocess_exec(
-        "/bin/sh", "-c", "cat | " + det_multi.split(" | ", 1)[1],
-        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-    )
-    output, _ = await proc.communicate(
+    assert await detect_sh(
+        det_multi,
         b"/dev/input/event32: EV_KEY KEY_MENU DOWN\n"
         b"/dev/input/event33: EV_KEY KEY_MENU UP\n"
         b"/dev/input/event33: EV_KEY KEY_MENU DOWN\n"
-        b"/dev/input/event32: EV_KEY KEY_BACK DOWN\n"
-    )
-    assert proc.returncode == 0 and output == b"event33 KEY_MENU\n"
-
-    async def detect_sh(script, feed):
-        proc = await asyncio.create_subprocess_exec(
-            "/bin/sh", "-c", "cat | " + script.split(" | ", 1)[1],
-            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-        )
-        output, _ = await proc.communicate(feed)
-        assert proc.returncode == 0, (proc.returncode, feed)
-        return output
+        b"/dev/input/event32: EV_KEY KEY_BACK DOWN\n",
+    ) == b"event33 KEY_MENU\n"
 
     # An unsupported press on a listed remote node yields only the fixed word, after EOF.
     assert det_single.endswith('if [ "$saw" = 1 ]; then echo UNSUPPORTED; fi )')
@@ -342,6 +354,38 @@ async def exercise(hass, east, west, root):
     assert remote.resolve_bindings((b_mi,), {"event2": mi_found["event6"]}) == (None, "source_changed")
     assert remote.resolve_bindings((b_mi,), {"event6": mi_found["event6"]}) == (None, "source_missing")
     print("PASS split-node discovery, Xiaomi keys, unique-identity relocation, detect_command and binding helpers")
+
+    # good-test: Google TV replacement remotes (iwinties/herald#24) get a Linux HID "Keyboard" suffix
+    # despite having a full D-pad and no letter keys; keep skipping letter keyboards and non-D-pad keyboards.
+    gtv_found = remote.sources(GOOGLE_TV_CAPS.decode())
+    assert set(gtv_found) == {"event4", "event6", "event7", "event10"}, set(gtv_found)
+    assert gtv_found["event6"].name == "Google TV Remote Keyboard"
+    assert gtv_found["event6"].has_dpad is True
+    assert gtv_found["event6"].keys == {
+        "KEY_MUTE", "KEY_VOLUMEDOWN", "KEY_VOLUMEUP", "KEY_BACK", "KEY_SEARCH",
+    }
+    assert gtv_found["event6"].identity != gtv_found["event4"].identity
+    assert remote.inventory_stats(GOOGLE_TV_CAPS.decode()) == {
+        "eligible_sources": 4,
+        "skipped_keyboard_sources": 2,
+    }
+    det_gtv = remote.detect_command(gtv_found, timeout_s=20)
+    assert await detect_sh(
+        det_gtv,
+        b"/dev/input/event8: EV_KEY KEY_MUTE DOWN\n/dev/input/event9: EV_KEY KEY_BACK DOWN\n"
+        b"/dev/input/event6: EV_KEY KEY_BACK DOWN\n",
+    ) == b"event6 KEY_BACK\n"
+    assert await detect_sh(det_gtv, b"/dev/input/event6: EV_KEY KEY_SPREADSHEET DOWN\n") == b"UNSUPPORTED\n"
+    assert await detect_sh(
+        det_gtv,
+        b"/dev/input/event8: EV_KEY KEY_MUTE DOWN\n/dev/input/event9: EV_KEY KEY_BACK DOWN\n",
+    ) == b""
+    gtv_migrated = remote.merge_detected_binding(
+        (remote.Binding("event4", gtv_found["event4"].identity, frozenset({"KEY_BACK"}), "Chromecast Remote"),),
+        remote.DetectedButton("event6", gtv_found["event6"].name, gtv_found["event6"].identity, "KEY_BACK"),
+    )
+    assert len(gtv_migrated) == 1 and gtv_migrated[0].node == "event6" and gtv_migrated[0].keys == {"KEY_BACK"}
+    print("PASS Google TV Remote Keyboard accepted (D-pad, no letters) while real/non-D-pad keyboards stay skipped")
 
     east.flags.update(edition="play", remote_keys_v1=False)
     entry = await pair(hass, east)
@@ -847,9 +891,31 @@ async def exercise(hass, east, west, root):
         assert flow["type"] == "create_entry"
         assert entry.options[remote.OPTION]["port"] == 5559
         assert entry.options[remote.OPTION]["bindings"][0]["node"] == "event2"
+        print("PASS Xiaomi detection/events, physical-first source ordering, and identity node relocation")
+
+        # Google TV Remote Keyboard sorts ahead of virtual-remote and detects presses cleanly.
+        next_inventory[0] = GOOGLE_TV_CAPS
+        menu_flow = await open_options()
+        flow = await manager.async_configure(menu_flow["flow_id"], {"next_step_id": "adb_remote_manual"})
+        assert flow["step_id"] == "adb_remote_source", flow
+        src_selector = next(iter(flow["data_schema"].schema.values()))
+        gtv_ordered = [opt["value"] for opt in src_selector.config["options"]]
+        assert gtv_ordered == ["event4", "event7", "event6", "event10"], gtv_ordered
+        before_devs = len(devices)
+
+        async def feed_gtv_back():
+            await until(lambda: len(devices) > before_devs and len(devices[-1].commands) == 2)
+            await devices[-1].queue.put(b"event6 KEY_BACK\n")
+
+        feeder = asyncio.create_task(feed_gtv_back())
+        det_gtv_btn = await remote.detect_button(box, 5559, timeout_s=5)
+        await feeder
+        assert det_gtv_btn == remote.DetectedButton(
+            "event6", "Google TV Remote Keyboard", gtv_found["event6"].identity, "KEY_BACK"
+        )
         expected_port[0] = 5557
         next_inventory[0] = CAPS
-        print("PASS Xiaomi detection/events, physical-first source ordering, and identity node relocation")
+        print("PASS Google TV Remote Keyboard end-to-end detection and physical-first source ordering")
 
         before = len(devices)
         hass.config_entries.async_update_entry(entry, options={**opts, remote.OPTION: legacy_cfg})

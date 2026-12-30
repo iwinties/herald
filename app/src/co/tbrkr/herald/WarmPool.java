@@ -91,7 +91,6 @@ final class WarmPool<P> {
     final MonitorSpec monitor;
     private final Factory<P> factory;
     private final Scheduler scheduler;
-    private final int maxSpares;
     private final Map<Integer, Spare> spares = new HashMap<>();
     private final Set<Integer> attempted = new HashSet<>();
     private int selected, direction = 1, pressureCap;
@@ -110,14 +109,13 @@ final class WarmPool<P> {
         this.monitor = monitor;
         this.factory = factory;
         this.scheduler = scheduler;
-        this.maxSpares = Math.max(0, maxSpares);
-        this.pressureCap = this.maxSpares;
+        this.pressureCap = Math.max(0, maxSpares);
     }
 
     int effectiveBudget() {
         if (stopped || monitor.wall() || "on_demand".equals(monitor.preload)) return 0;
         if ("next".equals(monitor.preload)) return Math.min(1, pressureCap);
-        if ("all".equals(monitor.preload)) return Math.min(maxSpares, pressureCap);
+        if ("all".equals(monitor.preload)) return pressureCap;
         return 0;
     }
 
@@ -244,10 +242,6 @@ final class WarmPool<P> {
         return new Stats(spares.size(), preparing, effectiveBudget(), createdCount, readyCount,
                 hitCount, readyHitCount, missCount, dropCount, shedCount, staleCallbackCount,
                 pressureEvents, stopped);
-    }
-
-    Set<Integer> activeIndices() {
-        return new HashSet<>(spares.keySet());
     }
 
     private boolean wantsIndex(int index) {

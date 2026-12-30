@@ -57,7 +57,7 @@ final class CardMotion {
             case "shrink": scale = entering ? 1.15f : .8f; break;
             default: break; // fade
         }
-        boolean fade = !entering || preset.contains("fade") || id.startsWith("slide") || id.equals("fade");
+        boolean fade = !entering || preset.contains("fade") || id.startsWith("slide");
         return new float[]{dx, dy, scale, fade ? 1 : 0};
     }
 
@@ -83,5 +83,38 @@ final class CardMotion {
         if (length <= viewport || elapsed <= 900 || em <= 0) return 0;
         return (float)(((elapsed-900)*emPerSecond*em/1000d) % (length+3*em));
     }
+
+    /**
+     * Holds deferred work (such as starting camera players) until a card's arrival motion ends.
+     * Teardown calls {@link #discard()} so queued starts never fire while a window is being
+     * released; live retargeting calls {@link #arrive()} so deferred work still runs.
+     */
+    static final class Arrival {
+        private final java.util.List<Runnable> pending = new java.util.ArrayList<>();
+        private boolean arriving;
+
+        void begin() { arriving = true; }
+
+        void whenArrived(Runnable work) {
+            if (arriving) pending.add(work);
+            else work.run();
+        }
+
+        void arrive() {
+            arriving = false;
+            if (pending.isEmpty()) return;
+            java.util.List<Runnable> work = new java.util.ArrayList<>(pending);
+            pending.clear();
+            for (Runnable r : work) r.run();
+        }
+
+        void discard() {
+            arriving = false;
+            pending.clear();
+        }
+
+        boolean isArriving() { return arriving; }
+    }
+
     private CardMotion() {}
 }

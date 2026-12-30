@@ -33,7 +33,7 @@ Ready for a turnkey doorbell workflow? Copy the [AI doorbell summary and 30-minu
 
 ## Compare Looks, light and buttons in Studio
 
-[Center the light or place a single motif](#move-the-artwork) · [Preview all 74 Looks](STYLES.md#named-looks) · [Try one doorbell reply across rooms](STUDIO_RECIPES.md)
+[Center the light or place a single motif](#move-the-artwork) · [Preview all 84 Looks](STYLES.md#named-looks) · [Try one doorbell reply across rooms](STUDIO_RECIPES.md)
 
 [Try the four patterned Looks](#try-the-new-looks), [add moving light and buttons](#try-moving-light-and-buttons) or [resize a glass effect](#resize-a-glass-effect). In Studio, choose **Compare with Free** before saving.
 
@@ -396,7 +396,7 @@ data:
 
 [![Aperture Quick Controls with a lamp at 70%](images/looks/studio-aperture.webp)](https://herald.tbrkr.co/#looks)
 
-[See all 74 Looks](STYLES.md#named-looks).
+[See all 84 Looks](STYLES.md#named-looks).
 
 **Minimal** works for a quiet lighting update. **Alert** brings a leak warning to the center. **Paper Note** gives reminders a light background and outlined actions. Any Look can use a different placement or transition. [Compare button finishes, shapes and focus states](STYLES.md#buttons-and-playback) · [Mark a reminder done](../examples/home-assistant.md#mark-a-reminder-done-from-the-tv-remote)
 

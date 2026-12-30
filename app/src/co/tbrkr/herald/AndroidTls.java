@@ -1,6 +1,5 @@
 package co.tbrkr.herald;
 
-import android.content.Context;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import java.io.IOException;
@@ -18,7 +17,7 @@ final class AndroidTls {
     private static final String ALIAS = "herald-tls";
     private static final String STORE = "AndroidKeyStore";
 
-    static synchronized TlsIdentity identity(Context context, String deviceId) throws GeneralSecurityException, IOException {
+    static synchronized TlsIdentity identity(String deviceId) throws GeneralSecurityException, IOException {
         KeyStore store = KeyStore.getInstance(STORE);
         store.load(null);
         if (!store.containsAlias(ALIAS)) {

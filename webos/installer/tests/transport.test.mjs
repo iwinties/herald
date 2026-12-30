@@ -58,122 +58,11 @@ import {
   shellQuotePosix,
   stripBenignSshWarnings,
 } from "../transport/ssh_transport.mjs";
+import { buildArBuffer, buildTarBuffer } from "./fixture_helpers.mjs";
 
 // ---------------------------------------------------------------------------
-// Synthetic deterministic ar / USTAR tar / .ipk builders for offline tests
+// Synthetic deterministic .ipk builder for offline tests
 // ---------------------------------------------------------------------------
-
-function makeTarHeader({
-  name,
-  size = 0,
-  typeflag = "0",
-  mode = 0o644,
-  prefix = "",
-  linkname = "",
-}) {
-  const header = Buffer.alloc(512, 0);
-  Buffer.from(name, "utf8").copy(header, 0, 0, 100);
-  Buffer.from(`${mode.toString(8).padStart(7, "0")}\0`, "ascii").copy(header, 100);
-  Buffer.from("0000000\0", "ascii").copy(header, 108);
-  Buffer.from("0000000\0", "ascii").copy(header, 116);
-  Buffer.from(`${size.toString(8).padStart(11, "0")}\0`, "ascii").copy(header, 124);
-  Buffer.from("00000000000\0", "ascii").copy(header, 136);
-  header.fill(0x20, 148, 156);
-  header[156] = typeflag.charCodeAt(0);
-  if (linkname) {
-    Buffer.from(linkname, "utf8").copy(header, 157, 0, 100);
-  }
-  Buffer.from("ustar\0", "ascii").copy(header, 257);
-  Buffer.from("00", "ascii").copy(header, 263);
-  if (prefix) {
-    Buffer.from(prefix, "utf8").copy(header, 345, 0, 155);
-  }
-
-  let chksum = 0;
-  for (let i = 0; i < 512; i += 1) {
-    chksum += header[i];
-  }
-  Buffer.from(`${chksum.toString(8).padStart(6, "0")}\0 `, "ascii").copy(header, 148);
-  return header;
-}
-
-function buildTarBuffer(entries) {
-  const blocks = [];
-  for (const entry of entries) {
-    const typeflag = entry.typeflag ?? "0";
-    const data = entry.data ? Buffer.from(entry.data) : Buffer.alloc(0);
-
-    if (entry.useLongLink) {
-      const longNameBuf = Buffer.from(`${entry.name}\0`, "utf8");
-      blocks.push(
-        makeTarHeader({
-          name: "././@LongLink",
-          size: longNameBuf.length,
-          typeflag: "L",
-          mode: 0o644,
-        }),
-      );
-      blocks.push(longNameBuf);
-      const longPad = (512 - (longNameBuf.length % 512)) % 512;
-      if (longPad > 0) {
-        blocks.push(Buffer.alloc(longPad, 0));
-      }
-      blocks.push(
-        makeTarHeader({
-          name: entry.name.slice(0, 99),
-          size: data.length,
-          typeflag,
-          mode: entry.mode ?? (typeflag === "5" ? 0o755 : 0o644),
-          linkname: entry.linkname ?? "",
-        }),
-      );
-    } else {
-      blocks.push(
-        makeTarHeader({
-          name: entry.name,
-          prefix: entry.prefix ?? "",
-          size: data.length,
-          typeflag,
-          mode: entry.mode ?? (typeflag === "5" ? 0o755 : 0o644),
-          linkname: entry.linkname ?? "",
-        }),
-      );
-    }
-
-    if (data.length > 0) {
-      blocks.push(data);
-      const pad = (512 - (data.length % 512)) % 512;
-      if (pad > 0) {
-        blocks.push(Buffer.alloc(pad, 0));
-      }
-    }
-  }
-  // Two 512-byte EOF zero blocks.
-  blocks.push(Buffer.alloc(1024, 0));
-  return Buffer.concat(blocks);
-}
-
-function buildArBuffer(members) {
-  const parts = [Buffer.from("!<arch>\n", "ascii")];
-  for (const member of members) {
-    const data = Buffer.from(member.data);
-    const header = Buffer.alloc(60, 0x20);
-    Buffer.from(member.name, "ascii").copy(header, 0, 0, 16);
-    Buffer.from("0", "ascii").copy(header, 16);
-    Buffer.from("0", "ascii").copy(header, 28);
-    Buffer.from("0", "ascii").copy(header, 34);
-    Buffer.from("100644", "ascii").copy(header, 40);
-    Buffer.from(String(data.length), "ascii").copy(header, 48);
-    header[58] = 0x60;
-    header[59] = 0x0a;
-    parts.push(header);
-    parts.push(data);
-    if (data.length % 2 === 1) {
-      parts.push(Buffer.from("\n", "ascii"));
-    }
-  }
-  return Buffer.concat(parts);
-}
 
 function buildSyntheticIpkBuffer({
   profile = "overlay",
@@ -505,6 +394,15 @@ describe("ipk_inspector", () => {
       ]),
     );
     assert.throws(() => inspectIpkFile(bombPath), { code: "IPK_TOO_LARGE" });
+  });
+
+  test("rejects a control file that sets the same field twice", () => {
+    const duplicatePath = path.join(tmpDir, "duplicate-control-field.ipk");
+    fs.writeFileSync(
+      duplicatePath,
+      buildSyntheticIpkBuffer({ version: "0.1.0", controlVersion: "9.9.9\nVersion: 0.1.0" }),
+    );
+    assert.throws(() => inspectIpkFile(duplicatePath), { code: "IPK_CONTROL_INVALID" });
   });
 
   test("interoperates with real host GNU ar + tar --format=ustar .ipk archives when installed", () => {

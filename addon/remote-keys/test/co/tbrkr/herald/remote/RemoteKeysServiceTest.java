@@ -267,7 +267,6 @@ public final class RemoteKeysServiceTest {
             Addon a = scripted();
             a.config(2, "A", RED, 1);
             a.say(MSG_LEARN_START, KEY_CAPTURE_ID, 11L, KEY_TESTING, false, KEY_TIMEOUT_MS, 20_000L);
-            long at = SystemClock.uptimeMillis();
             eq(true, a.filtering(), reason + ": filtering before");
             switch (reason) {
                 case "protocol 2":

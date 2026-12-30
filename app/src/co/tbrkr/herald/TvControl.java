@@ -105,7 +105,6 @@ final class TvControl {
         }
         if (!URI_SCHEME_PREFIX.matcher(uri).find()) return false;
         int colon = uri.indexOf(':');
-        if (colon <= 0) return false;
         String scheme = uri.substring(0, colon).toLowerCase(java.util.Locale.ROOT);
         return !BLOCKED_URI_SCHEMES.contains(scheme);
     }
@@ -186,7 +185,6 @@ final class TvControl {
         if (trimmed.isEmpty()) return null;
         if (trimmed.length() > maxLen) {
             trimmed = trimmed.substring(0, maxLen).trim();
-            if (trimmed.isEmpty()) return null;
         }
         return trimmed;
     }

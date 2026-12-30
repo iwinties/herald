@@ -22,6 +22,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
 
+import { buildArBuffer, buildTarBuffer } from "../tests/fixture_helpers.mjs";
 import * as repoGen from "./generate_repo.mjs";
 import {
   RESERVED_NON_PUBLIC_TLDS,
@@ -42,80 +43,8 @@ const YAML_PATH = path.join(THIS_DIR, "co.tbrkr.herald.yml");
 const GENERATOR_PATH = path.join(THIS_DIR, "generate_repo.mjs");
 
 // ---------------------------------------------------------------------------
-// Minimal deterministic USTAR tar.gz + Debian/opkg ar (.ipk) fixture builder
+// Minimal deterministic Debian/opkg .ipk fixture builder
 // ---------------------------------------------------------------------------
-
-function createTarHeader(entry) {
-  const header = Buffer.alloc(512, 0);
-  const nameBytes = Buffer.from(entry.name, "utf8");
-  assert.ok(nameBytes.length <= 100, `Fixture tar name too long: ${entry.name}`);
-  nameBytes.copy(header, 0);
-
-  const modeStr = `${(entry.mode ?? (entry.typeflag === "5" ? 0o755 : 0o644)).toString(8).padStart(7, "0")}\0`;
-  header.write(modeStr, 100, 8, "ascii");
-  header.write("0000000\0", 108, 8, "ascii"); // uid
-  header.write("0000000\0", 116, 8, "ascii"); // gid
-
-  const size = entry.data ? entry.data.length : 0;
-  header.write(`${size.toString(8).padStart(11, "0")}\0`, 124, 12, "ascii");
-  header.write("00000000000\0", 136, 12, "ascii"); // deterministic mtime
-  header.fill(0x20, 148, 156); // checksum placeholder spaces
-
-  const typeflag = entry.typeflag ?? "0";
-  header[156] = typeflag.charCodeAt(0);
-
-  if (entry.linkname) {
-    Buffer.from(entry.linkname, "utf8").copy(header, 157, 0, 100);
-  }
-
-  header.write("ustar\0", 257, 6, "ascii");
-  header.write("00", 263, 2, "ascii");
-
-  let checksum = 0;
-  for (let i = 0; i < 512; i += 1) {
-    checksum += header[i];
-  }
-  header.write(`${checksum.toString(8).padStart(6, "0")}\0 `, 148, 8, "ascii");
-  return header;
-}
-
-function createTarBuffer(entries) {
-  const chunks = [];
-  for (const entry of entries) {
-    const data = entry.data ? (Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(entry.data, "utf8")) : Buffer.alloc(0);
-    chunks.push(createTarHeader({ ...entry, data }));
-    if (data.length > 0) {
-      chunks.push(data);
-      const pad = (512 - (data.length % 512)) % 512;
-      if (pad > 0) {
-        chunks.push(Buffer.alloc(pad, 0));
-      }
-    }
-  }
-  chunks.push(Buffer.alloc(1024, 0)); // two 512-byte EOF blocks
-  return Buffer.concat(chunks);
-}
-
-function createArBuffer(members) {
-  const chunks = [Buffer.from("!<arch>\n", "ascii")];
-  for (const member of members) {
-    const data = Buffer.isBuffer(member.data) ? member.data : Buffer.from(member.data, "utf8");
-    const header = Buffer.alloc(60, 0x20);
-    Buffer.from(member.name, "ascii").copy(header, 0, 0, 16);
-    Buffer.from("0", "ascii").copy(header, 16); // mtime
-    Buffer.from("0", "ascii").copy(header, 28); // uid
-    Buffer.from("0", "ascii").copy(header, 34); // gid
-    Buffer.from("100644", "ascii").copy(header, 40); // mode
-    Buffer.from(String(data.length), "ascii").copy(header, 48);
-    header[58] = 0x60;
-    header[59] = 0x0a;
-    chunks.push(header, data);
-    if (data.length % 2 === 1) {
-      chunks.push(Buffer.from("\n", "ascii"));
-    }
-  }
-  return Buffer.concat(chunks);
-}
 
 function buildSyntheticIpk(
   outPath,
@@ -155,14 +84,14 @@ function buildSyntheticIpk(
   };
 
   const controlTarGz = zlib.gzipSync(
-    createTarBuffer([
+    buildTarBuffer([
       { name: "./", typeflag: "5" },
       { name: "./control", typeflag: "0", data: controlText },
     ]),
   );
 
   const dataTarGz = zlib.gzipSync(
-    createTarBuffer([
+    buildTarBuffer([
       { name: "./", typeflag: "5" },
       { name: `./usr/palm/applications/${id}/`, typeflag: "5" },
       {
@@ -185,7 +114,7 @@ function buildSyntheticIpk(
     "data.tar.gz": dataTarGz,
   };
 
-  const ipkBuf = createArBuffer(memberOrder.map((name) => ({ name, data: memberMap[name] })));
+  const ipkBuf = buildArBuffer(memberOrder.map((name) => ({ name, data: memberMap[name] })));
   fs.writeFileSync(outPath, ipkBuf);
   return {
     path: outPath,

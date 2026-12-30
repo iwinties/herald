@@ -2,7 +2,7 @@ claim_reply:
   name: Claim a shared reply
   description: Before replying on behalf of several TVs, check the first press. Use only with One reply across TVs. Continue only if accepted is true. The doorbell blueprints do this for you.
   fields:
-    device_id:
+    device_id: &herald_device_phone
       name: TV or phone
       description: Use device_id from the same card.button event.
       required: true
@@ -32,15 +32,7 @@ confirm_button:
   name: Confirm a button press
   description: Show a check after the steps for a kept TV button. Use the device and receipt from the same Herald event within 15 seconds.
   fields:
-    device_id:
-      name: TV or phone
-      description: Use device_id from the same card.button event.
-      required: true
-      selector:
-        device:
-          filter:
-          - integration: herald
-          - integration: mobile_app
+    device_id: *herald_device_phone
     receipt:
       name: Button receipt
       description: Use button_receipt from the card.button event.
@@ -162,7 +154,7 @@ show_card:
           integration: herald
           multiple: true
       description: Leave all targets empty to reach every connected TV. Spoken cards also play on configured speakers.
-    entity_id:
+    entity_id: &herald_entity
       name: TV entities
       description: Select TVs by entity name.
       selector:
@@ -218,7 +210,7 @@ show_card:
           description: Camera-only alias for toggle. Select one TV and a dedicated card ID. Call again to close just this view.
           selector:
             boolean: {}
-        webos_playback:
+        webos_playback: &herald_webos_playback
           name: webOS playback mode
           description: Override the LG webOS playback setting for this action.
           selector:
@@ -272,7 +264,7 @@ show_card:
       name: Look and layout
       collapsed: true
       fields:
-        look:
+        look: &herald_look
           name: Look
           description: Choose a preset or enter the exact name or ID of a Look saved on each TV. Use the ID if names repeat.
           selector:
@@ -352,6 +344,16 @@ show_card:
               - halftone
               - fringe
               - satsuma
+              - monument
+              - matcha
+              - signal-box
+              - postcard
+              - deep-sea
+              - lilac-press
+              - speedway
+              - rosewater
+              - nocturne
+              - ink-wash
               custom_value: true
         icon:
           name: Icon
@@ -500,7 +502,7 @@ show_card:
                 stripe: &herald_stripe {"label": "Stripe edge (Pro)", "selector": {"select": {"options": ["none", "left", "right", "top", "bottom"]}}}
                 stripe_color: &herald_stripe_color {"label": "Stripe color (Pro)", "selector": {"text": {}}}
                 stripe_width: &herald_stripe_width {"label": "Stripe width (Pro)", "selector": {"select": {"options": ["fine", "normal", "bold", "double"]}}}
-                motif: &herald_motif {"label": "Look motif (Pro)", "selector": {"select": {"options": ["none", "fanfare", "porcelain", "index", "canopy", "whisper", "stereo", "odeon", "koi", "departures", "aperture", "bonbon", "extra_life", "cutout", "louver", "form_club", "thread", "sidecar", "proof", "lowlight", "bookmark", "selvedge", "mist", "terrazzo", "reserve", "cove", "sprint", "cobalt", "halftone", "fringe", "satsuma"]}}}
+                motif: &herald_motif {"label": "Look motif (Pro)", "selector": {"select": {"options": ["none", "fanfare", "porcelain", "index", "canopy", "whisper", "stereo", "odeon", "koi", "departures", "aperture", "bonbon", "extra_life", "cutout", "louver", "form_club", "thread", "sidecar", "proof", "lowlight", "bookmark", "selvedge", "mist", "terrazzo", "reserve", "cove", "sprint", "cobalt", "halftone", "fringe", "satsuma", "monument", "matcha", "signal_box", "postcard", "deep_sea", "lilac_press", "speedway", "rosewater", "nocturne", "ink_wash"]}}}
                 motif_color: &herald_motif_color {"label": "Motif primary color (Pro)", "selector": {"text": {}}}
                 motif_secondary_color: &herald_motif_secondary_color {"label": "Motif secondary color (Pro)", "selector": {"text": {}}}
                 motif_surface_color: &herald_motif_surface_color {"label": "Motif surface color (Pro)", "selector": {"text": {}}}
@@ -643,22 +645,22 @@ show_card:
               options:
               - with_voice
               - now
-        speakers:
+        speakers: &herald_speakers
           name: Cast speakers
           selector:
             entity:
               domain: media_player
               multiple: true
-        tts:
+        tts: &herald_tts
           name: Text-to-speech voice
           selector:
             entity:
               domain: tts
-        language:
+        language: &herald_language
           name: Language
           selector:
             text: {}
-        options:
+        options: &herald_options
           name: Options
           selector:
             object: {}
@@ -666,18 +668,18 @@ show_card:
       name: Sound and volume
       collapsed: true
       fields:
-        chime:
+        chime: &herald_chime
           name: Play a chime first
           selector:
             boolean: {}
           description: For a custom TV chime, use clip:<key> in YAML.
-        volume:
+        volume: &herald_volume
           name: Announcement volume
           selector:
             number:
               min: 0
               max: 100
-        output:
+        output: &herald_output
           name: TV audio output
           selector:
             select:
@@ -694,11 +696,11 @@ show_card:
               - none
               - duck
               - pause
-        duck:
+        duck: &herald_duck
           name: Lower other audio during playback
           selector:
             boolean: {}
-        urgent:
+        urgent: &herald_urgent
           name: Urgent
           selector:
             boolean: {}
@@ -726,7 +728,7 @@ show_card:
           name: Toggle this card
           description: Select one TV and a dedicated card ID. Call again to close just this card.
           selector: {boolean: {}}
-        category:
+        category: &herald_category
           name: Category
           selector:
             select:
@@ -749,11 +751,11 @@ show_card:
               - normal
               - high
               - critical
-        from:
+        from: &herald_from
           name: From
           selector:
             text: {}
-        request_id:
+        request_id: &herald_request_id
           name: Request ID
           selector:
             text: {}
@@ -763,39 +765,19 @@ clear_card:
   name: Clear card
   description: Remove one card by ID, all cards in a category or every card.
   fields:
-    device_id:
+    device_id: &herald_devices
       name: TVs
       selector:
         device:
           integration: herald
           multiple: true
       description: Leave both TV fields empty for all connected TVs.
-    entity_id:
-      name: TV entities
-      description: Select TVs by entity name.
-      selector:
-        entity:
-          integration: herald
-          domain: [notify, media_player]
-          multiple: true
+    entity_id: *herald_entity
     id:
       name: ID
       selector:
         text: {}
-    category:
-      name: Category
-      selector:
-        select:
-          options:
-          - general
-          - doorbell
-          - camera
-          - alarm
-          - media
-          - announcement
-          - reminder
-          - system
-          custom_value: true
+    category: *herald_category
     all:
       name: All
       selector:
@@ -805,21 +787,8 @@ set_chip:
   name: Set status chip
   description: Show or update a persistent status indicator.
   fields:
-    device_id:
-      name: TVs
-      selector:
-        device:
-          integration: herald
-          multiple: true
-      description: Leave both TV fields empty for all connected TVs.
-    entity_id:
-      name: TV entities
-      description: Select TVs by entity name.
-      selector:
-        entity:
-          integration: herald
-          domain: [notify, media_player]
-          multiple: true
+    device_id: *herald_devices
+    entity_id: *herald_entity
     id:
       name: Chip ID
       required: true
@@ -880,13 +849,7 @@ set_chip:
       name: Look and layout
       collapsed: true
       fields:
-        look:
-          name: Look
-          description: Choose a preset or enter the exact name or ID of a Look saved on each TV. Use the ID if names repeat.
-          selector:
-            select:
-              options: *herald_looks
-              custom_value: true
+        look: *herald_look
         color:
           name: Color
           selector:
@@ -1097,21 +1060,8 @@ clear_chip:
   name: Clear status chip
   description: Remove a status indicator by ID.
   fields:
-    device_id:
-      name: TVs
-      selector:
-        device:
-          integration: herald
-          multiple: true
-      description: Leave both TV fields empty for all connected TVs.
-    entity_id:
-      name: TV entities
-      description: Select TVs by entity name.
-      selector:
-        entity:
-          integration: herald
-          domain: [notify, media_player]
-          multiple: true
+    device_id: *herald_devices
+    entity_id: *herald_entity
     id:
       name: Chip ID
       required: true
@@ -1123,27 +1073,15 @@ announce:
   name: Announce
   description: Speak a message or play a recorded voice note. Choose one audio source.
   fields:
-    device_id:
+    device_id: &herald_devices_spoken
       name: TVs
       selector:
         device:
           integration: herald
           multiple: true
       description: Leave all targets empty to reach every connected TV and configured speaker.
-    entity_id:
-      name: TV entities
-      description: Select TVs by entity name.
-      selector:
-        entity:
-          integration: herald
-          domain: [notify, media_player]
-          multiple: true
-    speakers:
-      name: Cast speakers
-      selector:
-        entity:
-          domain: media_player
-          multiple: true
+    entity_id: *herald_entity
+    speakers: *herald_speakers
     message:
       name: Message
       selector:
@@ -1152,19 +1090,9 @@ announce:
       name: Voice and language
       collapsed: true
       fields:
-        tts:
-          name: Text-to-speech voice
-          selector:
-            entity:
-              domain: tts
-        language:
-          name: Language
-          selector:
-            text: {}
-        options:
-          name: Options
-          selector:
-            object: {}
+        tts: *herald_tts
+        language: *herald_language
+        options: *herald_options
     recording:
       name: Recorded audio
       collapsed: true
@@ -1181,26 +1109,10 @@ announce:
       name: Sound and volume
       collapsed: true
       fields:
-        chime:
-          name: Play a chime first
-          selector:
-            boolean: {}
-          description: For a custom TV chime, use clip:<key> in YAML.
-        volume:
-          name: Announcement volume
-          selector:
-            number:
-              min: 0
-              max: 100
-        output:
-          name: TV audio output
-          selector:
-            select:
-              options:
-              - auto
-              - tv
-              - speaker
-        audio_focus:
+        chime: *herald_chime
+        volume: *herald_volume
+        output: *herald_output
+        audio_focus: &herald_sound_focus
           name: TV audio focus
           description: Use none to mix audio. With duck or pause, Herald asks other apps to lower their volume or pause during the sound.
           selector:
@@ -1209,14 +1121,8 @@ announce:
               - none
               - duck
               - pause
-        duck:
-          name: Lower other audio during playback
-          selector:
-            boolean: {}
-        urgent:
-          name: Urgent
-          selector:
-            boolean: {}
+        duck: *herald_duck
+        urgent: *herald_urgent
     on_screen:
       name: On-screen card
       collapsed: true
@@ -1229,45 +1135,20 @@ announce:
           name: Card
           selector:
             object: {}
-        from:
-          name: From
-          selector:
-            text: {}
+        from: *herald_from
     delivery:
       name: Retries
       collapsed: true
       fields:
-        request_id:
-          name: Request ID
-          selector:
-            text: {}
-          description: Reuse this ID if you retry the same announcement.
+        request_id: *herald_request_id
 
 play_sound:
   name: Play sound
   description: Play a sound from your media library or an allowed file.
   fields:
-    device_id:
-      name: TVs
-      selector:
-        device:
-          integration: herald
-          multiple: true
-      description: Leave all targets empty to reach every connected TV and configured speaker.
-    entity_id:
-      name: TV entities
-      description: Select TVs by entity name.
-      selector:
-        entity:
-          integration: herald
-          domain: [notify, media_player]
-          multiple: true
-    speakers:
-      name: Cast speakers
-      selector:
-        entity:
-          domain: media_player
-          multiple: true
+    device_id: *herald_devices_spoken
+    entity_id: *herald_entity
+    speakers: *herald_speakers
     media:
       name: Media source
       selector:
@@ -1280,78 +1161,25 @@ play_sound:
       name: Sound and volume
       collapsed: true
       fields:
-        volume:
-          name: Announcement volume
-          selector:
-            number:
-              min: 0
-              max: 100
-        output:
-          name: TV audio output
-          selector:
-            select:
-              options:
-              - auto
-              - tv
-              - speaker
-        audio_focus:
-          name: TV audio focus
-          description: Use none to mix audio. With duck or pause, Herald asks other apps to lower their volume or pause during the sound.
-          selector:
-            select:
-              options:
-              - none
-              - duck
-              - pause
-        urgent:
-          name: Urgent
-          selector:
-            boolean: {}
-        request_id:
-          name: Request ID
-          selector:
-            text: {}
-          description: Reuse this ID if you retry the same announcement.
+        volume: *herald_volume
+        output: *herald_output
+        audio_focus: *herald_sound_focus
+        urgent: *herald_urgent
+        request_id: *herald_request_id
 
 stop:
   name: Stop
   description: Stop current and queued audio on the selected TVs.
   fields:
-    device_id:
-      name: TVs
-      selector:
-        device:
-          integration: herald
-          multiple: true
-      description: Leave both TV fields empty for all connected TVs.
-    entity_id:
-      name: TV entities
-      description: Select TVs by entity name.
-      selector:
-        entity:
-          integration: herald
-          domain: [notify, media_player]
-          multiple: true
+    device_id: *herald_devices
+    entity_id: *herald_entity
 
 restore_settings:
   name: Restore settings
   description: Apply a saved settings snapshot to the selected TVs.
   fields:
-    device_id:
-      name: TVs
-      selector:
-        device:
-          integration: herald
-          multiple: true
-      description: Leave both TV fields empty for all connected TVs.
-    entity_id:
-      name: TV entities
-      description: Select TVs by entity name.
-      selector:
-        entity:
-          integration: herald
-          domain: [notify, media_player]
-          multiple: true
+    device_id: *herald_devices
+    entity_id: *herald_entity
     snapshot:
       name: Snapshot
       selector:
@@ -1361,21 +1189,8 @@ save_look:
   name: Save Look
   description: Create or replace a custom Look on the selected TVs.
   fields:
-    device_id:
-      name: TVs
-      selector:
-        device:
-          integration: herald
-          multiple: true
-      description: Leave both TV fields empty for all connected TVs.
-    entity_id:
-      name: TV entities
-      description: Select TVs by entity name.
-      selector:
-        entity:
-          integration: herald
-          domain: [notify, media_player]
-          multiple: true
+    device_id: *herald_devices
+    entity_id: *herald_entity
     id:
       name: ID
       required: true
@@ -1516,21 +1331,8 @@ delete_look:
   name: Delete Look
   description: Remove a custom Look from the selected TVs.
   fields:
-    device_id:
-      name: TVs
-      selector:
-        device:
-          integration: herald
-          multiple: true
-      description: Leave both TV fields empty for all connected TVs.
-    entity_id:
-      name: TV entities
-      description: Select TVs by entity name.
-      selector:
-        entity:
-          integration: herald
-          domain: [notify, media_player]
-          multiple: true
+    device_id: *herald_devices
+    entity_id: *herald_entity
     id:
       name: ID
       required: true
@@ -1885,21 +1687,14 @@ show_monitor:
   name: Show camera monitor
   description: Keep one camera or up to 16 streams on screen in a single card.
   fields:
-    device_id:
+    device_id: &herald_devices_open
       name: TVs
       selector:
         device:
           integration: herald
           multiple: true
       description: Leave targets empty for all connected TVs.
-    entity_id:
-      name: TV entities
-      description: Select TVs by entity name.
-      selector:
-        entity:
-          integration: herald
-          domain: [notify, media_player]
-          multiple: true
+    entity_id: *herald_entity
     id:
       name: Monitor ID
       selector:
@@ -1975,15 +1770,7 @@ show_monitor:
               options:
               - {label: Independent, value: independent}
               - {label: With HUD, value: hud}
-        webos_playback:
-          name: webOS playback mode
-          description: Override the LG webOS playback setting for this action.
-          selector:
-            select:
-              options:
-              - {label: Automatic, value: auto}
-              - {label: Protect current playback, value: protect}
-              - {label: Prefer video quality, value: quality}
+        webos_playback: *herald_webos_playback
     controls:
       name: Buttons and replies
       collapsed: true
@@ -2011,28 +1798,9 @@ show_monitor:
           name: Icon
           selector:
             text: {}
-        look:
-          name: Look
-          description: Choose a preset or enter the exact name or ID of a Look saved on each TV. Use the ID if names repeat.
-          selector:
-            select:
-              options: *herald_looks
-              custom_value: true
+        look: *herald_look
         style: *herald_card_style
-        category:
-          name: Category
-          selector:
-            select:
-              options:
-              - general
-              - doorbell
-              - camera
-              - alarm
-              - media
-              - announcement
-              - reminder
-              - system
-              custom_value: true
+        category: *herald_category
 
 move_camera:
   name: Move camera to another TV
@@ -2055,21 +1823,8 @@ focus_monitor:
   name: Focus camera monitor
   description: Use the remote with an open monitor again without restarting the stream.
   fields:
-    device_id:
-      name: TVs
-      selector:
-        device:
-          integration: herald
-          multiple: true
-      description: Leave targets empty for all connected TVs.
-    entity_id:
-      name: TV entities
-      description: Select TVs by entity name.
-      selector:
-        entity:
-          integration: herald
-          domain: [notify, media_player]
-          multiple: true
+    device_id: *herald_devices_open
+    entity_id: *herald_entity
     id:
       name: ID
       selector:
@@ -2145,21 +1900,8 @@ select_monitor_feed:
   name: Switch monitor feed
   description: Switch cameras on a monitor that’s visible or waiting in the HUD. Requires Herald Pro.
   fields:
-    device_id:
-      name: TVs
-      selector:
-        device:
-          integration: herald
-          multiple: true
-      description: Leave targets empty for all connected TVs.
-    entity_id:
-      name: TV entities
-      description: Select TVs by entity name.
-      selector:
-        entity:
-          integration: herald
-          domain: [notify, media_player]
-          multiple: true
+    device_id: *herald_devices_open
+    entity_id: *herald_entity
     id:
       name: ID
       example: front_door
@@ -2180,21 +1922,8 @@ launch_app:
   name: Launch TV app or deep link
   description: Open an installed app by app identifier or follow a deep link on the selected TVs where supported. Requires Herald Pro.
   fields:
-    device_id:
-      name: TVs
-      selector:
-        device:
-          integration: herald
-          multiple: true
-      description: Leave targets empty for all connected TVs.
-    entity_id:
-      name: TV entities
-      description: Select TVs by entity name.
-      selector:
-        entity:
-          integration: herald
-          domain: [notify, media_player]
-          multiple: true
+    device_id: *herald_devices_open
+    entity_id: *herald_entity
     package:
       name: App identifier
       example: com.google.android.youtube.tv
@@ -2212,21 +1941,8 @@ media_command:
   name: Send TV media command
   description: Control playback, volume or navigation on the selected TVs where supported with Herald Pro. On Android TV, Home and Back also need the Remote shortcut edition or the Herald Remote Keys add-on, turned on in Android Accessibility.
   fields:
-    device_id:
-      name: TVs
-      selector:
-        device:
-          integration: herald
-          multiple: true
-      description: Leave targets empty for all connected TVs.
-    entity_id:
-      name: TV entities
-      description: Select TVs by entity name.
-      selector:
-        entity:
-          integration: herald
-          domain: [notify, media_player]
-          multiple: true
+    device_id: *herald_devices_open
+    entity_id: *herald_entity
     command:
       name: Command
       required: true
@@ -2298,21 +2014,8 @@ revoke_pairing_invites:
   name: Revoke remote pairing invites
   description: Revoke one or all pending remote pairing invites on the selected TVs.
   fields:
-    device_id:
-      name: TVs
-      selector:
-        device:
-          integration: herald
-          multiple: true
-      description: Leave targets empty for all connected TVs.
-    entity_id:
-      name: TV entities
-      description: Select TVs by entity name.
-      selector:
-        entity:
-          integration: herald
-          domain: [notify, media_player]
-          multiple: true
+    device_id: *herald_devices_open
+    entity_id: *herald_entity
     invite_id:
       name: Invite ID
       description: Optional 8-character hex invite ID to revoke; leave blank to revoke all pending invites.
@@ -2330,14 +2033,7 @@ collect_diagnostics:
         device:
           integration: herald
           multiple: true
-    entity_id:
-      name: TV entities
-      description: Select TVs by entity name.
-      selector:
-        entity:
-          integration: herald
-          domain: [notify, media_player]
-          multiple: true
+    entity_id: *herald_entity
     run_probe:
       name: Run media self-test probe
       default: false

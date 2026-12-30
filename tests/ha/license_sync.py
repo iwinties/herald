@@ -1,8 +1,10 @@
 """Household license sync: permanent licenses beat subscriptions, and renewals reach TVs that still have Pro."""
 
+import asyncio
 import os
 import sys
 import time
+from unittest.mock import patch
 
 from fake_herald import make_test_pro_keypair, pair, run, sign_test_pro_token, until
 
@@ -408,8 +410,75 @@ async def residuals(hass, a, b, boxes, pro, sold, names, pushes, drained):
     print("PASS removing the household license during a destination TV's license check stops the push")
 
 
+async def deactivated_while_asked(hass, a, b, root):
+    """A TV before 0.9 is asked for its license first. If it is deactivated or replaced meanwhile, it gets none."""
+    from custom_components.herald import pro
+
+    priv, public = make_test_pro_keypair()
+    token = household(priv)["monthly"]
+    boxes, manager = hass.data["herald"]["boxes"], hass.config_entries.options
+    box = next(box for box in boxes.values() if box.entry.data["port"] == a.port)
+
+    async def deactivated():
+        await pro.async_on_license_changed(hass, box, {"pro": False, "source": "free", "deactivated": True})
+
+    async def opted_out():
+        await pro.async_set_device_opt_out(hass, box.device_id, True)
+
+    async def flagged():
+        box.data = {**box.data, "pro_deactivated": True}
+
+    async def removed():
+        del boxes[box.device_id]
+
+    async def nothing():
+        pass
+
+    original, pro._PUBLIC_KEY_DER = pro._PUBLIC_KEY_DER, public
+    try:
+        for meanwhile in (deactivated, opted_out, flagged, removed, nothing):
+            await pro.async_save_stored_token(hass, None, user_cleared=True)  # This also clears opt-outs.
+            a.license_token = None
+            a.flags.update(pro=False, pro_source="free")
+            for field in ("companion_pro", "pro_expires_at"):
+                a.flags.pop(field, None)
+            await box.async_refresh()
+            await hass.async_block_till_done()
+            box.data = {**box.data, "pro_deactivated": False}
+            assert box.data["pro"] is False and "companion_pro" not in box.data
+            menu = await manager.async_init(box.entry.entry_id)
+            form = await manager.async_configure(menu["flow_id"], {"next_step_id": "pro"})
+            real, asked, answer = box.request, asyncio.Event(), asyncio.Event()
+
+            async def request(method, path, *args, **kwargs):
+                reply = await real(method, path, *args, **kwargs)
+                if (method, path) == ("GET", "license"):
+                    asked.set()
+                    await answer.wait()
+                return reply
+
+            sent = len(a.seen("POST", "license"))
+            with patch.object(box, "request", request):
+                task = hass.async_create_task(manager.async_configure(form["flow_id"], {"license_key": token}))
+                await until(asked.is_set)
+                await meanwhile()
+                answer.set()
+                res = await task
+            boxes[box.device_id] = box
+            assert res["type"] == "create_entry", res
+            assert len(a.seen("POST", "license")) - sent == (meanwhile is nothing), meanwhile.__name__
+        print("PASS a TV that is deactivated or replaced while it is asked for its license gets none")
+    finally:
+        pro._PUBLIC_KEY_DER = original
+
+
+async def main(hass, a, b, root):
+    await exercise(hass, a, b, root)
+    await deactivated_while_asked(hass, a, b, root)
+
+
 if __name__ == "__main__":
-    run(exercise)
+    run(main)
     sys.stdout.flush()
     sys.stderr.flush()
     # CPython 3.14 segfaults in GC at interpreter shutdown after the HA fixtures stop.

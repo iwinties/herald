@@ -107,10 +107,11 @@ final class PanelState {
                 || r.containsKey("id") && !id.equals(r.get("id"))
                 || !"quick_controls".equals(r.get("source")) || !"on_demand".equals(r.get("visibility"))
                 || !Arrays.asList("control", "status").contains(r.get("kind")) || !(r.get("position") instanceof String)) throw bad();
-        if (r.containsKey("button")) closed(CardSpec.object(r.get("button"), "panel"),
-                "id label keep step step_hint alt alt_hint confirm confirm_label");
-        if (r.containsKey("button") && (!"control".equals(r.get("kind")) ||
-                !Boolean.TRUE.equals(CardSpec.object(r.get("button"), "panel").get("keep")))) throw bad();
+        if (r.containsKey("button")) {
+            Map<String,Object> button = CardSpec.object(r.get("button"), "panel");
+            closed(button, "id label keep step step_hint alt alt_hint confirm confirm_label");
+            if (!"control".equals(r.get("kind")) || !Boolean.TRUE.equals(button.get("keep"))) throw bad();
+        }
     }
     private Map<String,Object> display(Object raw) {
         Map<String,Object> patch = CardSpec.object(raw, "panel");
@@ -304,7 +305,7 @@ final class PanelState {
             rows.clear();
             for (Map<String,Object> item : items()) {
                 String id = (String)item.get("id");
-                rows.add(CardBoard.localRow("@panel." + id + "." + revision(), label(id),
+                rows.add(CardBoard.localRow("@panel." + id + "." + revision(), (String)item.get("name"),
                         active().equals(id) ? "Current panel" : "Choose panel"));
             }
             return true;

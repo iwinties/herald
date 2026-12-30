@@ -119,7 +119,7 @@ final class NtfyLink {
         }
 
         void handle(Map<String,Object> event) {
-            if (desired != config || !Ntfy.handles(name, event)) return;
+            if (desired != config) return;
             long now = System.currentTimeMillis() / 1000;
             Map<String,Object> card = Ntfy.card(server, topic, event, catchUp, now, cursor.recent, settings);
             if (card != null) post.accept(card);

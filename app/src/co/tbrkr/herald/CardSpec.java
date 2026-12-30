@@ -90,7 +90,7 @@ final class CardSpec {
     /** A webrtc token as WebRtcSessions.claim rewrote it: "<client>~<token>". Raw tokens never reach a spec. */
     private static final java.util.regex.Pattern TOKEN = java.util.regex.Pattern.compile("[0-9]{1,9}~[A-Za-z0-9_-]{22,64}");
 
-    /** Exactly one source: url (ExoPlayer; rtsps through CameraTls), whep or webrtc (WebView; PLAN-20261201-webrtc-via-ha). */
+    /** Exactly one source: url (ExoPlayer; rtsps through CameraTls), whep, webrtc (WebView; PLAN-20261201-webrtc-via-ha), mjpeg or snapshot. */
     private static Map<String, Object> video(Map<String, Object> m) {
         Object tcp = m.getOrDefault("tcp", true);
         int sources = (m.containsKey("url") ? 1 : 0) + (m.containsKey("whep") ? 1 : 0)
@@ -391,7 +391,7 @@ final class CardSpec {
         this.title = title;
         this.video = video;
         this.wall = wall;
-        this.web = pill ? null : wall != null ? null : source.web;
+        this.web = (pill || wall != null) ? null : source.web;
         this.metrics = pill ? java.util.Collections.emptyList() : source.metrics;
         idGiven = source.idGiven;
         phoneReply = source.phoneReply;
@@ -414,7 +414,7 @@ final class CardSpec {
         requestedLook = source.requestedLook;
         requestedStyle = source.requestedStyle;
         previewTimestamp = wall != null ? 0 : source.previewTimestamp;
-        image = pill ? null : wall != null ? null : source.image;
+        image = (pill || wall != null) ? null : source.image;
         buttons = pill ? java.util.Collections.emptyList() : source.buttons;
         replySession = pill ? null : source.replySession;
     }

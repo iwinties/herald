@@ -247,11 +247,6 @@ export class HeraldWebosReleaseClient {
         sha256: response.sha256,
       };
     }
-
-    throw createReleaseError(
-      "TOO_MANY_REDIRECTS",
-      `Release download exceeded ${MAX_REDIRECT_HOPS} redirect hops`,
-    );
   }
 
   _singleGet(parsedUrl, { headers, timeoutMs, maxBytes, writeToFilePath }) {

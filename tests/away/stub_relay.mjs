@@ -543,11 +543,6 @@ export function createStubRelay(options = {}) {
     }
   }
 
-  function applyLinked(boxState, link, secretHash) {
-    storeLink(boxState, link, secretHash);
-    sendJson(boxState, { t: "linked", link });
-  }
-
   function handleTvFrame(boxState, text) {
     let f;
     try { f = JSON.parse(text); } catch { return; }

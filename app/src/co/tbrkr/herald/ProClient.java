@@ -11,12 +11,13 @@ import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
 /**
- * Zero-dependency HTTPS client for Herald Pro QR phone activation and explicit
+ * Zero-dependency HTTPS client for Herald Pro activation (QR phone and Google Play) and explicit
  * About -> Update Herald -> Check for update lookups ({@code herald.tbrkr.co}).
  *
  * <p>Called only when the user explicitly asks for an activation code (Activate by phone on the
  * Herald Pro page, on a reminder or after picking a locked item) or clicks About -> Update Herald
- * -> Check for update. Normal Herald operation makes zero calls to this service.
+ * -> Check for update, and by {@link PlayActivation} to exchange a Google Play purchase for a signed
+ * license. Normal Herald operation makes zero other calls to this service.
  */
 final class ProClient {
     static final int MAX_QR_URL_BYTES = 106;
@@ -50,10 +51,6 @@ final class ProClient {
         final String status; // "pending", "approved", "expired"
         final String token;  // non-null when status == "approved"
         final int expiresIn; // remaining seconds reported by server, or -1 if absent
-
-        PollResult(String status, String token) {
-            this(status, token, -1);
-        }
 
         PollResult(String status, String token, int expiresIn) {
             this.status = status;

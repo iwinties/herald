@@ -269,7 +269,7 @@ These settings apply to Quick Controls separately from your other status chips.
 
 | Option | Values | Default |
 |---|---|---|
-| **Look** | Match TV status chips, pick one of [74 built-in Looks](STYLES.md#named-looks) or use a custom Look. It sets the dock background, border, title, tiles, focus ring, corners, font and tooltips. With Pro, try `quick-controls` for slate and ice blue or one of the 30 sculpted Looks. | Match TV status chips |
+| **Look** | Match TV status chips, pick one of [84 built-in Looks](STYLES.md#named-looks) or use a custom Look. It sets the dock background, border, title, tiles, focus ring, corners, font and tooltips. With Pro, try `quick-controls` for slate and ice blue or one of the 40 sculpted Looks. | Match TV status chips |
 | **HUD position** | `bottom_right`, `bottom`, `bottom_left`, `top_right`, `top`, `top_left` | `bottom_right` |
 | **Bar layout** | Choose `look` for a sculpted layout, `radial` for a dial or `paged` for four controls per page. These require Pro and work best with `appearance: quick_control`. Other choices include `row`, `column`, `auto` and `grid` (Pro). A grid has two columns on the sides or two rows at the top and bottom. | `row` (Free) or `grid` (Pro) |
 | **Dock backdrop** | `scrim` (dark backdrop), `none` (floating) or `panel` (rounded panel, Pro) | `scrim` (Free) or `panel` (Pro) |
@@ -352,7 +352,7 @@ Open a picture to edit the four sample controls in Studio. These screenshots use
 
 In **Quick Controls → Start**, choose a sculpted Look to try it with your own labels. On a new panel Studio selects **Look layout**, **Quick Controls cards** and a **Panel** backdrop. The design code includes those settings. A saved layout or tile appearance takes priority. Choose **Use … layout** under the preview to switch to the recommended arrangement. For a tile with its own variant, choose **Individual tiles → Variant → Inherit**. **Undo** restores the previous design.
 
-**Notification Looks** includes 10 Free and 64 Pro Looks. The [30 sculpted Looks](STYLES.md#sculpted-looks) have custom layouts, focus states and icons. The [light and glass effects](STYLES.md#background-light) appear on notification cards. On new panels Studio pairs the darker palettes with a vertical list and the lighter ones with a row of square tiles. Your own layout takes priority. Use **See card effect** for the full notification.
+**Notification Looks** includes 10 Free and 74 Pro Looks. The [40 sculpted Looks](STYLES.md#sculpted-looks) have custom layouts, focus states and icons. The [light and glass effects](STYLES.md#background-light) appear on notification cards. On new panels Studio pairs the darker palettes with a vertical list and the lighter ones with a row of square tiles. Your own layout takes priority. Use **See card effect** for the full notification.
 
 Use **Colors & frame** to change the group palette or mix a custom accent. This updates the background, text, focus, tooltips and state colors. Your per-tile overrides still win. Choose **Still** under **Motif motion** to pause decorative movement. [Glass edge](STYLES.md#glass-edge) and animated backgrounds are for cards.
 

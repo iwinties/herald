@@ -85,8 +85,6 @@ def ensure(box):
         box.push_streams_closed = False
     if not isinstance(getattr(box, "push_stream_stats", None), dict):
         box.push_stream_stats = stats()
-    if type(getattr(box, "_push_stream_run_seq", None)) is not int:
-        box._push_stream_run_seq = 0
     if type(getattr(box, "_push_stream_batch_seq", None)) is not int:
         box._push_stream_batch_seq = 0
     return streams
@@ -322,7 +320,7 @@ def bind_monitor(box, data, *, owner=None, slots=None):
     except Exception:
         table = ensure(box)
         for video in bound:
-            for tok in _tokens(video):
+            for tok in bound_tokens(video):
                 entry = table.pop(tok, None)
                 if entry is not None:
                     _stop_entry(entry, box, token=tok, promote=False)
@@ -332,34 +330,35 @@ def bind_monitor(box, data, *, owner=None, slots=None):
 
 def bound_tokens(body):
     """Retain only opaque handles for the lifetime of a temporary camera tour."""
-    return _tokens(body)
+    return collect_tokens(body, "push")
 
 
-def _tokens(body):
+def collect_tokens(body, kind):
+    """The tokens under every `kind` key ("push" or "webrtc") of a request, in order."""
     found = []
-    _collect(body, found, 0)
+    _collect(body, kind, found, 0)
     return found
 
 
-def _collect(value, found, depth):
+def _collect(value, kind, found, depth):
     if depth > 8:
         return
     if isinstance(value, dict):
-        push = value.get("push")
-        if isinstance(push, dict) and isinstance(push.get("token"), str):
-            found.append(push["token"])
+        bound = value.get(kind)
+        if isinstance(bound, dict) and isinstance(bound.get("token"), str):
+            found.append(bound["token"])
         for child in value.values():
-            _collect(child, found, depth + 1)
+            _collect(child, kind, found, depth + 1)
     elif isinstance(value, list):
         for child in value:
-            _collect(child, found, depth + 1)
+            _collect(child, kind, found, depth + 1)
 
 
 def sent(box, body, outcome):
     """Record what became of the request carrying push tokens: accepted, refused, or unknown."""
     streams = ensure(box)
     stopped = False
-    for token in _tokens(body):
+    for token in bound_tokens(body):
         entry = streams.get(token)
         if entry is None:
             continue
@@ -413,9 +412,7 @@ def _done(task, box, token, entry, run):
 
 def _launch(box, token, entry, attempt, opened):
     streams = ensure(box)
-    box._push_stream_run_seq += 1
     run = {
-        "seq": box._push_stream_run_seq,
         "closed": False,
         "started": time.monotonic(),
         "first_frame_recorded": False,
@@ -737,20 +734,7 @@ async def _pump_ffmpeg(box, token, entry, attempt, run, source, scheme, ffmpeg_b
                     break
                 if status == "ok":
                     frames_sent += 1
-                    st["frames_sent"] += 1
-                    last_sent = time.monotonic()
-                    if not run["first_frame_recorded"]:
-                        run["first_frame_recorded"] = True
-                        _set_last(
-                            box,
-                            token,
-                            entry,
-                            run,
-                            last_first_frame_ms=max(0, round((last_sent - run["started"]) * 1000)),
-                            last_error=None,
-                        )
-                    else:
-                        _set_last(box, token, entry, run, last_error=None)
+                    last_sent = _frame_sent(box, token, entry, run)
                     consecutive_errors = 0
                 else:
                     st["frame_errors"] += 1
@@ -781,6 +765,18 @@ async def _pump_ffmpeg(box, token, entry, attempt, run, source, scheme, ffmpeg_b
     return frames_sent, stop_requested
 
 
+def _frame_sent(box, token, entry, run):
+    """Record a frame the TV accepted and return when it was sent."""
+    box.push_stream_stats["frames_sent"] += 1
+    now = time.monotonic()
+    first = {}
+    if not run["first_frame_recorded"]:
+        run["first_frame_recorded"] = True
+        first["last_first_frame_ms"] = max(0, round((now - run["started"]) * 1000))
+    _set_last(box, token, entry, run, **first, last_error=None)
+    return now
+
+
 async def _pump_snapshots(box, token, entry, attempt, run, entity_id, deadline, fallback_error=None):
     """Poll camera.async_get_image every SNAPSHOT_INTERVAL with SHA-256 dedupe & keepalive."""
     ensure(box)
@@ -801,8 +797,6 @@ async def _pump_snapshots(box, token, entry, attempt, run, entity_id, deadline, 
         try:
             image = await camera.async_get_image(box.hass, entity_id, timeout=8)
             content = getattr(image, "content", None)
-        except asyncio.CancelledError:
-            raise
         except Exception:  # noqa: BLE001 - camera may briefly fail a snapshot
             content = None
 
@@ -817,21 +811,8 @@ async def _pump_snapshots(box, token, entry, attempt, run, entity_id, deadline, 
                     _set_last(box, token, entry, run, last_error="stopped")
                     break
                 if status == "ok":
-                    st["frames_sent"] += 1
                     last_digest = digest
-                    last_sent = time.monotonic()
-                    if not run["first_frame_recorded"]:
-                        run["first_frame_recorded"] = True
-                        _set_last(
-                            box,
-                            token,
-                            entry,
-                            run,
-                            last_first_frame_ms=max(0, round((last_sent - run["started"]) * 1000)),
-                            last_error=None,
-                        )
-                    else:
-                        _set_last(box, token, entry, run, last_error=None)
+                    last_sent = _frame_sent(box, token, entry, run)
                     consecutive_errors = 0
                 else:
                     st["frame_errors"] += 1
@@ -860,11 +841,8 @@ async def _pump_stream(box, token, entry, attempt, run):
     entity_id = entry["entity_id"]
     deadline = time.monotonic() + MAX_PUMP_SECONDS
     try:
-        source = None
         try:
             source = await camera.async_get_stream_source(box.hass, entity_id)
-        except asyncio.CancelledError:
-            raise
         except Exception:  # noqa: BLE001
             source = None
 
@@ -903,8 +881,6 @@ async def _pump_stream(box, token, entry, attempt, run):
                 deadline,
                 fallback_error=fallback_error,
             )
-    except asyncio.CancelledError:
-        raise
     except Exception:  # noqa: BLE001 - never leak unhandled task exceptions
         _set_last(box, token, entry, run, last_error="other")
         _LOGGER.debug("Herald push stream pump stopped unexpectedly (%s)", str(token)[:6])

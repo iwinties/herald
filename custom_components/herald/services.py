@@ -37,7 +37,7 @@ from .editor_fields import (
     uses_card_effects, uses_motifs, valid_detail, valid_stops, valid_width,
 )
 from .preview import prepare_preview
-from .quick_controls import BUILTIN_LOOKS
+from .quick_controls import BUILTIN_LOOKS, _cut_utf16 as cut
 from .support import Announcement
 
 KEY = vol.Match(r"^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}\Z")
@@ -611,11 +611,21 @@ async def media_bytes(hass, data, limit):
     return bytes(content)
 
 
-async def prepare_card(hass, box, data):
-    return await _prepare_card(hass, box, data)
+def _clean_preview_headers(video):
+    """The video with checked preview headers. The caller's nested preview stays as it is."""
+    preview = video.get("preview")
+    if not isinstance(preview, dict) or "headers" not in preview:
+        return video
+    if "url" not in preview:
+        raise ServiceValidationError("headers apply only to a preview url")
+    preview = dict(preview)
+    cleaned = webrtc.validate_headers(preview.pop("headers"))
+    if cleaned:
+        preview["headers"] = cleaned
+    return {**video, "preview": preview}
 
 
-async def _prepare_card(hass, box, data, *, playback_meta=None):
+async def prepare_card(hass, box, data, *, playback_meta=None):
     card = dict(data)
     card_override = card.pop("webos_playback", None)
     try:
@@ -668,19 +678,10 @@ async def _prepare_card(hass, box, data, *, playback_meta=None):
             mode = webos_playback.effective_mode(box, override)
         except ServiceValidationError as exc:
             raise Failure("prepare", str(exc)) from None
-        if isinstance(video.get("preview"), dict) and "headers" in video["preview"]:
-            preview_obj = dict(video["preview"])
-            if "url" not in preview_obj:
-                raise Failure("prepare", "headers apply only to a preview url")
-            try:
-                cleaned = webrtc.validate_headers(preview_obj["headers"])
-            except ServiceValidationError as exc:
-                raise Failure("prepare", str(exc)) from None
-            if cleaned:
-                preview_obj["headers"] = cleaned
-            else:
-                preview_obj.pop("headers", None)
-            video["preview"] = preview_obj
+        try:
+            video = _clean_preview_headers(video)
+        except ServiceValidationError as exc:
+            raise Failure("prepare", str(exc)) from None
         transport = video.pop("transport", "auto")
         schemes = webrtc.schemes_of([box])
         transports = webrtc.transports_of([box])
@@ -922,11 +923,6 @@ async def prepare_monitor(
             raise ServiceValidationError("Wall page size must be an integer from 1 to 9")
     else:
         page_size = 1
-    base_playback_mode = (
-        webos_playback.effective_mode(box, action_override)
-        if box is not None
-        else None
-    )
     prepared = []
     auto_push = []
     for index, source in enumerate(sources):
@@ -951,7 +947,7 @@ async def prepare_monitor(
                     box, item_override if item_override is not None else action_override
                 )
                 if box is not None
-                else base_playback_mode
+                else None
             )
             transport = video.pop("transport", "auto")
             source_kind = one(video, ("camera", "url", "whep", "mjpeg", "snapshot"))
@@ -974,27 +970,11 @@ async def prepare_monitor(
                     video.setdefault("name", state.name)
                 resolving = webrtc.perf_start()
                 try:
-                    if playback_mode == const.WEBOS_PLAYBACK_PROTECT:
-                        if transport in webos_playback.VIDEO_TRANSPORTS:
-                            raise ServiceValidationError(webos_playback.PROTECT_VIDEO_REJECTED)
-                        if transport == "auto":
-                            resolved = await webos_playback.resolve_image_only(
-                                hass,
-                                entity,
-                                schemes,
-                                transports,
-                                allow_ephemeral=False,
-                            )
-                        else:
-                            resolved = await webrtc.resolve(
-                                hass,
-                                entity,
-                                transport,
-                                schemes,
-                                transports,
-                                allow_ephemeral=False,
-                            )
-                    elif (
+                    protect = playback_mode == const.WEBOS_PLAYBACK_PROTECT
+                    effective = transport
+                    if protect and transport in webos_playback.VIDEO_TRANSPORTS:
+                        raise ServiceValidationError(webos_playback.PROTECT_VIDEO_REJECTED)
+                    if (
                         playback_mode == const.WEBOS_PLAYBACK_AUTO
                         and transport == "auto"
                         and box is not None
@@ -1002,10 +982,11 @@ async def prepare_monitor(
                         and webos_playback.ensure(box).prefers_adaptive_image(entity)
                         and "push" in transports
                     ):
-                        resolved = await webrtc.resolve(
+                        effective = "push"
+                    if protect and transport == "auto":
+                        resolved = await webos_playback.resolve_image_only(
                             hass,
                             entity,
-                            "push",
                             schemes,
                             transports,
                             allow_ephemeral=False,
@@ -1014,7 +995,7 @@ async def prepare_monitor(
                         resolved = await webrtc.resolve(
                             hass,
                             entity,
-                            transport,
+                            effective,
                             schemes,
                             transports,
                             allow_ephemeral=False,
@@ -1029,18 +1010,7 @@ async def prepare_monitor(
                     raise ServiceValidationError("Camera stream unavailable") from None
                 webrtc.prepare_span("resolve", resolving, index)
             item, _ = await prepare_preview(hass, {"video": video}, user_id)
-            vid = item["video"]
-            if isinstance(vid.get("preview"), dict) and "headers" in vid["preview"]:
-                preview_obj = dict(vid["preview"])
-                if "url" not in preview_obj:
-                    raise ServiceValidationError("headers apply only to a preview url")
-                cleaned = webrtc.validate_headers(preview_obj["headers"])
-                if cleaned:
-                    preview_obj["headers"] = cleaned
-                else:
-                    preview_obj.pop("headers", None)
-                vid = {**vid, "preview": preview_obj}
-            prepared.append(vid)
+            prepared.append(_clean_preview_headers(item["video"]))
             auto_push.append(is_auto_push)
         except Exception:
             webrtc.prepare_span("prepare_failed", started, index)
@@ -1072,7 +1042,7 @@ def _video_transport_kind(v):
 
 async def prepare_for_tv(hass, box, card, preview, *, playback_meta=None):
     if "video" not in card:
-        return await _prepare_card(hass, box, card, playback_meta=playback_meta)
+        return await prepare_card(hass, box, card, playback_meta=playback_meta)
     report = {
         "preview": preview,
         "source": "camera" if "camera" in card["video"] else "url",
@@ -1080,7 +1050,7 @@ async def prepare_for_tv(hass, box, card, preview, *, playback_meta=None):
     box.camera_prepare = report
     start = monotonic()
     try:
-        result = await _prepare_card(hass, box, card, playback_meta=playback_meta)
+        result = await prepare_card(hass, box, card, playback_meta=playback_meta)
         report["transport"] = _video_transport_kind(result.get("video", {}))
     except Exception:
         report["state"] = "failed"
@@ -1125,11 +1095,7 @@ async def send_bound(box, path, body, retry=False):
 
 
 async def require_style_v2(box):
-    if (box.data or {}).get("style_v2") is True:
-        return
-    status = await request(box, "prepare", "GET", "status")
-    if status.get("style_v2") is not True:
-        raise Failure("prepare", "Update the TV app to use the new style and display options")
+    await require_flag(box, "style_v2", "Update the TV app to use the new style and display options")
 
 
 def uses_style_v3(style):
@@ -1139,11 +1105,7 @@ def uses_style_v3(style):
 
 
 async def require_style_v3(box, feature: str = "blur, surface, frame accent, or edge glow options"):
-    if (box.data or {}).get("style_v3") is True:
-        return
-    status = await request(box, "prepare", "GET", "status")
-    if status.get("style_v3") is not True:
-        raise Failure("prepare", f"Update the TV app to use {feature}")
+    await require_flag(box, "style_v3", f"Update the TV app to use {feature}")
 
 
 def uses_style_v4(style):
@@ -1151,19 +1113,11 @@ def uses_style_v4(style):
 
 
 async def require_style_v4(box):
-    if (box.data or {}).get("style_v4") is True:
-        return
-    status = await request(box, "prepare", "GET", "status")
-    if status.get("style_v4") is not True:
-        raise Failure("prepare", "Update the TV app to use camera icon button options")
+    await require_flag(box, "style_v4", "Update the TV app to use camera icon button options")
 
 
 async def require_style_v5(box):
-    if (box.data or {}).get("style_v5") is True:
-        return
-    status = await request(box, "prepare", "GET", "status")
-    if status.get("style_v5") is not True:
-        raise Failure("prepare", "Update the TV app to use colors with alpha")
+    await require_flag(box, "style_v5", "Update the TV app to use colors with alpha")
 
 
 async def require_flag(box, flag, message):
@@ -1837,13 +1791,6 @@ async def in_turn(late, target, send, *args):
 
 
 JAVA_SPACE = "".join(map(chr, range(0x21)))
-
-
-def cut(text, units):
-    raw = text.encode("utf-16-le", "surrogatepass")[: units * 2]
-    if raw and 0xD800 <= int.from_bytes(raw[-2:], "little") <= 0xDBFF:
-        raw = raw[:-2]
-    return raw.decode("utf-16-le", "surrogatepass")
 
 
 def without_tokens(text):

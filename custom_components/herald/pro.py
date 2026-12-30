@@ -83,7 +83,11 @@ SECOND_SET_LOOKS = frozenset({
     "selvedge", "mist", "terrazzo", "reserve", "cove",
     "sprint", "cobalt", "halftone", "fringe", "satsuma",
 })
-MOTIF_LOOKS = FIRST_SET_LOOKS | SECOND_SET_LOOKS
+ILLUSTRATED_LOOKS = frozenset({
+    "monument", "matcha", "signal-box", "postcard", "deep-sea", "lilac-press",
+    "speedway", "rosewater", "nocturne", "ink-wash",
+})
+MOTIF_LOOKS = FIRST_SET_LOOKS | SECOND_SET_LOOKS | ILLUSTRATED_LOOKS
 PRO_BUILTIN_LOOKS = frozenset(
     {
         "terminal",

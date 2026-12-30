@@ -70,16 +70,9 @@ final class SettingsModel {
     static final class ProShowcaseItem {
         final String lookId, lookName, highlight, category, title, message;
         final List<String> buttons;
-        private final int dismissIndex;
 
         ProShowcaseItem(String lookId, String lookName, String highlight, String category,
                         String title, String message, List<String> buttons) {
-            this(lookId, lookName, highlight, category, title, message, buttons, buttons.indexOf("Dismiss"));
-        }
-
-        private ProShowcaseItem(String lookId, String lookName, String highlight, String category,
-                                String title, String message, List<String> buttons, int dismissIndex) {
-            this.dismissIndex = dismissIndex;
             this.lookId = lookId;
             this.lookName = lookName;
             this.highlight = highlight;
@@ -89,19 +82,19 @@ final class SettingsModel {
             this.buttons = Collections.unmodifiableList(new ArrayList<>(buttons));
         }
 
-        String buttonAction(int index) { return index == dismissIndex ? "dismiss" : "event"; }
+        String buttonAction(int index) { return "event"; }
 
         ProShowcaseItem localized(String[] copy) {
             if (copy.length != buttons.size() + 3) return this;
             for (String text : copy) if (text == null || text.trim().isEmpty()) return this;
             return new ProShowcaseItem(lookId, lookName, copy[0], category, copy[1], copy[2],
-                    Arrays.asList(copy).subList(3, copy.length), dismissIndex);
+                    Arrays.asList(copy).subList(3, copy.length));
         }
     }
 
     // Display order only. Stored Look IDs, categories and custom designs are independent.
     static final List<String> BROWSE_ORDER = Collections.unmodifiableList(Arrays.asList(
-            "glass viewport aurora-glass aperture porcelain stereo index satsuma whisper paper-note night-shift classic pill minimal banner on-air alert golden-hour glass-orchid northern-lights levitate ridgeline tidal-glass marquee fluted-glass after-rain liquid-pearl soundcheck atlas prism orbit weave louver departures extra-life lowlight sidecar cove thread mist proof bookmark bonbon form-club cutout cobalt halftone sprint fanfare fringe odeon koi canopy terrazzo reserve selvedge pit-lane pink-press lunar-tide mint-grid vfd terminal blueprint swiss daylight chyron subtitle spotlight ambient-glow ember terracotta editorial turntable quick-controls".split(" ")));
+            "glass viewport aurora-glass aperture porcelain stereo index satsuma whisper monument matcha signal-box postcard deep-sea lilac-press speedway rosewater nocturne ink-wash paper-note night-shift classic pill minimal banner on-air alert golden-hour glass-orchid northern-lights levitate ridgeline tidal-glass marquee fluted-glass after-rain liquid-pearl soundcheck atlas prism orbit weave louver departures extra-life lowlight sidecar cove thread mist proof bookmark bonbon form-club cutout cobalt halftone sprint fanfare fringe odeon koi canopy terrazzo reserve selvedge pit-lane pink-press lunar-tide mint-grid vfd terminal blueprint swiss daylight chyron subtitle spotlight ambient-glow ember terracotta editorial turntable quick-controls".split(" ")));
     private static final String TOUR = "aperture aurora-glass index porcelain stereo satsuma whisper departures glass-orchid louver canopy extra-life";
     static final List<ProShowcaseItem> PRO_SHOWCASE = buildTour();
 

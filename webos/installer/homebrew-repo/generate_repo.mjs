@@ -12,19 +12,22 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import zlib from "node:zlib";
-import { parsePaxRecords } from "../transport/ipk_inspector.mjs";
+import { canonicalizePath } from "../devmode/key_store.mjs";
+import {
+  MAX_IPK_BYTES,
+  MAX_TAR_ENTRIES,
+  MAX_UNCOMPRESSED_BYTES,
+  PACKAGE_ID_REGEX,
+  inspectIpkFile,
+} from "../transport/ipk_inspector.mjs";
 
-export const MAX_IPK_BYTES = 67_108_864; // 64 MiB
-export const MAX_UNCOMPRESSED_BYTES = 134_217_728; // 128 MiB
-export const MAX_TAR_ENTRIES = 4096;
+export { MAX_IPK_BYTES, MAX_TAR_ENTRIES, MAX_UNCOMPRESSED_BYTES, PACKAGE_ID_REGEX };
 export const MAX_MANIFEST_BYTES = 8 * 1024 * 1024; // 8 MiB
 export const MAX_SHA256SUMS_BYTES = 65_536; // 64 KiB
 export const MAX_PEM_BYTES = 16_384; // 16 KiB
 export const MAX_SIG_BYTES = 4096;
 export const MAX_URL_LENGTH = 2048;
 
-export const PACKAGE_ID_REGEX = /^[a-z0-9][a-z0-9._-]{1,127}$/;
 export const SHA256_HEX_REGEX = /^[0-9a-f]{64}$/;
 export const VALID_APP_TYPES = Object.freeze(["web", "native", "qml"]);
 export const VALID_CATEGORIES = Object.freeze([
@@ -58,8 +61,6 @@ const RESERVED_TLD_SET = new Set(RESERVED_NON_PUBLIC_TLDS);
 const DNS_LABEL_REGEX = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const SAFE_BASENAME_REGEX = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const VERSION_REGEX = /^[0-9A-Za-z][0-9A-Za-z.+_~-]{0,63}$/;
-const AR_MAGIC = Buffer.from("!<arch>\n", "ascii");
-const MAX_LONGLINK_BYTES = 4096;
 
 function descriptionHtml(description) {
   const escaped = description.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -311,9 +312,6 @@ export function validatePublicHttpsUrl(urlStr) {
   }
 
   const labels = host.split(".");
-  if (labels.length < 2) {
-    throw new RepoValidationError("INVALID_URL", `Hostname must be a dotted public FQDN: ${host}`);
-  }
   for (const label of labels) {
     if (!DNS_LABEL_REGEX.test(label)) {
       throw new RepoValidationError("INVALID_URL", `Invalid DNS label '${label}' in hostname: ${host}`);
@@ -332,331 +330,23 @@ export function validatePublicHttpsUrl(urlStr) {
 }
 
 // ---------------------------------------------------------------------------
-// Self-contained pure-Node .ipk (ar + USTAR tar.gz) reader
+// .ipk metadata, read with the same inspector the installer uses
 // ---------------------------------------------------------------------------
 
-function parseArArchive(buffer) {
-  if (!Buffer.isBuffer(buffer) || buffer.length < AR_MAGIC.length) {
-    throw new RepoValidationError("IPK_AR_INVALID", "File is too small to be an ar archive");
-  }
-  if (!buffer.subarray(0, AR_MAGIC.length).equals(AR_MAGIC)) {
-    throw new RepoValidationError("IPK_AR_INVALID", "Missing ar archive magic header '!<arch>\\n'");
-  }
-
-  const members = [];
-  let offset = AR_MAGIC.length;
-
-  while (offset < buffer.length) {
-    if (offset + 60 > buffer.length) {
-      throw new RepoValidationError("IPK_AR_INVALID", `Truncated ar member header at offset ${offset}`);
-    }
-    const header = buffer.subarray(offset, offset + 60);
-    if (header[58] !== 0x60 || header[59] !== 0x0a) {
-      throw new RepoValidationError("IPK_AR_INVALID", `Invalid ar header trailer at offset ${offset}`);
-    }
-
-    const rawName = header.subarray(0, 16).toString("ascii").replace(/ +$/, "");
-    const name = rawName.endsWith("/") && rawName.length > 1 ? rawName.slice(0, -1) : rawName;
-    if (!name || name.startsWith("/")) {
-      throw new RepoValidationError("IPK_AR_INVALID", `Unsupported ar member name: ${JSON.stringify(rawName)}`);
-    }
-
-    const sizeStr = header.subarray(48, 58).toString("ascii").trim();
-    if (!/^\d+$/.test(sizeStr)) {
-      throw new RepoValidationError("IPK_AR_INVALID", `Invalid ar member size '${sizeStr}' for ${name}`);
-    }
-    const size = Number.parseInt(sizeStr, 10);
-    if (!Number.isSafeInteger(size) || size < 0 || size > MAX_IPK_BYTES) {
-      throw new RepoValidationError("IPK_AR_INVALID", `Out-of-range ar member size (${size}) for ${name}`);
-    }
-
-    const dataStart = offset + 60;
-    const dataEnd = dataStart + size;
-    if (dataEnd > buffer.length) {
-      throw new RepoValidationError("IPK_AR_INVALID", `Truncated ar member payload for ${name}`);
-    }
-
-    members.push({
-      name,
-      size,
-      data: buffer.subarray(dataStart, dataEnd),
-    });
-
-    offset = dataEnd;
-    if (size % 2 === 1 && offset < buffer.length) {
-      if (buffer[offset] !== 0x0a) {
-        throw new RepoValidationError("IPK_AR_INVALID", `Invalid ar alignment padding byte after ${name}`);
-      }
-      offset += 1;
-    }
-  }
-
-  return members;
-}
-
-function isZeroBlock(buf) {
-  for (let i = 0; i < buf.length; i += 1) {
-    if (buf[i] !== 0) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function readNullTerminatedAscii(buf) {
-  const nul = buf.indexOf(0);
-  const slice = nul === -1 ? buf : buf.subarray(0, nul);
-  return slice.toString("utf8");
-}
-
-function parseOctalField(buf, fieldName) {
-  const raw = readNullTerminatedAscii(buf).trim();
-  if (raw.length === 0) {
-    return 0;
-  }
-  if (!/^[0-7]+$/.test(raw)) {
-    throw new RepoValidationError("IPK_TAR_INVALID", `Invalid octal ${fieldName} field: ${JSON.stringify(raw)}`);
-  }
-  const value = Number.parseInt(raw, 8);
-  if (!Number.isSafeInteger(value) || value < 0) {
-    throw new RepoValidationError("IPK_TAR_INVALID", `Out-of-range octal ${fieldName} field`);
-  }
-  return value;
-}
-
-function verifyTarHeaderChecksum(block) {
-  const expected = parseOctalField(block.subarray(148, 156), "checksum");
-  let unsignedSum = 0;
-  for (let i = 0; i < 512; i += 1) {
-    unsignedSum += i >= 148 && i < 156 ? 0x20 : block[i];
-  }
-  if (unsignedSum !== expected) {
-    throw new RepoValidationError(
-      "IPK_TAR_INVALID",
-      `Tar header checksum mismatch (expected ${expected}, computed ${unsignedSum})`,
-    );
-  }
-}
-
-function validateAndNormalizeTarPath(rawName, isDir) {
-  if (typeof rawName !== "string" || rawName.length === 0) {
-    throw new RepoValidationError("IPK_UNSAFE_ENTRY", "Tar entry has empty path");
-  }
-  if (rawName.includes("\0") || rawName.includes("\\")) {
-    throw new RepoValidationError("IPK_UNSAFE_ENTRY", `Unsafe characters in tar path: ${JSON.stringify(rawName)}`);
-  }
-  if (rawName.startsWith("/")) {
-    throw new RepoValidationError("IPK_UNSAFE_ENTRY", `Absolute tar path rejected: ${rawName}`);
-  }
-  const rawSegments = rawName.split("/");
-  for (const seg of rawSegments) {
-    if (seg === "..") {
-      throw new RepoValidationError("IPK_UNSAFE_ENTRY", `Path traversal rejected in tar entry: ${rawName}`);
-    }
-  }
-
-  let normalized = rawName;
-  while (normalized.startsWith("./")) {
-    normalized = normalized.slice(2);
-  }
-  if (normalized.endsWith("/")) {
-    normalized = normalized.replace(/\/+$/, "");
-  }
-  if (normalized === "" || normalized === ".") {
-    if (isDir) {
-      return ".";
-    }
-    throw new RepoValidationError("IPK_UNSAFE_ENTRY", `Invalid regular file tar path: ${rawName}`);
-  }
-
-  const cleanSegments = normalized.split("/");
-  for (const seg of cleanSegments) {
-    if (seg === "" || seg === "." || seg === "..") {
-      throw new RepoValidationError("IPK_UNSAFE_ENTRY", `Malformed tar path segment in: ${rawName}`);
-    }
-  }
-  return cleanSegments.join("/");
-}
-
-function parseTarArchive(tarBuffer, state) {
-  if (tarBuffer.length === 0 || tarBuffer.length % 512 !== 0) {
-    throw new RepoValidationError("IPK_TAR_INVALID", "Tar stream length must be a positive multiple of 512 bytes");
-  }
-
-  const entries = [];
-  let offset = 0;
-  let pendingLongName = null;
-  let pendingPax = null;
-
-
-  while (offset < tarBuffer.length) {
-    const block = tarBuffer.subarray(offset, offset + 512);
-    if (isZeroBlock(block)) {
-      if (!isZeroBlock(tarBuffer.subarray(offset))) {
-        throw new RepoValidationError("IPK_TAR_INVALID", "Non-zero data found after tar end-of-archive marker");
-      }
-      break;
-    }
-
-    verifyTarHeaderChecksum(block);
-
-    const typeByte = block[156];
-    const typeflag = typeByte === 0 ? "0" : String.fromCharCode(typeByte);
-    const size = parseOctalField(block.subarray(124, 136), "size");
-
-    if (size > MAX_UNCOMPRESSED_BYTES) {
-      throw new RepoValidationError("IPK_TOO_LARGE", `Tar entry size (${size} B) exceeds 128 MiB limit`);
-    }
-
-    const dataStart = offset + 512;
-    const dataEnd = dataStart + size;
-    const paddedSize = Math.ceil(size / 512) * 512;
-    const nextOffset = dataStart + paddedSize;
-
-    if (dataEnd > tarBuffer.length || nextOffset > tarBuffer.length) {
-      throw new RepoValidationError("IPK_TAR_INVALID", "Truncated tar entry payload");
-    }
-
-    const payload = tarBuffer.subarray(dataStart, dataEnd);
-    offset = nextOffset;
-
-    if (typeflag === "L") {
-      if (pendingLongName !== null || pendingPax !== null) {
-        throw new RepoValidationError("IPK_TAR_INVALID", "Consecutive GNU LongLink headers are not permitted");
-      }
-      if (size === 0 || size > MAX_LONGLINK_BYTES) {
-        throw new RepoValidationError("IPK_TAR_INVALID", `Invalid GNU LongLink size (${size})`);
-      }
-      const rawLong = payload.toString("utf8").replace(/\0+$/, "");
-      if (rawLong.includes("\0")) {
-        throw new RepoValidationError("IPK_UNSAFE_ENTRY", "Embedded NUL byte in GNU LongLink path");
-      }
-      pendingLongName = rawLong;
-      continue;
-    }
-
-    if (typeflag === "x" || typeflag === "g") {
-      if (size > 65_536) {
-        throw new RepoValidationError("IPK_TAR_INVALID", `PAX header too large (${size} B)`);
-      }
-      if (pendingLongName !== null || pendingPax !== null) {
-        throw new RepoValidationError("IPK_TAR_INVALID", "Conflicting tar extended headers");
-      }
-      const recs = parsePaxRecords(payload, typeflag);
-      if (typeflag === "x") pendingPax = recs;
-      continue;
-    }
-
-    if (typeflag === "1" || typeflag === "2" || typeflag === "3" || typeflag === "4" || typeflag === "6" || typeflag === "K") {
-      throw new RepoValidationError(
-        "IPK_UNSAFE_ENTRY",
-        `Disallowed tar entry type '${typeflag}' (links and special device files are forbidden)`,
-      );
-    }
-
-    if (typeflag !== "0" && typeflag !== "5") {
-      throw new RepoValidationError("IPK_UNSAFE_ENTRY", `Unsupported tar entry type '${typeflag}'`);
-    }
-
-    state.entryCount += 1;
-    if (state.entryCount > MAX_TAR_ENTRIES) {
-      throw new RepoValidationError(
-        "IPK_TOO_MANY_ENTRIES",
-        `Archive exceeds maximum tar entry count (${MAX_TAR_ENTRIES})`,
-      );
-    }
-
-    state.uncompressedBytes += size;
-    if (state.uncompressedBytes > MAX_UNCOMPRESSED_BYTES) {
-      throw new RepoValidationError(
-        "IPK_TOO_LARGE",
-        `Cumulative uncompressed tar payload exceeds ${MAX_UNCOMPRESSED_BYTES} bytes`,
-      );
-    }
-
-    const magic = block.subarray(257, 263).toString("ascii");
-    const baseName = readNullTerminatedAscii(block.subarray(0, 100));
-    const prefix = magic.startsWith("ustar") ? readNullTerminatedAscii(block.subarray(345, 500)) : "";
-
-    let rawName;
-    if (pendingLongName !== null) {
-      rawName = pendingLongName;
-    } else if (pendingPax && typeof pendingPax.path === "string") {
-      rawName = pendingPax.path;
-    } else {
-      rawName = prefix ? `${prefix}/${baseName}` : baseName;
-    }
-    pendingLongName = null;
-    pendingPax = null;
-
-    const isDir = typeflag === "5";
-    const normalizedPath = validateAndNormalizeTarPath(rawName, isDir);
-
-    entries.push({
-      path: normalizedPath,
-      type: isDir ? "dir" : "file",
-      size,
-      data: isDir ? Buffer.alloc(0) : payload,
-    });
-  }
-
-  if (pendingLongName !== null || pendingPax !== null) {
-    throw new RepoValidationError("IPK_TAR_INVALID", "Dangling GNU LongLink or PAX header at end of tar archive");
-  }
-
-  return entries;
-}
-
-function gunzipBounded(gzBuffer, maxOutputLength, memberName) {
-  if (maxOutputLength <= 0) {
-    throw new RepoValidationError(
-      "IPK_TOO_LARGE",
-      `Uncompressed archive size exceeds ${MAX_UNCOMPRESSED_BYTES} bytes before ${memberName}`,
-    );
-  }
-  try {
-    return zlib.gunzipSync(gzBuffer, { maxOutputLength });
-  } catch (err) {
-    if (err && (err.code === "ERR_BUFFER_TOO_LARGE" || err instanceof RangeError)) {
-      throw new RepoValidationError(
-        "IPK_TOO_LARGE",
-        `Decompressing ${memberName} exceeded ${MAX_UNCOMPRESSED_BYTES} byte limit`,
-      );
-    }
-    throw new RepoValidationError("IPK_GZIP_INVALID", `Failed to decompress ${memberName}: ${err.message}`);
-  }
-}
-
-function parseDebianControl(text) {
-  const fields = Object.create(null);
-  let lastKey = null;
-  const lines = text.split(/\r?\n/);
-  for (const line of lines) {
-    if (line.trim() === "") {
-      continue;
-    }
-    if ((line.startsWith(" ") || line.startsWith("\t")) && lastKey !== null) {
-      fields[lastKey] = `${fields[lastKey]}\n${line.trim()}`;
-      continue;
-    }
-    const colon = line.indexOf(":");
-    if (colon <= 0) {
-      throw new RepoValidationError("IPK_CONTROL_INVALID", `Malformed control line: ${line}`);
-    }
-    const key = line.slice(0, colon).trim();
-    const value = line.slice(colon + 1).trim();
-    if (Object.prototype.hasOwnProperty.call(fields, key)) {
-      throw new RepoValidationError("IPK_CONTROL_INVALID", `Duplicate control field: ${key}`);
-    }
-    fields[key] = value;
-    lastKey = key;
-  }
-  return fields;
-}
+// Inspector codes that this command line has always reported under a broader name.
+const CATALOG_CODE_BY_INSPECTOR_CODE = Object.freeze({
+  IPK_INVALID_STRUCTURE: "IPK_AR_INVALID",
+  IPK_INVALID_DEBIAN_BINARY: "IPK_AR_INVALID",
+  IPK_PATH_TRAVERSAL: "IPK_UNSAFE_ENTRY",
+  IPK_CONTROL_MISSING: "IPK_CONTROL_INVALID",
+  IPK_APPINFO_MISSING: "IPK_APPINFO_INVALID",
+  IPK_APPINFO_MULTIPLE: "IPK_APPINFO_INVALID",
+  IPK_MANIFEST_MISMATCH: "IPK_APPINFO_INVALID",
+  IPK_INVALID_APP_ID: "INVALID_PACKAGE_ID",
+});
 
 /**
- * Self-contained pure-Node .ipk inspector enforcing size/entry/order/safety bounds
- * and extracting { id, version, title, type, ipkSize, sha256 }.
+ * Inspect an .ipk, then apply the catalog's own rules for version, title and type.
  */
 export function inspectIpkMetadata(ipkPath) {
   if (typeof ipkPath !== "string" || ipkPath.length === 0) {
@@ -671,150 +361,42 @@ export function inspectIpkMetadata(ipkPath) {
   if (!stat.isFile()) {
     throw new RepoValidationError("INVALID_FILE", `.ipk path is not a regular file: ${ipkPath}`);
   }
-  if (stat.size <= 0) {
-    throw new RepoValidationError("IPK_AR_INVALID", `.ipk file is empty: ${ipkPath}`);
-  }
-  if (stat.size > MAX_IPK_BYTES) {
-    throw new RepoValidationError(
-      "IPK_TOO_LARGE",
-      `.ipk file size (${stat.size} B) exceeds maximum (${MAX_IPK_BYTES} B)`,
-    );
-  }
 
-  const rawBuf = fs.readFileSync(ipkPath);
-  if (rawBuf.length <= 0 || rawBuf.length > MAX_IPK_BYTES) {
-    throw new RepoValidationError(
-      "IPK_TOO_LARGE",
-      `.ipk file size (${rawBuf.length} B) exceeds maximum (${MAX_IPK_BYTES} B)`,
-    );
-  }
-
-  const ipkSize = rawBuf.length;
-  const sha256 = sha256Hex(rawBuf);
-
-  const members = parseArArchive(rawBuf);
-  const expectedOrder = ["debian-binary", "control.tar.gz", "data.tar.gz"];
-  if (
-    members.length !== expectedOrder.length ||
-    members.some((m, idx) => m.name !== expectedOrder[idx])
-  ) {
-    throw new RepoValidationError(
-      "IPK_AR_INVALID",
-      `Expected exact ar member order [${expectedOrder.join(", ")}], got [${members.map((m) => m.name).join(", ")}]`,
-    );
-  }
-
-  const debianBinary = members[0].data.toString("utf8");
-  if (debianBinary !== "2.0\n") {
-    throw new RepoValidationError(
-      "IPK_AR_INVALID",
-      `debian-binary must equal '2.0\\n' (got ${JSON.stringify(debianBinary)})`,
-    );
-  }
-
-  const controlTar = gunzipBounded(members[1].data, MAX_UNCOMPRESSED_BYTES, "control.tar.gz");
-  const remainingTarBudget = MAX_UNCOMPRESSED_BYTES - controlTar.length;
-  const dataTar = gunzipBounded(members[2].data, remainingTarBudget, "data.tar.gz");
-
-  const state = { entryCount: 0, uncompressedBytes: 0 };
-  const controlEntries = parseTarArchive(controlTar, state);
-  const dataEntries = parseTarArchive(dataTar, state);
-
-  const controlFiles = controlEntries.filter((e) => e.type === "file" && e.path === "control");
-  if (controlFiles.length !== 1) {
-    throw new RepoValidationError(
-      "IPK_CONTROL_INVALID",
-      `Expected exactly 1 control file in control.tar.gz (found ${controlFiles.length})`,
-    );
-  }
-  const control = parseDebianControl(controlFiles[0].data.toString("utf8"));
-  if (!control.Package || !control.Version) {
-    throw new RepoValidationError(
-      "IPK_CONTROL_INVALID",
-      "control file must define Package and Version fields",
-    );
-  }
-
-  const appInfoRegex = /^usr\/palm\/applications\/([^/]+)\/appinfo\.json$/;
-  const appInfoMatches = [];
-  for (const entry of dataEntries) {
-    if (entry.type !== "file") {
-      continue;
-    }
-    const match = appInfoRegex.exec(entry.path);
-    if (match) {
-      appInfoMatches.push({ dirAppId: match[1], entry });
-    }
-  }
-  if (appInfoMatches.length !== 1) {
-    throw new RepoValidationError(
-      "IPK_APPINFO_INVALID",
-      `Expected exactly 1 usr/palm/applications/<id>/appinfo.json entry (found ${appInfoMatches.length})`,
-    );
-  }
-
-  const { dirAppId, entry: appInfoEntry } = appInfoMatches[0];
-  let appinfo;
+  let ipk;
   try {
-    appinfo = JSON.parse(appInfoEntry.data.toString("utf8"));
+    ipk = inspectIpkFile(ipkPath);
   } catch (err) {
-    throw new RepoValidationError("IPK_APPINFO_INVALID", `Malformed appinfo.json: ${err.message}`);
-  }
-  if (!isPlainObject(appinfo)) {
-    throw new RepoValidationError("IPK_APPINFO_INVALID", "appinfo.json must be a JSON object");
-  }
-
-  if (typeof appinfo.id !== "string" || !PACKAGE_ID_REGEX.test(appinfo.id)) {
-    throw new RepoValidationError(
-      "INVALID_PACKAGE_ID",
-      `appinfo.json id '${String(appinfo.id)}' does not match ${PACKAGE_ID_REGEX}`,
-    );
-  }
-  if (dirAppId !== appinfo.id) {
-    throw new RepoValidationError(
-      "IPK_APPINFO_INVALID",
-      `appinfo.json directory '${dirAppId}' does not match appinfo.id '${appinfo.id}'`,
-    );
-  }
-  if (control.Package !== appinfo.id) {
-    throw new RepoValidationError(
-      "IPK_APPINFO_INVALID",
-      `control Package '${control.Package}' does not match appinfo.id '${appinfo.id}'`,
-    );
+    if (typeof err?.code !== "string" || !err.code.startsWith("IPK_")) {
+      throw err;
+    }
+    throw new RepoValidationError(CATALOG_CODE_BY_INSPECTOR_CODE[err.code] ?? err.code, err.message);
   }
 
-  if (typeof appinfo.version !== "string" || !VERSION_REGEX.test(appinfo.version)) {
+  if (!VERSION_REGEX.test(ipk.version)) {
     throw new RepoValidationError(
       "IPK_APPINFO_INVALID",
-      `Invalid appinfo.json version: ${JSON.stringify(appinfo.version)}`,
+      `Invalid appinfo.json version: ${JSON.stringify(ipk.version)}`,
     );
   }
-  if (control.Version !== appinfo.version) {
+  assertNonEmptyString(ipk.title, "appinfo.title", { singleLine: true, maxLen: 256 });
+  if (!VALID_APP_TYPES.includes(ipk.type)) {
     throw new RepoValidationError(
       "IPK_APPINFO_INVALID",
-      `control Version '${control.Version}' does not match appinfo.version '${appinfo.version}'`,
-    );
-  }
-
-  const title = assertNonEmptyString(appinfo.title, "appinfo.title", { singleLine: true, maxLen: 256 });
-  if (typeof appinfo.type !== "string" || !VALID_APP_TYPES.includes(appinfo.type)) {
-    throw new RepoValidationError(
-      "IPK_APPINFO_INVALID",
-      `appinfo.type '${String(appinfo.type)}' must be one of: ${VALID_APP_TYPES.join(", ")}`,
+      `appinfo.type '${ipk.type}' must be one of: ${VALID_APP_TYPES.join(", ")}`,
     );
   }
 
   return {
-    id: appinfo.id,
-    version: appinfo.version,
-    title,
-    type: appinfo.type,
-    ipkSize,
-    sha256,
-    vendor: typeof appinfo.vendor === "string" ? appinfo.vendor : "",
-    defaultWindowType: typeof appinfo.defaultWindowType === "string" ? appinfo.defaultWindowType : "",
-    entryCount: state.entryCount,
-    uncompressedBytes: state.uncompressedBytes,
+    id: ipk.id,
+    version: ipk.version,
+    title: ipk.title,
+    type: ipk.type,
+    ipkSize: ipk.sizeBytes,
+    sha256: ipk.sha256,
+    vendor: ipk.vendor,
+    defaultWindowType: ipk.defaultWindowType,
+    entryCount: ipk.entryCount,
+    uncompressedBytes: ipk.uncompressedBytes,
   };
 }
 
@@ -1069,25 +651,6 @@ function spkiFingerprintSha256(publicKeyObj) {
  * When outKeyPath and outPubPath are supplied, writes private key (0o600) and
  * SPKI public key (0o644) atomically, refusing overwrite unless force === true.
  */
-function canonicalizeTargetPath(targetPath) {
-  const abs = path.resolve(targetPath);
-  const tail = [];
-  let cursor = abs;
-  while (true) {
-    try {
-      const real = fs.realpathSync(cursor);
-      return tail.length > 0 ? path.join(real, ...tail.reverse()) : real;
-    } catch {
-      const parent = path.dirname(cursor);
-      if (parent === cursor) {
-        return abs;
-      }
-      tail.push(path.basename(cursor));
-      cursor = parent;
-    }
-  }
-}
-
 export function generateEd25519Keypair(optionsOrKeyPath, maybePubPath, maybeOpts) {
   let outKeyPath = null;
   let outPubPath = null;
@@ -1113,7 +676,7 @@ export function generateEd25519Keypair(optionsOrKeyPath, maybePubPath, maybeOpts
   if (outKeyPath && outPubPath) {
     if (
       path.resolve(outKeyPath) === path.resolve(outPubPath) ||
-      canonicalizeTargetPath(outKeyPath) === canonicalizeTargetPath(outPubPath)
+      canonicalizePath(outKeyPath) === canonicalizePath(outPubPath)
     ) {
       throw new RepoValidationError(
         "INVALID_ARGUMENT",

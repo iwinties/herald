@@ -201,7 +201,7 @@ final class ViewingEditor {
             add("audio", text("audio"), text("audio_" + audio),
                     v -> p.put("allow_audio", next(ViewingPolicy.ALLOW_AUDIO, audio, v)));
         }
-        if (zones.size() < 3) add("zone.add", "+ " + text("zone"), "30 × 20%", v -> zones.add(zone()));
+        if (zones.size() < 3) add("zone.add", "+ " + text("zone"), "30 × 20%", v -> zones.add(ViewingPolicy.defaultZone()));
         for (int i = 0; i < zones.size(); i++) {
             final int index = i;
             Map<String,Object> zone = zones.get(i);
@@ -216,12 +216,9 @@ final class ViewingEditor {
             add(id + "delete", prefix, text("remove"), v -> zones.remove(index));
         }
         add("reset", text("layout"), text("reset"), v -> {
-            p.put("safe_bottom", page.equals("cinema") ? 18 : 0);
-            zones.clear();
-            if (page.equals("gaming")) zones.add(zone());
-            p.put("stack", page.equals("gaming") || page.equals("cinema"));
-            p.put("allow_audio", ViewingPolicy.defaultAllowAudio(page));
+            Map<String,Object> preset = ViewingPolicy.defaultPreset(page);
+            preset.remove("private_categories");
+            p.putAll(preset);
         });
     }
-    private static Map<String,Object> zone() { return Json.fields("x", 0, "y", 0, "w", 30, "h", 20); }
 }

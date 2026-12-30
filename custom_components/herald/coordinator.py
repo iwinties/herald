@@ -427,12 +427,25 @@ class Box(DataUpdateCoordinator):
                 exc_info=True,
             )
 
+    def adb_restart_setup(self):
+        """The ADB target and key path Herald may restart this TV with right now, or None."""
+        from . import adb_updater
+
+        entry = self.hass.config_entries.async_get_entry(self.entry.entry_id)
+        options = getattr(entry, "options", None) or {}
+        if (
+            getattr(entry, "runtime_data", None) is not self
+            or is_non_android_edition(self.data)
+            or not options.get("adb_update_enabled")
+            or not options.get("adb_restart_enabled", True)
+        ):
+            return None
+        return adb_updater.adb_target_from_entry(entry), options.get("adb_key_path") or None
+
     def _maybe_restart_over_adb(self, now):
         """Ask an unreachable TV to start Herald again over ADB (PLAN-20261209-reliability-pack T03)."""
-        if is_non_android_edition(self.data):
-            return
-        options = self.entry.options or {}
-        if not (options.get("adb_update_enabled") and options.get("adb_restart_enabled", True)):
+        setup = self.adb_restart_setup()
+        if setup is None:
             return
         if (self.data or {}).get("screen_on") is not True or self.unreachable_since is None:
             return
@@ -444,25 +457,33 @@ class Box(DataUpdateCoordinator):
             return
         self._adb_restart_at = now
         self._adb_restart_task = self.hass.async_create_background_task(
-            self._restart_over_adb(options), "herald adb restart"
+            self._restart_over_adb(setup), "herald adb restart"
         )
 
-    async def _restart_over_adb(self, options):
+    async def _restart_over_adb(self, setup):
         from . import adb_updater
 
+        def still_allowed():
+            return self.adb_restart_setup() == setup
+
+        target, key_opt = setup
         try:
-            target = adb_updater.adb_target_from_options(self.entry.data["host"], options)
+            if not still_allowed():
+                return
             key_kwargs = {"require_pub": False} if target.mode == adb_updater.ADB_MODE_WIRELESS else {}
-            key_path, _ = await adb_updater.ensure_adb_key(
-                self.hass, options.get("adb_key_path") or None, **key_kwargs
-            )
+            key_path, _ = await adb_updater.ensure_adb_key(self.hass, key_opt, **key_kwargs)
+            if not still_allowed():
+                return
             result = await adb_updater.restart_receiver_over_adb(
                 self.hass,
                 target.host,
                 target.port,
                 key_path,
+                still_allowed=still_allowed,
                 **adb_updater.wireless_kwargs(target),
             )
+            if result == "not_allowed":
+                return
         except adb_updater.AdbUpdateError as exc:
             result = "failed"
             _LOGGER.warning("Herald on %s: ADB restart failed (%s)", self.entry.title, exc.code)
@@ -891,9 +912,7 @@ class Box(DataUpdateCoordinator):
             self.health.observe(path, started, exc)
             if exc.requires_reauth and not self.auth_failed:
                 self.auth_failed = True
-                self.last_receiver_diagnostics = None
-                self.last_receiver_diagnostics_at = None
-                self.last_receiver_diagnostics_stream = None
+                self.clear_receiver_diagnostics()
                 if self.event_task and self.event_task is not asyncio.current_task():
                     self.event_task.cancel()
                 # Without pairing no answer, close or retirement can reach this integration.
@@ -1386,6 +1405,12 @@ class Box(DataUpdateCoordinator):
             registry.async_update_device(self.device_id, via_device_id=via)
         except HomeAssistantError as exc:
             _LOGGER.debug("Herald on %s: could not link the TV's device (%s)", self.entry.title, exc)
+
+
+def has_speaker(box):
+    data = box.data
+    outputs = data.get("outputs") if isinstance(data, dict) else None
+    return isinstance(outputs, (list, tuple)) and "speaker" in outputs
 
 
 class BoxEntity(CoordinatorEntity):

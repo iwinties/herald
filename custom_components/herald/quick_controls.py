@@ -114,6 +114,8 @@ BUILTIN_LOOKS = (
     "thread", "sidecar", "proof", "lowlight", "bookmark",
     "selvedge", "mist", "terrazzo", "reserve", "cove",
     "sprint", "cobalt", "halftone", "fringe", "satsuma",
+    "monument", "matcha", "signal-box", "postcard", "deep-sea",
+    "lilac-press", "speedway", "rosewater", "nocturne", "ink-wash",
 )
 # Presentation only. Keep saved IDs and the receiver catalog independent.
 FEATURED_LOOKS = (
@@ -152,6 +154,16 @@ BUILTIN_LOOK_LABELS = {
     "halftone": "Halftone (sunflower yellow & black dots)",
     "fringe": "Fringe (ink, cyan & magenta edges)",
     "satsuma": "Satsuma (burnt orange & cream split header)",
+    "monument": "Monument (gold tower)",
+    "matcha": "Matcha (tea leaves)",
+    "signal-box": "Signal Box (level meters)",
+    "postcard": "Postcard (travel stamp)",
+    "deep-sea": "Deep Sea (submarine & depth gauges)",
+    "lilac-press": "Lilac Press (sealed stationery)",
+    "speedway": "Speedway (racing stripes)",
+    "rosewater": "Rosewater (petals)",
+    "nocturne": "Nocturne (moonlight)",
+    "ink-wash": "Ink Wash (ink landscape)",
     "pit-lane": "Pit Lane (graphite & lime, double stripe)",
     "pink-press": "Pink Press (blush paper & raspberry dots)",
     "lunar-tide": "Lunar Tide (blue violet & orbit rings)",
@@ -830,8 +842,6 @@ def _meter_if_valid(value: float, min_v: float, max_v: float, step_v: float, uni
         return None
     span = max_v - min_v
     clamped_step = min(span, max(0.01, step_v))
-    if clamped_step > span:
-        return None
     out: dict = {
         "value": value,
         "min": min_v,
@@ -849,6 +859,30 @@ def _features(attrs: dict) -> int:
     """The entity's supported_features bits; 0 when it does not report any."""
     value = attrs.get("supported_features", 0)
     return int(value) if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def _percent_meter(value: int, step: int, style: str, max_step: int = 50) -> dict:
+    return {
+        "value": value,
+        "min": 0,
+        "max": 100,
+        "step": max(1, min(max_step, step)),
+        "unit": "%",
+        "style": style,
+    }
+
+
+def _number_range(attrs: dict, custom_step: float | None) -> tuple[float, float, float]:
+    """The lowest value, highest value and step of a number entity."""
+    min_v = float(attrs["min"]) if _is_number(attrs.get("min")) else 0.0
+    max_v = float(attrs["max"]) if _is_number(attrs.get("max")) else 100.0
+    if max_v <= min_v:
+        min_v, max_v = 0.0, 100.0
+    raw_step = attrs.get("step")
+    step = custom_step if custom_step else (
+        float(raw_step) if (_is_number(raw_step) and raw_step > 0) else 1.0
+    )
+    return min_v, max_v, step
 
 
 def _features_unknown(attrs: dict) -> bool:
@@ -1113,8 +1147,14 @@ def build_chip_payload(
         panel_look = bar_st["motif"].replace("_", "-")
         if panel_look in MOTIF_LOOKS and (not resolved_look or resolved_look == panel_look):
             resolved_look = panel_look
-            if "background" in ov_st and "motif" not in ov_st:
-                merged_style.pop("motif", None)
+        # Custom motifs have no built-in Look ID. Keep their shared palette,
+        # but let an explicit tile background replace the illustration.
+        if (
+            bar_st["motif"] != "none"
+            and (not ov.get("look") or ov.get("look") in (bar_look, panel_look))
+            and "background" in ov_st and "motif" not in ov_st
+        ):
+            merged_style.pop("motif", None)
     meter_style_pref = ov_meter_style or bar_meter_style
     meter_color_pref = ov_meter_color or bar_meter_color
 
@@ -1187,14 +1227,7 @@ def build_chip_payload(
                 step = True
                 step_hint = "Brightness"
                 m_step = int(round(custom_step)) if custom_step else 10
-                meter = {
-                    "value": pct if pct is not None else (100 if is_on else 0),
-                    "min": 0,
-                    "max": 100,
-                    "step": max(1, min(50, m_step)),
-                    "unit": "%",
-                    "style": meter_style_pref or "bar",
-                }
+                meter = _percent_meter(pct if pct is not None else (100 if is_on else 0), m_step, meter_style_pref or "bar")
         else:
             indicator = "toggle"
             sublabel = "On" if is_on else "Off"
@@ -1228,14 +1261,7 @@ def build_chip_payload(
                 m_step = int(round(custom_step)) if custom_step else (
                     max(1, int(round(raw_step))) if (_is_number(raw_step) and raw_step > 0) else 25
                 )
-                meter = {
-                    "value": pct if pct is not None else 0,
-                    "min": 0,
-                    "max": 100,
-                    "step": max(1, min(50, m_step)),
-                    "unit": "%",
-                    "style": meter_style_pref or "ticks",
-                }
+                meter = _percent_meter(pct if pct is not None else 0, m_step, meter_style_pref or "ticks")
         else:
             indicator = "toggle"
             sublabel = "Running" if is_on else "Off"
@@ -1294,14 +1320,7 @@ def build_chip_payload(
                 step = True
                 step_hint = "Position"
                 m_step = int(round(custom_step)) if custom_step else 10
-                meter = {
-                    "value": pos if pos is not None else (100 if opened else 0),
-                    "min": 0,
-                    "max": 100,
-                    "step": max(1, min(50, m_step)),
-                    "unit": "%",
-                    "style": meter_style_pref or "bar",
-                }
+                meter = _percent_meter(pos if pos is not None else (100 if opened else 0), m_step, meter_style_pref or "bar")
                 alt = can_alt
                 alt_hint = "Open / close"
         elif (features & 3) == 3 and not guarded and not step_disabled:
@@ -1457,7 +1476,7 @@ def build_chip_payload(
             icon = "mdi:volume-off"
         tap = _media_tap(raw_state, attrs)
         tip = f"{tap[0]} {name}" if tap else f"Adjust {name}"
-        chip_state = "on" if (playing or active) else "off"
+        chip_state = "on" if active else "off"
         source_mode = step_override == "source"
         sources = [src for src in (attrs.get("source_list") or []) if isinstance(src, str) and _clean_text(src)]
         curr_src = _clean_text(str(attrs.get("source") or ""))
@@ -1491,15 +1510,8 @@ def build_chip_payload(
                     step = True
                     step_hint = "Volume"
                     m_step = int(round(custom_step)) if custom_step else 5
-                    meter = {
-                        # A muted player keeps its level here, so one step up unmutes at a volume you can see.
-                        "value": vol if vol is not None else 0,
-                        "min": 0,
-                        "max": 100,
-                        "step": max(1, min(25, m_step)),
-                        "unit": "%",
-                        "style": meter_style_pref or "segmented",
-                    }
+                    # A muted player keeps its level here, so one step up unmutes at a volume you can see.
+                    meter = _percent_meter(vol if vol is not None else 0, m_step, meter_style_pref or "segmented", max_step=25)
             else:
                 indicator = "action"
                 if can_mute and not step_disabled:
@@ -1525,14 +1537,7 @@ def build_chip_payload(
             text = _trim(name, 26) if is_card_variant else _trim_with_suffix(name, " · Unavailable")
         else:
             default_tile_size = "medium"
-            min_v = float(attrs["min"]) if _is_number(attrs.get("min")) else 0.0
-            max_v = float(attrs["max"]) if _is_number(attrs.get("max")) else 100.0
-            if max_v <= min_v:
-                min_v, max_v = 0.0, 100.0
-            raw_step = attrs.get("step")
-            m_step = custom_step if custom_step else (
-                float(raw_step) if (_is_number(raw_step) and raw_step > 0) else 1.0
-            )
+            min_v, max_v, m_step = _number_range(attrs, custom_step)
             unit = _clean_text(str(attrs.get("unit_of_measurement") or ""))[:8]
             icon = "mdi:tune-variant"
             color = "#4FC3F7"
@@ -1577,7 +1582,6 @@ def build_chip_payload(
         indicator = "action"
         sublabel = "Scene"
     elif domain == "sensor":
-        chip_kind = "status"
         chip_state = None
         indicator = "none"
         button_id = None
@@ -1599,7 +1603,6 @@ def build_chip_payload(
         text = _trim(name, 26) if is_card_variant else _trim_with_suffix(name, f" {val}")
         sublabel = val
     elif domain == "binary_sensor":
-        chip_kind = "status"
         indicator = "none"
         button_id = None
         device_class = attrs.get("device_class")
@@ -1661,14 +1664,8 @@ def build_chip_payload(
             sublabel = valve_sub
             step = True
             step_hint = "Position"
-            meter = {
-                "value": pos if pos is not None else (100 if opened else 0),
-                "min": 0,
-                "max": 100,
-                "step": max(1, min(50, int(round(custom_step)) if custom_step else 10)),
-                "unit": "%",
-                "style": meter_style_pref or "bar",
-            }
+            m_step = int(round(custom_step)) if custom_step else 10
+            meter = _percent_meter(pos if pos is not None else (100 if opened else 0), m_step, meter_style_pref or "bar")
     elif domain == "timer":
         indicator = "action"
         button_id = "toggle"
@@ -2846,15 +2843,6 @@ class QuickControls:
                     payload["style"] = cleaned_style
                 else:
                     payload.pop("style", None)
-            if isinstance(payload.get("button"), dict):
-                btn = dict(payload["button"])
-                btn.pop("step", None)
-                btn.pop("step_hint", None)
-                btn.pop("alt", None)
-                btn.pop("alt_hint", None)
-                if btn.get("id") == "adjust":
-                    btn["id"] = "toggle"
-                payload["button"] = btn
         if self._pro_preview(entity_id):
             payload.pop("button", None)
             payload.pop("meter", None)
@@ -3421,9 +3409,7 @@ class QuickControls:
                 return True
         if domain == "alarm_control_panel":
             code_arm_req = attrs.get("code_arm_required", True) is not False
-            features = attrs.get("supported_features", 0)
-            if not isinstance(features, int) or isinstance(features, bool):
-                features = 0
+            features = _features(attrs)
             if raw_state.lower() == "disarmed" and not code_arm_req:
                 if button == "arm_home" and (features == 0 or (features & 1)):
                     ok = await self._call_service("alarm_control_panel", "alarm_arm_home", {"entity_id": entity_id})
@@ -3495,8 +3481,6 @@ class QuickControls:
             else:
                 _LOGGER.debug("Ignoring cover quick control action %s for %s in state %s", button, entity_id, raw_state)
         elif domain == "climate":
-            if button == "adjust":
-                return False
             self._cancel_pending_mode(entity_id)
             if raw_state != "off":
                 self._last_climate_mode[entity_id] = raw_state
@@ -3664,14 +3648,7 @@ class QuickControls:
                 return False
             if not math.isfinite(base):
                 return False
-            min_v = float(attrs["min"]) if _is_number(attrs.get("min")) else 0.0
-            max_v = float(attrs["max"]) if _is_number(attrs.get("max")) else 100.0
-            if max_v <= min_v:
-                min_v, max_v = 0.0, 100.0
-            raw_step = attrs.get("step")
-            step_v = custom_step if custom_step else (
-                float(raw_step) if (_is_number(raw_step) and raw_step > 0) else 1.0
-            )
+            min_v, max_v, step_v = _number_range(attrs, custom_step)
             if wrap and up and base >= max_v - 1e-6:
                 target = min_v
             else:

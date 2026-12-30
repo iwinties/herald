@@ -81,15 +81,21 @@ final class ViewingPolicy {
         return "guest".equals(id) ? "none" : "urgent";
     }
 
+    static Map<String,Object> defaultZone() { return Json.fields("x", 0, "y", 0, "w", 30, "h", 20); }
+
+    static Map<String,Object> defaultPreset(String id) {
+        boolean cinema = id.equals("cinema"), gaming = id.equals("gaming");
+        List<Object> zones = new ArrayList<>();
+        if (gaming) zones.add(defaultZone());
+        return Json.fields("id", id, "safe_bottom", cinema ? 18 : 0, "zones", zones,
+                "private_categories", new ArrayList<>(), "stack", cinema || gaming,
+                "allow_audio", defaultAllowAudio(id));
+    }
+
     private static List<Map<String,Object>> defaults() {
         List<Map<String,Object>> list = new ArrayList<>();
         for (String id : MODES.subList(2, 6)) {
-            boolean cinema = id.equals("cinema"), gaming = id.equals("gaming");
-            List<Object> zones = new ArrayList<>();
-            if (gaming) zones.add(Json.fields("x", 0, "y", 0, "w", 30, "h", 20));
-            list.add(Json.fields("id", id, "safe_bottom", cinema ? 18 : 0, "zones", zones,
-                    "private_categories", new ArrayList<>(), "stack", cinema || gaming,
-                    "allow_audio", defaultAllowAudio(id)));
+            list.add(defaultPreset(id));
         }
         return list;
     }

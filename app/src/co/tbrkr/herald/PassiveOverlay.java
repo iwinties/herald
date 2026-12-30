@@ -15,6 +15,15 @@ final class PassiveOverlay {
     /** A card closer to the edge than this doesn't thin the glow. It shares its opacity with it instead. */
     static final float GLOW_BAND_MIN = .02f;
 
+    // TV-only systems can advertise a touchscreen as well (including the Android 16
+    // TV image). Ordinary touch devices with optional Leanback support still pass
+    // pointers through. A bounded TV card never needs to take D-pad focus.
+    static boolean tvCard(int sdk, boolean television, boolean tvOnly, boolean touchscreen,
+                          String layout, String placement, int opacity) {
+        return sdk >= 31 && television && (tvOnly || !touchscreen) && opacity > 0 && !"fullscreen".equals(placement)
+                && ("card".equals(layout) || "pill".equals(layout) || "strip".equals(layout));
+    }
+
     static double combined(double... alphas) {
         double clear = 1d;
         for (double alpha : alphas) clear *= 1d - alpha;

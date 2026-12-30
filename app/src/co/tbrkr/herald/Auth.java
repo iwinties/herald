@@ -194,11 +194,9 @@ final class Auth {
             Role role = Role.requested(row);
             if (phone != (role != Role.ADMIN)) throw new IllegalArgumentException("invalid credential role");
             String hex = (String) row.get("hash");
-            if (!hex.matches("[0-9a-f]{64}") || clients.size() == 16)
+            if (!hex.matches("[0-9a-f]{64}") || clients.size() == MAX_CLIENTS)
                 throw new IllegalArgumentException("invalid credential store");
-            byte[] hash = new byte[32];
-            for (int i = 0; i < 32; i++) hash[i] = (byte) Integer.parseInt(hex.substring(2 * i, 2 * i + 2), 16);
-            clients.add(new Client(hash, clientName(row.get("client")),
+            clients.add(new Client(parseHex32(hex), clientName(row.get("client")),
                     ((Number) row.get("created")).longValue(), ((Number) row.get("last_used")).longValue(), role));
         }
     }
@@ -554,7 +552,7 @@ final class Auth {
         }
     }
 
-    private boolean purgeExpiredInvites(long now) {
+    private void purgeExpiredInvites(long now) {
         boolean purged = false;
         for (int i = invites.size() - 1; i >= 0; i--) {
             if (now >= invites.get(i).expiresMs) {
@@ -563,7 +561,6 @@ final class Auth {
             }
         }
         if (purged) inviteExpired = true;
-        return purged;
     }
 
     private boolean hasInviteId(String id) {
@@ -682,11 +679,7 @@ final class Auth {
 
     private static byte[] hash(String token, Role role) {
         if (role != Role.ADMIN) token = role.key + "\0" + token;
-        try {
-            return MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.UTF_8));
-        } catch (NoSuchAlgorithmException e) {
-            throw new AssertionError(e);
-        }
+        return sha256(token);
     }
 
     synchronized Client authorize(String header) {

@@ -46,9 +46,6 @@ final class WallGrid extends FrameLayout {
     /** Each cell's pending snapshot-expiry callback; cancelled when replaced or when the grid leaves the window. */
     private final Runnable[] clears;
 
-    static int columns(int n) { return CardFrame.wallColumns(n); }
-    static int rows(int n) { return CardFrame.wallRows(n); }
-
     /** Each cell's WebView player, laid out at the cell's fullscreen size and scaled to the cell, so it never resizes. */
     private final View[] players;
     private View sharedWeb;
@@ -66,10 +63,6 @@ final class WallGrid extends FrameLayout {
         full = expanded;
         lastSharedW = lastSharedH = 0;
         requestLayout();
-    }
-
-    WallGrid(Context context, List<CardSpec> specs, float textSize, int screenWidth, int screenHeight) {
-        this(context, specs, textSize, screenWidth, screenHeight, "show", false);
     }
 
     WallGrid(Context context, List<CardSpec> specs, float textSize, int screenWidth, int screenHeight,
@@ -388,7 +381,7 @@ final class WallGrid extends FrameLayout {
     }
 
     @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
-        int width = r - l, height = b - t, n = cells.size(), cols = columns(n), rows = rows(n);
+        int width = r - l, height = b - t, n = cells.size();
         if (sharedWeb != null && sharedWeb.getParent() == this && width > 0 && height > 0) {
             float scale = CardFrame.wallSharedScale(width, height, wallWidth, wallHeight);
             sharedWeb.layout(0, 0, wallWidth, wallHeight);
@@ -402,13 +395,10 @@ final class WallGrid extends FrameLayout {
                 onSharedLayout.accept(tileFractions());
             }
         }
-        int gap = Math.round(Math.min(width, height) * .01f);
-        int[] box = box(width, height);
-        int slotW = (width - gap * (cols - 1)) / cols, slotH = (height - gap * (rows - 1)) / rows;
+        int[][] bounds = CardFrame.wallCells(n, width, height);
         for (int i = 0; i < n; i++) {
-            int col = i % cols, row = i / cols;
-            int x = col * (slotW + gap) + (slotW - box[0]) / 2, y = row * (slotH + gap) + (slotH - box[1]) / 2;
-            cells.get(i).layout(x, y, x + box[0], y + box[1]);
+            int[] at = bounds[i];
+            cells.get(i).layout(at[0], at[1], at[0] + at[2], at[1] + at[3]);
             CameraCrop crop = framing.get(i);
             float aspect = aspects.get(i);
             if (crop != null) {
@@ -416,7 +406,7 @@ final class WallGrid extends FrameLayout {
                 if (imagePlayers[i] != null && imagePlayers[i].getParent() == cells.get(i))
                     CardView.frameImage(imagePlayers[i], crop, full ? 1 : 0);
                 if (aspect > 0) {
-                    float[] rect = crop.rect(box[0], box[1], aspect, full ? 1 : 0);
+                    float[] rect = crop.rect(at[2], at[3], aspect, full ? 1 : 0);
                     TextureView texture = textures.get(i);
                     texture.setTranslationX(rect[0] - texture.getLeft());
                     texture.setTranslationY(rect[1] - texture.getTop());
@@ -424,11 +414,11 @@ final class WallGrid extends FrameLayout {
             }
             View player = players[i];
             if (player != null && player.getParent() == cells.get(i)) {
-                float scale = box[0] / (float) Math.max(1, playerWidth);
+                float scale = at[2] / (float) Math.max(1, playerWidth);
                 player.setPivotX(0);
                 player.setPivotY(0);
                 if (crop != null && aspect > 0) {
-                    float[] rect = crop.rect(box[0], box[1], aspect, full ? 1 : 0);
+                    float[] rect = crop.rect(at[2], at[3], aspect, full ? 1 : 0);
                     float source = Math.min(playerWidth, playerHeight * aspect);
                     scale = rect[2] / Math.max(1f, source);
                     player.setTranslationX(rect[0] - (playerWidth - source) * scale / 2);

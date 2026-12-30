@@ -20,13 +20,6 @@ ALL_TOUR_ERRORS = (
 )
 
 
-def _schema_options(schema, field_name):
-    for key, val in schema.schema.items():
-        if getattr(key, "schema", key) == field_name:
-            return val.config["options"]
-    raise AssertionError(f"field {field_name!r} not in schema {schema}")
-
-
 def _suggested_value(schema, field_name):
     for key in schema.schema:
         if getattr(key, "schema", key) == field_name:
@@ -35,39 +28,6 @@ def _suggested_value(schema, field_name):
                 return desc["suggested_value"]
             return None
     raise AssertionError(f"field {field_name!r} not in schema {schema}")
-
-
-def _pro_allowances():
-    return {
-        "baseline": "current",
-        "status_chips": 12,
-        "quick_controls": 10,
-        "custom_looks": 32,
-        "card_buttons": 6,
-        "phone_replies": 4,
-        "wall_cells": 9,
-        "rotation": True,
-        "timed_pages": True,
-        "preload_all": True,
-        "panels": 8,
-    }
-
-
-def _free_allowances(baseline="current"):
-    existing = baseline == "existing"
-    return {
-        "baseline": baseline,
-        "status_chips": 12 if existing else 3,
-        "quick_controls": 3 if existing else 2,
-        "custom_looks": 32 if existing else 3,
-        "card_buttons": 4 if existing else 2,
-        "phone_replies": 4 if existing else 2,
-        "wall_cells": 9 if existing else 4,
-        "rotation": existing,
-        "timed_pages": existing,
-        "preload_all": existing,
-        "panels": 1,
-    }
 
 
 class SyntheticTourManager:
@@ -349,8 +309,6 @@ async def exercise(hass, a, b, root):
     ):
         hass.states.async_set(cam, "idle", {"friendly_name": friendly})
 
-    # Record baseline TV HTTP traffic so we prove zero remote/camera calls from this flow.
-    baseline_tv_calls = len(a.calls)
     with (
         patch.object(box, "tours", None),
         patch(
@@ -362,10 +320,10 @@ async def exercise(hass, a, b, root):
             side_effect=AssertionError("Camera tours flow must never fetch camera images"),
         ),
     ):
-        await _exercise_flows(hass, a, entry, box, options_mgr, tc, baseline_tv_calls)
+        await _exercise_flows(hass, a, entry, box, options_mgr, tc)
 
 
-async def _exercise_flows(hass, a, entry, box, options_mgr, tc, baseline_tv_calls):
+async def _exercise_flows(hass, a, entry, box, options_mgr, tc):
     async def open_options(target_entry=entry, *, context=None):
         return await options_mgr.async_init(target_entry.entry_id, context=context)
 
@@ -422,7 +380,7 @@ async def _exercise_flows(hass, a, entry, box, options_mgr, tc, baseline_tv_call
     mgr.paid = False
     box.data["pro"] = False
     box.data["edition"] = "standard"
-    box.data["allowances_v1"] = _free_allowances("current")
+    box.data["allowances_v1"] = a.policy()["allowances_v1"]
     box.data["free_card_buttons"] = 2
     box.data["max_card_buttons"] = 6
 
@@ -437,7 +395,7 @@ async def _exercise_flows(hass, a, entry, box, options_mgr, tc, baseline_tv_call
     options_mgr.async_abort(free_new["flow_id"])
 
     # Original/Existing Free STILL requires TV Pro for HA-owned named tours.
-    box.data["allowances_v1"] = _free_allowances("existing")
+    box.data["allowances_v1"] = a.policy("existing")["allowances_v1"]
     box.data["free_card_buttons"] = 4
     f_exist_init = await open_options()
     free_exist = await configure(f_exist_init, {"next_step_id": "camera_tours"})
@@ -473,7 +431,7 @@ async def _exercise_flows(hass, a, entry, box, options_mgr, tc, baseline_tv_call
     # 3. Enable Pro and exercise Three-camera watch starter, create, edit/rename, reorder, duplicate, YAML, delete.
     mgr.paid = True
     box.data["pro"] = True
-    box.data["allowances_v1"] = _pro_allowances()
+    box.data["allowances_v1"] = a.policy(license="pro")["allowances_v1"]
     box.data["free_card_buttons"] = 2
     box.data["max_card_buttons"] = 6
     box.data["viewing_mode"] = "normal"
@@ -894,7 +852,7 @@ async def _exercise_flows(hass, a, entry, box, options_mgr, tc, baseline_tv_call
     before_calls = len(mgr.save_calls)
     mgr.paid = False
     box.data["pro"] = False
-    box.data["allowances_v1"] = _free_allowances("current")
+    box.data["allowances_v1"] = a.policy()["allowances_v1"]
     locked_res = await configure(
         exp_mid_form,
         {
@@ -937,7 +895,7 @@ async def _exercise_flows(hass, a, entry, box, options_mgr, tc, baseline_tv_call
     # Restore Pro with one tour for error, role, and unsupported mid-flow checks.
     mgr.paid = True
     box.data["pro"] = True
-    box.data["allowances_v1"] = _pro_allowances()
+    box.data["allowances_v1"] = a.policy(license="pro")["allowances_v1"]
     mgr.items = [
         {
             "id": "watch_three",

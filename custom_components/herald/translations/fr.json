@@ -1682,7 +1682,8 @@
       "tour_duplicate_camera": "Choisissez chaque caméra une seule fois.",
       "tour_confirm": "Cochez la case de confirmation pour supprimer cette ronde de caméras.",
       "webos_only": "Les réglages de lecture caméra webOS s’appliquent uniquement aux télés LG webOS.",
-      "invalid_mac": "Saisissez l’adresse MAC de la télé, par exemple 00:00:5E:00:53:01."
+      "invalid_mac": "Saisissez l’adresse MAC de la télé, par exemple 00:00:5E:00:53:01.",
+      "usage_stats_save_failed": "Home Assistant n’a pas pu enregistrer le paramètre de statistiques d’utilisation. Réessayez."
     }
   },
   "issues": {

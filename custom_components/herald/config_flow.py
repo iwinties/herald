@@ -34,7 +34,6 @@ from .quick_controls import (
     QUICK_CONTROL_DOMAINS,
     READONLY_DOMAINS,
     STEP_DOMAINS,
-    VALID_APPEARANCES,
     VALID_DOCKS,
     VALID_ICON_ANIMATIONS,
     VALID_LAYOUTS,
@@ -597,8 +596,7 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
             if self._tour_manager() is not None:
                 menu.append("camera_tours")
             menu.append("studio")
-            if self._tv_settings():
-                menu.append("tv_settings")
+            menu.append("tv_settings")
             menu.append("pro")
             menu.append("usage_stats")
         return self.async_show_menu(
@@ -619,15 +617,21 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
 
     async def async_step_usage_stats(self, user_input=None):
         tracker = usage.tracker(self.hass)
+        errors: dict[str, str] = {}
         if user_input is not None:
-            await tracker.async_set_enabled(bool(user_input.get("usage_stats", False)))
-            return await self.async_step_init()
-        enabled = await tracker.async_is_enabled()
+            wanted = bool(user_input.get("usage_stats", False))
+            if await tracker.async_set_enabled(wanted):
+                return await self.async_step_init()
+            errors["base"] = "usage_stats_save_failed"
+            enabled = wanted
+        else:
+            enabled = await tracker.async_is_enabled()
         return self.async_show_form(
             step_id="usage_stats",
             data_schema=vol.Schema({
                 vol.Optional("usage_stats", default=enabled): selector.BooleanSelector(),
             }),
+            errors=errors,
             description_placeholders={"name": self._menu_name()},
         )
 
@@ -916,15 +920,49 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
             return self.async_show_progress_done(next_step_id="camera_compare_result")
         return self.async_show_progress_done(next_step_id="camera_result")
 
-    async def async_step_camera_result(self, user_input=None):
+    def _current_camera_result(self):
         expected = getattr(self, "_camera_run_seq", None)
-        result = (
+        return (
             self._camera_result
             if getattr(self, "_camera_result_run_id", None) == expected
             else None
         )
-        kind = getattr(self, "_camera_check_kind", None)
-        if kind != "webos_single":
+
+    async def _webos_camera_confirm_step(self, step_id, formatter, result, user_input):
+        if result is None:
+            if user_input is not None:
+                self._cancel_camera_check()
+                return await self.async_step_init()
+            return self.async_show_form(step_id="camera_unavailable", data_schema=vol.Schema({}))
+        if user_input is not None:
+            self._camera_overlay_visible = camera_test.normalize_confirm(
+                user_input.get("overlay_visible")
+            )
+            self._camera_playback_continued = camera_test.normalize_confirm(
+                user_input.get("playback_continued")
+            )
+            action = user_input.get("next_action", "done")
+            if action == "rerun":
+                self._cancel_camera_check()
+                return await self.async_step_camera_test()
+            if action == "done":
+                self._cancel_camera_check()
+                return await self.async_step_init()
+        placeholders = formatter(
+            result,
+            overlay_visible=getattr(self, "_camera_overlay_visible", "unknown"),
+            playback_continued=getattr(self, "_camera_playback_continued", "unknown"),
+        )
+        default_action = "done" if user_input is not None else "confirm"
+        return self.async_show_form(
+            step_id=step_id,
+            data_schema=self._camera_confirm_schema(default_action=default_action),
+            description_placeholders=placeholders,
+        )
+
+    async def async_step_camera_result(self, user_input=None):
+        result = self._current_camera_result()
+        if getattr(self, "_camera_check_kind", None) != "webos_single":
             if user_input is not None:
                 self._cancel_camera_check()
                 return await self.async_step_init()
@@ -933,73 +971,13 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
             return self.async_show_form(
                 step_id="camera_result", data_schema=vol.Schema({}), description_placeholders=result
             )
-        if result is None:
-            if user_input is not None:
-                self._cancel_camera_check()
-                return await self.async_step_init()
-            return self.async_show_form(step_id="camera_unavailable", data_schema=vol.Schema({}))
-        if user_input is not None:
-            self._camera_overlay_visible = camera_test.normalize_confirm(
-                user_input.get("overlay_visible")
-            )
-            self._camera_playback_continued = camera_test.normalize_confirm(
-                user_input.get("playback_continued")
-            )
-            action = user_input.get("next_action", "done")
-            if action == "rerun":
-                self._cancel_camera_check()
-                return await self.async_step_camera_test()
-            if action == "done":
-                self._cancel_camera_check()
-                return await self.async_step_init()
-        placeholders = camera_test.format_single_webos(
-            result,
-            overlay_visible=getattr(self, "_camera_overlay_visible", "unknown"),
-            playback_continued=getattr(self, "_camera_playback_continued", "unknown"),
-        )
-        default_action = "done" if user_input is not None else "confirm"
-        return self.async_show_form(
-            step_id="camera_result",
-            data_schema=self._camera_confirm_schema(default_action=default_action),
-            description_placeholders=placeholders,
+        return await self._webos_camera_confirm_step(
+            "camera_result", camera_test.format_single_webos, result, user_input
         )
 
     async def async_step_camera_compare_result(self, user_input=None):
-        expected = getattr(self, "_camera_run_seq", None)
-        result = (
-            self._camera_result
-            if getattr(self, "_camera_result_run_id", None) == expected
-            else None
-        )
-        if result is None:
-            if user_input is not None:
-                self._cancel_camera_check()
-                return await self.async_step_init()
-            return self.async_show_form(step_id="camera_unavailable", data_schema=vol.Schema({}))
-        if user_input is not None:
-            self._camera_overlay_visible = camera_test.normalize_confirm(
-                user_input.get("overlay_visible")
-            )
-            self._camera_playback_continued = camera_test.normalize_confirm(
-                user_input.get("playback_continued")
-            )
-            action = user_input.get("next_action", "done")
-            if action == "rerun":
-                self._cancel_camera_check()
-                return await self.async_step_camera_test()
-            if action == "done":
-                self._cancel_camera_check()
-                return await self.async_step_init()
-        placeholders = camera_test.format_comparison(
-            result,
-            overlay_visible=getattr(self, "_camera_overlay_visible", "unknown"),
-            playback_continued=getattr(self, "_camera_playback_continued", "unknown"),
-        )
-        default_action = "done" if user_input is not None else "confirm"
-        return self.async_show_form(
-            step_id="camera_compare_result",
-            data_schema=self._camera_confirm_schema(default_action=default_action),
-            description_placeholders=placeholders,
+        return await self._webos_camera_confirm_step(
+            "camera_compare_result", camera_test.format_comparison, self._current_camera_result(), user_input
         )
 
     async def async_step_camera_unavailable(self, user_input=None):
@@ -1131,7 +1109,7 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
             errors=errors,
         )
 
-    async def async_step_remote_keys_edit(self, user_input=None):
+    async def _load_remote_keys_doc(self):
         box = getattr(self.config_entry, "runtime_data", None)
         if box is not None and box.remote_keys is None:
             await box.async_refresh_remote_keys()
@@ -1140,7 +1118,33 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
             if box is not None and isinstance(box.remote_keys, dict)
             else {"revision": 0, "keys": []}
         )
-        current_keys = list(doc.get("keys") or [])
+        return box, doc, list(doc.get("keys") or [])
+
+    def _remote_key_picker_form(self, step_id, current_keys, errors):
+        options = [
+            selector.SelectOptionDict(
+                value=item["id"], label=item.get("name") or item["id"]
+            )
+            for item in current_keys
+            if isinstance(item, dict) and isinstance(item.get("id"), str)
+        ]
+        return self.async_show_form(
+            step_id=step_id,
+            data_schema=vol.Schema(
+                {
+                    vol.Required("key"): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=options,
+                            mode=selector.SelectSelectorMode.DROPDOWN,
+                        )
+                    )
+                }
+            ),
+            errors=errors,
+        )
+
+    async def async_step_remote_keys_edit(self, user_input=None):
+        box, doc, current_keys = await self._load_remote_keys_doc()
         edit_id = getattr(self, "_rk_edit_id", None)
         errors: dict[str, str] = {}
         if edit_id is None:
@@ -1156,27 +1160,7 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
                 else:
                     errors["base"] = "revision_changed"
             if edit_id is None:
-                options = [
-                    selector.SelectOptionDict(
-                        value=item["id"], label=item.get("name") or item["id"]
-                    )
-                    for item in current_keys
-                    if isinstance(item, dict) and isinstance(item.get("id"), str)
-                ]
-                return self.async_show_form(
-                    step_id="remote_keys_edit",
-                    data_schema=vol.Schema(
-                        {
-                            vol.Required("key"): selector.SelectSelector(
-                                selector.SelectSelectorConfig(
-                                    options=options,
-                                    mode=selector.SelectSelectorMode.DROPDOWN,
-                                )
-                            )
-                        }
-                    ),
-                    errors=errors,
-                )
+                return self._remote_key_picker_form("remote_keys_edit", current_keys, errors)
         existing = next(
             (
                 item
@@ -1368,15 +1352,7 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
         )
 
     async def async_step_remote_keys_remove(self, user_input=None):
-        box = getattr(self.config_entry, "runtime_data", None)
-        if box is not None and box.remote_keys is None:
-            await box.async_refresh_remote_keys()
-        doc = (
-            box.remote_keys
-            if box is not None and isinstance(box.remote_keys, dict)
-            else {"revision": 0, "keys": []}
-        )
-        current_keys = list(doc.get("keys") or [])
+        box, doc, current_keys = await self._load_remote_keys_doc()
         errors: dict[str, str] = {}
         if user_input is not None:
             if box is None:
@@ -1401,27 +1377,7 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
                     return self.async_create_entry(
                         data=remote_actions.updated(self.config_entry.options, chosen, None)
                     )
-        options = [
-            selector.SelectOptionDict(
-                value=item["id"], label=item.get("name") or item["id"]
-            )
-            for item in current_keys
-            if isinstance(item, dict) and isinstance(item.get("id"), str)
-        ]
-        return self.async_show_form(
-            step_id="remote_keys_remove",
-            data_schema=vol.Schema(
-                {
-                    vol.Required("key"): selector.SelectSelector(
-                        selector.SelectSelectorConfig(
-                            options=options,
-                            mode=selector.SelectSelectorMode.DROPDOWN,
-                        )
-                    )
-                }
-            ),
-            errors=errors,
-        )
+        return self._remote_key_picker_form("remote_keys_remove", current_keys, errors)
 
     def _sync_settings_entry_pro_option(self, token: str | None) -> None:
         settings_entry = self.hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, SPEAKERS)
@@ -2802,6 +2758,17 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
             description_placeholders={"host": ctx["host"]},
         )
 
+    async def _adb_key_fingerprint_label(self, old):
+        try:
+            existing_fp = await adb_updater.read_existing_key_fingerprint(
+                self.hass, (old.get("adb_key_path") or "").strip() or None
+            )
+            if existing_fp:
+                return existing_fp
+        except adb_updater.AdbUpdateError:
+            return "invalid key path"
+        return "generated automatically when enabled"
+
     async def async_step_adb_updates(
         self,
         user_input=None,
@@ -2812,15 +2779,7 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
         box = getattr(self.config_entry, "runtime_data", None)
         tv_edition = (box.data or {}).get("edition") if box is not None and isinstance(box.data, dict) else None
         errors: dict[str, str] = dict(initial_errors or {})
-        fingerprint = "generated automatically when enabled"
-        try:
-            existing_fp = await adb_updater.read_existing_key_fingerprint(
-                self.hass, (old.get("adb_key_path") or "").strip() or None
-            )
-            if existing_fp:
-                fingerprint = existing_fp
-        except adb_updater.AdbUpdateError:
-            fingerprint = "invalid key path"
+        fingerprint = await self._adb_key_fingerprint_label(old)
 
         if user_input is None and tv_edition in ("tizen", "webos"):
             try:
@@ -2983,15 +2942,7 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
         """Repair-only ADB on Play TVs with Herald Remote Keys: turns the remote shortcut back on, never installs an APK."""
         old = self.config_entry.options or {}
         errors: dict[str, str] = dict(initial_errors or {})
-        fingerprint = "generated automatically when enabled"
-        try:
-            existing_fp = await adb_updater.read_existing_key_fingerprint(
-                self.hass, (old.get("adb_key_path") or "").strip() or None
-            )
-            if existing_fp:
-                fingerprint = existing_fp
-        except adb_updater.AdbUpdateError:
-            fingerprint = "invalid key path"
+        fingerprint = await self._adb_key_fingerprint_label(old)
 
         old_mode = adb_updater.normalize_adb_mode(old.get("adb_connection_mode"))
         old_tls_port = adb_updater.parse_optional_port(old.get("adb_tls_port"))
@@ -3160,6 +3111,13 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
                                 continue
                             # A TV before 0.9 is asked for its license first: it takes any license.
                             if not await pro._async_box_needs_license(b, winner_claims):
+                                continue
+                            # It can be deactivated, removed or set up again while it was asked.
+                            if (
+                                pro._is_device_opted_out(self.hass, b.device_id)
+                                or b.data.get("pro_deactivated") is True
+                                or self.hass.data[DOMAIN]["boxes"].get(b.device_id) is not b
+                            ):
                                 continue
                             res = await pro.async_push_license(b, winner)
                             if res == "invalid" and wins:

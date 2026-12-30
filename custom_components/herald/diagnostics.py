@@ -118,7 +118,7 @@ def visible_tv(tv):
 def receiver_status(source):
     result = fields(
         source,
-        flags="ok screen_on overlay_allowed battery_exempt tts_ready audio_busy sound_playing pro animated_gif_v1 tv_state_v1 tv_control_v1 media_target_v1 monitor_buttons_v1 camera_crop_v1 floating_icons_v1 button_receipts_v1 diagnostics_v1 stream_push_v1 remote_pairing_v1 viewing_v1 screen_wake_v1 tours_v1 panels_v1 web_cards_v2 card_width_v1 live_text_v1 chip_grid_rows_v1 chip_picture_v1 chip_graph_v1 remote_key_labels_v1",
+        flags="ok screen_on overlay_allowed battery_exempt tts_ready audio_busy sound_playing pro animated_gif_v1 tv_state_v1 tv_control_v1 media_target_v1 monitor_buttons_v1 camera_crop_v1 floating_icons_v1 button_receipts_v1 diagnostics_v1 stream_push_v1 remote_pairing_v1 viewing_v1 screen_wake_v1 tours_v1 panels_v1 web_cards_v2 card_width_v1 live_text_v1 chip_grid_rows_v1 chip_picture_v1 chip_graph_v1 remote_key_labels_v1 monitor_select_v1 monitor_motion_v1",
         numbers="api tls_failures event_seq quiet_seconds temp_files clips images chips cards_visible cards_queued settings_revision max_card_buttons web_pages",
         pro_source=("free", "license", "play"),
         edition=("standard", "remote_shortcut", "play", "tizen", "webos"),
@@ -137,10 +137,6 @@ def receiver_status(source):
     age = source.get("screen_changed_s")
     if "screen_on" in result and type(age) is int and 0 <= age <= 315360000:
         result["screen_changed_s"] = age
-    if type(source.get("monitor_select_v1")) is bool:
-        result["monitor_select_v1"] = source["monitor_select_v1"]
-    if type(source.get("monitor_motion_v1")) is bool:
-        result["monitor_motion_v1"] = source["monitor_motion_v1"]
     if isinstance(source.get("active_monitors"), list):
         monitors = []
         for row in source["active_monitors"]:
@@ -844,9 +840,7 @@ def receiver_diagnostics(raw):
                 and eligible is not None and visible is not None and visible <= eligible):
             out["chip_delivery"] = {"last_write": result, "eligible": eligible, "visible": visible}
     raw_last_probe = raw.get("last_probe")
-    out["last_probe"] = (
-        _sanitize_probe_body(raw_last_probe) if isinstance(raw_last_probe, Mapping) else None
-    )
+    out["last_probe"] = _sanitize_probe_body(raw_last_probe)
     return out
 
 

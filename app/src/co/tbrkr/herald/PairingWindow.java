@@ -219,14 +219,10 @@ final class PairingWindow {
         }
     }
 
-    /** The uri is the QR code's text, or null to show the digits alone. */
-    boolean showCode(String client, String code, String deviceName, int seconds, String fingerprint, Auth.Role role, String uri) {
-        return show(client, code, deviceName, seconds, fingerprint, role, uri);
-    }
-
     void showPaired(String client) { show(client, null, null, 5, null, null, null); }
 
-    private boolean show(String client, String code, String deviceName, int seconds, String fingerprint, Auth.Role role, String uri) {
+    /** The uri is the QR code's text, or null to show the digits alone. */
+    boolean show(String client, String code, String deviceName, int seconds, String fingerprint, Auth.Role role, String uri) {
         FutureTask<Boolean> task = new FutureTask<>(() -> {
             remove();
             Point size = new Point();

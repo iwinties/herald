@@ -1682,7 +1682,8 @@
       "tour_duplicate_camera": "Wähle jede Kamera nur einmal aus.",
       "tour_confirm": "Aktiviere das Bestätigungsfeld, um diese Kameratour zu löschen.",
       "webos_only": "Die webOS-Einstellungen zur Kamerawiedergabe gelten nur für LG-webOS-TVs.",
-      "invalid_mac": "Gib die MAC-Adresse des TVs ein, zum Beispiel 00:00:5E:00:53:01."
+      "invalid_mac": "Gib die MAC-Adresse des TVs ein, zum Beispiel 00:00:5E:00:53:01.",
+      "usage_stats_save_failed": "Home Assistant konnte die Einstellung für Nutzungsstatistiken nicht speichern. Versuche es erneut."
     }
   },
   "issues": {

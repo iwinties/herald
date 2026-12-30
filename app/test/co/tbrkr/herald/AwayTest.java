@@ -760,7 +760,13 @@ public final class AwayTest {
         pass("away board: fromAway, mayPresent, comesUp, attached, cinema hold, alarm, and screen_off rules verified");
     }
 
-    // ---- In-memory Store helper for AwayInbox tests
+    // ---- Store helpers for AwayInbox tests
+
+    /** Keeps nothing. */
+    private static final AwayInbox.Store NO_STORE = new AwayInbox.Store() {
+        @Override public String load() { return null; }
+        @Override public void save(String json) {}
+    };
 
     static final class MemStore implements AwayInbox.Store {
         String data;
@@ -1842,13 +1848,10 @@ public final class AwayTest {
             peer.setSoTimeout(15000);
             BufferedInputStream in = new BufferedInputStream(peer.getInputStream());
             OutputStream out = peer.getOutputStream();
-            StringBuilder head = new StringBuilder();
             String first = readTestLine(in);
             if (first == null) return;
-            head.append(first).append('\n');
             Map<String, String> headers = new HashMap<>();
             for (String line; !(line = readTestLine(in)).isEmpty(); ) {
-                head.append(line).append('\n');
                 int c = line.indexOf(':');
                 if (c > 0) headers.put(line.substring(0, c).trim().toLowerCase(java.util.Locale.ROOT), line.substring(c + 1).trim());
             }
@@ -1881,22 +1884,8 @@ public final class AwayTest {
                 socketConnects.incrementAndGet();
                 DataInputStream din = new DataInputStream(in);
                 while (true) {
-                    int b0 = din.read();
-                    if (b0 < 0) return;
-                    int b1 = din.readUnsignedByte();
-                    int op = b0 & 0x0f;
-                    long sz = b1 & 0x7f;
-                    if (sz == 126) sz = din.readUnsignedShort();
-                    else if (sz == 127) sz = din.readLong();
-                    byte[] mask = new byte[4];
-                    din.readFully(mask);
-                    byte[] payload = new byte[(int) sz];
-                    din.readFully(payload);
-                    for (int i = 0; i < payload.length; i++) payload[i] ^= mask[i & 3];
-                    if (op == 8) return;
-                    if (op == 9) { writeServerWsFrame(out, 0x8a, payload); continue; }
-                    if (op != 1) continue;
-                    Map<String, Object> f = Json.parse(new String(payload, StandardCharsets.UTF_8));
+                    Map<String, Object> f = readClientText(din, out);
+                    if (f == null) return;
                     received.add(f);
                     String t = (String) f.get("t");
                     if ("link".equals(t)) {
@@ -1916,6 +1905,39 @@ public final class AwayTest {
                 }
             }
         } catch (IOException | RuntimeException ignored) { }
+    }
+
+    /** Reads the rest of a WebSocket upgrade request and accepts it. */
+    private static OutputStream upgradeWs(Socket p, BufferedInputStream in) throws IOException {
+        String key = "";
+        for (String h; !(h = readTestLine(in)).isEmpty(); ) {
+            if (h.toLowerCase(java.util.Locale.ROOT).startsWith("sec-websocket-key:")) key = h.substring(h.indexOf(':') + 1).trim();
+        }
+        OutputStream out = p.getOutputStream();
+        out.write(("HTTP/1.1 101 x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "
+                + AwaySocket.accepts(key) + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+        out.flush();
+        return out;
+    }
+
+    /** The TV's next text frame, answering pings on the way; null once it closes. */
+    private static Map<String, Object> readClientText(DataInputStream din, OutputStream out) throws IOException {
+        while (true) {
+            int b0 = din.read();
+            if (b0 < 0) return null;
+            int op = b0 & 0x0f;
+            long sz = din.readUnsignedByte() & 0x7f;
+            if (sz == 126) sz = din.readUnsignedShort();
+            else if (sz == 127) sz = din.readLong();
+            byte[] mask = new byte[4];
+            din.readFully(mask);
+            byte[] payload = new byte[(int) sz];
+            din.readFully(payload);
+            for (int i = 0; i < payload.length; i++) payload[i] ^= mask[i & 3];
+            if (op == 8) return null;
+            if (op == 9) writeServerWsFrame(out, 0x8a, payload);
+            else if (op == 1) return Json.parse(new String(payload, StandardCharsets.UTF_8));
+        }
     }
 
     private static String readTestLine(InputStream in) throws IOException {
@@ -1995,7 +2017,6 @@ public final class AwayTest {
         final List<OutputStream> wsOuts = java.util.Collections.synchronizedList(new ArrayList<>());
         final List<Socket> openPeers = java.util.Collections.synchronizedList(new ArrayList<>());
         final List<String> frameOrder = java.util.Collections.synchronizedList(new ArrayList<>());
-        volatile long createPaidThrough = 0;
         private volatile boolean stopped;
         private final Thread acceptThread;
 
@@ -2064,7 +2085,7 @@ public final class AwayTest {
                         out.flush();
                         return;
                     }
-                    long pt = createPaidThrough > 0 ? createPaidThrough : 1798600000L;
+                    long pt = 1798600000L;
                     String boxVal = overrideBoxResponse.get();
                     if (boxVal == null) boxVal = doc.get("box_id") + "." + AwaySeal.toBase64Url(new byte[16]);
                     String resp = Json.stringify(Json.fields("ok", true, "box", boxVal,
@@ -2118,22 +2139,8 @@ public final class AwayTest {
                     }
                     DataInputStream din = new DataInputStream(in);
                     while (true) {
-                        int b0 = din.read();
-                        if (b0 < 0) return;
-                        int b1 = din.readUnsignedByte();
-                        int op = b0 & 0x0f;
-                        long sz = b1 & 0x7f;
-                        if (sz == 126) sz = din.readUnsignedShort();
-                        else if (sz == 127) sz = din.readLong();
-                        byte[] mask = new byte[4];
-                        din.readFully(mask);
-                        byte[] payload = new byte[(int) sz];
-                        din.readFully(payload);
-                        for (int i = 0; i < payload.length; i++) payload[i] ^= mask[i & 3];
-                        if (op == 8) return;
-                        if (op == 9) { writeServerWsFrame(out, 0x8a, payload); continue; }
-                        if (op != 1) continue;
-                        Map<String, Object> f = Json.parse(new String(payload, StandardCharsets.UTF_8));
+                        Map<String, Object> f = readClientText(din, out);
+                        if (f == null) return;
                         frames.add(f);
                         String t = (String) f.get("t");
                         frameOrder.add(t + ":" + f.get("link"));
@@ -2228,11 +2235,7 @@ public final class AwayTest {
 
             Fake f = new Fake();
             f.now = now * 1000L;
-            String[] saved = {null};
-            AwayInbox.Store memStore = new AwayInbox.Store() {
-                @Override public String load() { return saved[0]; }
-                @Override public void save(String json) { saved[0] = json; }
-            };
+            MemStore memStore = new MemStore();
             AwayKeys.Trust testProdTrust = AwayKeys.Trust.requiring("prod", List.of(kp1.getPublic(), kp2.getPublic()));
             java.util.function.Function<String, AwayKeys.Trust> lookup = url -> {
                 AwayKeys.Trust base = AwayKeys.forServer(url);
@@ -2261,7 +2264,7 @@ public final class AwayTest {
                     Json.stringify(Json.fields("pass", passTampered, "ticket", makeTestTicket()))).code, "C2: tampered payload -> 400");
             eq(400, f.request("POST", "/v1/companion/away/pass", bearer(mgr),
                     Json.stringify(Json.fields("pass", passBrokenDer, "ticket", makeTestTicket()))).code, "C2: broken DER -> 400 without throwing");
-            check(saved[0] == null, "C2: refused passes wrote nothing");
+            check(memStore.data == null, "C2: refused passes wrote nothing");
 
             // Right key (key 1) with yearly exp < paid -> 200!
             Map<String, Object> ok1 = ok(f.request("POST", "/v1/companion/away/pass", bearer(mgr),
@@ -2291,11 +2294,7 @@ public final class AwayTest {
                 Fake fs = new Fake();
                 fs.now = now * 1000L;
                 fs.settings.put(Json.fields("away", Json.fields("server", relayA.url)));
-                String[] st = {null};
-                AwayInbox.Store sStore = new AwayInbox.Store() {
-                    @Override public String load() { return st[0]; }
-                    @Override public void save(String json) { st[0] = json; }
-                };
+                MemStore sStore = new MemStore();
                 AwayInbox sInbox = new AwayInbox(fs.cards, fs.auth, sStore, () -> fs.now / 1000L, () -> true,
                         fs.settings::name, () -> AwayLink.serverFrom(fs.settings.away()), AwayKeys::forServer, true);
                 AwayLink sLink = new AwayLink(sInbox, fs.settings::away, () -> fs.now / 1000L, null);
@@ -2330,10 +2329,7 @@ public final class AwayTest {
             long now = 1798500000L;
             long exp35 = now + 35L * 86400L;
             long paid365 = now + 365L * 86400L;
-            AwayInbox inbox = new AwayInbox(f.cards, f.auth, new AwayInbox.Store() {
-                @Override public String load() { return null; }
-                @Override public void save(String json) {}
-            }, () -> now, () -> true, () -> "TV", false);
+            AwayInbox inbox = new AwayInbox(f.cards, f.auth, NO_STORE, () -> now, () -> true, () -> "TV", false);
             inbox.acceptPass(makeTestPass("prod", sub, "yearly", paid365, now - 60, exp35), makeTestTicket());
             eq(paid365, ((Number) inbox.companionSummary().get("paid_through")).longValue(), "C4: initial paid_through from pass.paid");
             eq(exp35, inbox.currentPlan().end, "C4: plan.end from pass.exp");
@@ -2357,10 +2353,7 @@ public final class AwayTest {
             eq(paidCreate, ((Number) inbox.companionSummary().get("paid_through")).longValue(), "C4: create paid_through sets paidThrough");
 
             // plan == null branch: onServerPlan without paid leaves paid_through null (never sets it to through!).
-            AwayInbox freshInbox = new AwayInbox(f.cards, f.auth, new AwayInbox.Store() {
-                @Override public String load() { return null; }
-                @Override public void save(String json) {}
-            }, () -> now, () -> true, () -> "TV", false);
+            AwayInbox freshInbox = new AwayInbox(f.cards, f.auth, NO_STORE, () -> now, () -> true, () -> "TV", false);
             freshInbox.onServerPlan(sub, now - 60, exp35, 0L);
             eq(exp35, freshInbox.currentPlan().end, "C4: plan==null sets plan.end from through");
             eq(null, freshInbox.companionSummary().get("paid_through"), "C4: plan==null without paid leaves paid_through null");
@@ -2371,11 +2364,7 @@ public final class AwayTest {
             Fake f = new Fake();
             AtomicLong clockSec = new AtomicLong(1798500000L);
             f.settings.put(Json.fields("away", Json.fields("server", relay.url)));
-            String[] saved = {null};
-            AwayInbox.Store memStore = new AwayInbox.Store() {
-                @Override public String load() { return saved[0]; }
-                @Override public void save(String json) { saved[0] = json; }
-            };
+            MemStore memStore = new MemStore();
             AwayInbox inbox = new AwayInbox(f.cards, f.auth, memStore, clockSec::get, () -> true,
                     f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
             AwayLink link = new AwayLink(inbox, f.settings::away, clockSec::get, null);
@@ -2447,11 +2436,7 @@ public final class AwayTest {
             Fake f = new Fake();
             AtomicLong clockSec = new AtomicLong(1798500000L);
             f.settings.put(Json.fields("away", Json.fields("server", relay.url)));
-            String[] saved = {null};
-            AwayInbox.Store memStore = new AwayInbox.Store() {
-                @Override public String load() { return saved[0]; }
-                @Override public void save(String json) { saved[0] = json; }
-            };
+            MemStore memStore = new MemStore();
             AwayInbox inbox = new AwayInbox(f.cards, f.auth, memStore, clockSec::get, () -> true,
                     f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
             AwayLink link = new AwayLink(inbox, f.settings::away, clockSec::get, null);
@@ -2531,11 +2516,7 @@ public final class AwayTest {
             Fake f = new Fake();
             long now = 1798500000L;
             f.settings.put(Json.fields("away", Json.fields("server", relay.url)));
-            String[] saved = {null};
-            AwayInbox.Store memStore = new AwayInbox.Store() {
-                @Override public String load() { return saved[0]; }
-                @Override public void save(String json) { saved[0] = json; }
-            };
+            MemStore memStore = new MemStore();
             relay.failCreateIo.set(true);
             AwayInbox inbox = new AwayInbox(f.cards, f.auth, memStore, () -> now, () -> true,
                     f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
@@ -2589,11 +2570,7 @@ public final class AwayTest {
             Fake f = new Fake();
             long now = 1798500000L;
             f.settings.put(Json.fields("away", Json.fields("server", relay.url)));
-            String[] saved = {null};
-            AwayInbox.Store memStore = new AwayInbox.Store() {
-                @Override public String load() { return saved[0]; }
-                @Override public void save(String json) { saved[0] = json; }
-            };
+            MemStore memStore = new MemStore();
             relay.holdOffDone.set(true);
             AwayInbox inbox = new AwayInbox(f.cards, f.auth, memStore, () -> now, () -> true,
                     f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
@@ -2653,11 +2630,7 @@ public final class AwayTest {
             Fake f = new Fake();
             long now = 1798500000L;
             f.settings.put(Json.fields("away", Json.fields("server", relay.url)));
-            String[] saved = {null};
-            AwayInbox.Store memStore = new AwayInbox.Store() {
-                @Override public String load() { return saved[0]; }
-                @Override public void save(String json) { saved[0] = json; }
-            };
+            MemStore memStore = new MemStore();
             relay.holdOffDone.set(true);
             AwayInbox inbox = new AwayInbox(f.cards, f.auth, memStore, () -> now, () -> true,
                     f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
@@ -2701,11 +2674,7 @@ public final class AwayTest {
             Fake f = new Fake();
             long now = 1798500000L;
             f.settings.put(Json.fields("away", Json.fields("server", relay.url)));
-            String[] saved = {null};
-            AwayInbox.Store memStore = new AwayInbox.Store() {
-                @Override public String load() { return saved[0]; }
-                @Override public void save(String json) { saved[0] = json; }
-            };
+            MemStore memStore = new MemStore();
             relay.holdOffDone.set(true);
             AwayInbox inbox = new AwayInbox(f.cards, f.auth, memStore, () -> now, () -> true,
                     f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
@@ -2767,10 +2736,7 @@ public final class AwayTest {
             Settings wiredSettings = new Settings("TV", null, json -> {
                 if (linkRef[0] != null) linkRef[0].onSettingsChanged();
             }, f.events);
-            AwayInbox inbox = new AwayInbox(f.cards, f.auth, new AwayInbox.Store() {
-                @Override public String load() { return null; }
-                @Override public void save(String json) {}
-            }, () -> f.now / 1000L, () -> true, wiredSettings::name,
+            AwayInbox inbox = new AwayInbox(f.cards, f.auth, NO_STORE, () -> f.now / 1000L, () -> true, wiredSettings::name,
                     () -> AwayLink.serverFrom(wiredSettings.away()), AwayKeys::forServer, true);
             AwayLink link = new AwayLink(inbox, wiredSettings::away, () -> f.now / 1000L, null);
             linkRef[0] = link;
@@ -2833,10 +2799,8 @@ public final class AwayTest {
             AtomicLong clockSec = new AtomicLong(1798500000L);
             f.settings.put(Json.fields("away", Json.fields("server", relay.url)));
             relay.holdLinked.set(true);
-            AwayInbox inbox = new AwayInbox(f.cards, f.auth, new AwayInbox.Store() {
-                @Override public String load() { return null; }
-                @Override public void save(String json) {}
-            }, clockSec::get, () -> true, f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
+            AwayInbox inbox = new AwayInbox(f.cards, f.auth, NO_STORE,
+                    clockSec::get, () -> true, f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
             AwayLink link = new AwayLink(inbox, f.settings::away, null, clockSec::get, null, 30, 800L);
             inbox.setSender(link);
             inbox.start();
@@ -2918,10 +2882,8 @@ public final class AwayTest {
             long now = 1798500000L;
             f.settings.put(Json.fields("away", Json.fields("server", relay.url)));
             relay.badChunkCreate.set(true);
-            AwayInbox inbox = new AwayInbox(f.cards, f.auth, new AwayInbox.Store() {
-                @Override public String load() { return null; }
-                @Override public void save(String json) {}
-            }, () -> now, () -> true, f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
+            AwayInbox inbox = new AwayInbox(f.cards, f.auth, NO_STORE,
+                    () -> now, () -> true, f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
             AwayLink link = new AwayLink(inbox, f.settings::away, () -> now, null);
             inbox.setSender(link);
             inbox.start();
@@ -2948,10 +2910,8 @@ public final class AwayTest {
             Fake f = new Fake();
             long now = 1798500000L;
             f.settings.put(Json.fields("away", Json.fields("server", relay.url)));
-            AwayInbox inbox = new AwayInbox(f.cards, f.auth, new AwayInbox.Store() {
-                @Override public String load() { return null; }
-                @Override public void save(String json) {}
-            }, () -> now, () -> true, f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
+            AwayInbox inbox = new AwayInbox(f.cards, f.auth, NO_STORE,
+                    () -> now, () -> true, f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
             AwayLink link = new AwayLink(inbox, f.settings::away, () -> now, null);
             inbox.setSender(link);
             inbox.start();
@@ -2978,10 +2938,8 @@ public final class AwayTest {
             long now = 1798500000L;
             List<String> logs = java.util.Collections.synchronizedList(new ArrayList<>());
             AtomicInteger calls = new AtomicInteger();
-            AwayInbox inbox = new AwayInbox(f.cards, f.auth, new AwayInbox.Store() {
-                @Override public String load() { return null; }
-                @Override public void save(String json) {}
-            }, () -> now, () -> true, () -> "TV", () -> "http://127.0.0.1", AwayKeys::forServer, logs::add, true);
+            AwayInbox inbox = new AwayInbox(f.cards, f.auth, NO_STORE,
+                    () -> now, () -> true, () -> "TV", () -> "http://127.0.0.1", AwayKeys::forServer, logs::add, true);
             inbox.setRunner((client, method, path, body, exp) -> {
                 if (calls.incrementAndGet() == 1) throw new IllegalStateException("boom");
                 return null;
@@ -3014,10 +2972,8 @@ public final class AwayTest {
             long now = 1798500000L;
             f.settings.put(Json.fields("away", Json.fields("server", relay.url)));
             relay.socket404.set(true);
-            AwayInbox inbox = new AwayInbox(f.cards, f.auth, new AwayInbox.Store() {
-                @Override public String load() { return null; }
-                @Override public void save(String json) {}
-            }, () -> now, () -> true, f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
+            AwayInbox inbox = new AwayInbox(f.cards, f.auth, NO_STORE,
+                    () -> now, () -> true, f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
             AwayLink link = new AwayLink(inbox, f.settings::away, () -> now, null);
             inbox.setSender(link);
             inbox.start();
@@ -3041,10 +2997,8 @@ public final class AwayTest {
             long now = 1798500000L;
             f.settings.put(Json.fields("away", Json.fields("server", relay.url)));
             relay.closeImmediatelyAfterUpgrade.set(true);
-            AwayInbox inbox = new AwayInbox(f.cards, f.auth, new AwayInbox.Store() {
-                @Override public String load() { return null; }
-                @Override public void save(String json) {}
-            }, () -> now, () -> true, f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
+            AwayInbox inbox = new AwayInbox(f.cards, f.auth, NO_STORE,
+                    () -> now, () -> true, f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
             AwayLink link = new AwayLink(inbox, f.settings::away, () -> now, null);
             inbox.setSender(link);
             inbox.start();
@@ -3068,10 +3022,7 @@ public final class AwayTest {
         // B5: left ignores non-11-char base64url, deduplicates per link, and caps pending unlinks at 32.
         {
             Fake f = new Fake();
-            AwayInbox inbox = new AwayInbox(f.cards, f.auth, new AwayInbox.Store() {
-                @Override public String load() { return null; }
-                @Override public void save(String json) {}
-            }, () -> 1798500000L, () -> true, () -> "TV", false);
+            AwayInbox inbox = new AwayInbox(f.cards, f.auth, NO_STORE, () -> 1798500000L, () -> true, () -> "TV", false);
             for (String junk : List.of("", "short", "waytoolonglinkid", "bad+chars/=", "has space!!")) {
                 inbox.onLeft(junk);
             }
@@ -3088,10 +3039,8 @@ public final class AwayTest {
             Fake f = new Fake();
             AtomicLong clockSec = new AtomicLong(1798500000L);
             f.settings.put(Json.fields("away", Json.fields("server", relay.url)));
-            AwayInbox inbox = new AwayInbox(f.cards, f.auth, new AwayInbox.Store() {
-                @Override public String load() { return null; }
-                @Override public void save(String json) {}
-            }, clockSec::get, () -> true, f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
+            AwayInbox inbox = new AwayInbox(f.cards, f.auth, NO_STORE,
+                    clockSec::get, () -> true, f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
             AwayLink link = new AwayLink(inbox, f.settings::away, clockSec::get, null);
             inbox.setSender(link);
             inbox.start();
@@ -3124,10 +3073,8 @@ public final class AwayTest {
             Fake f = new Fake();
             long now = 1798500000L;
             f.settings.put(Json.fields("away", Json.fields("server", relay.url)));
-            AwayInbox inbox = new AwayInbox(f.cards, f.auth, new AwayInbox.Store() {
-                @Override public String load() { return null; }
-                @Override public void save(String json) {}
-            }, () -> now, () -> true, f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
+            AwayInbox inbox = new AwayInbox(f.cards, f.auth, NO_STORE,
+                    () -> now, () -> true, f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
             AwayLink link = new AwayLink(inbox, f.settings::away, () -> now, null);
             inbox.setSender(link);
             inbox.start();
@@ -3216,11 +3163,7 @@ public final class AwayTest {
             Fake f = new Fake();
             long now = 1798500000L;
             f.settings.put(Json.fields("away", Json.fields("server", relay.url)));
-            String[] saved = {null};
-            AwayInbox.Store memStore = new AwayInbox.Store() {
-                @Override public String load() { return saved[0]; }
-                @Override public void save(String json) { saved[0] = json; }
-            };
+            MemStore memStore = new MemStore();
             relay.holdLinked.set(true);
             AwayInbox inbox = new AwayInbox(f.cards, f.auth, memStore, () -> now, () -> true,
                     f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
@@ -3239,7 +3182,7 @@ public final class AwayTest {
                 req.start();
                 waitCondition(() -> relay.frames.stream().anyMatch(m -> "link".equals(m.get("t"))), 3000, "B10: link frame sent");
                 // Snapshot away.json while link is still in flight (before abort/timeout)!
-                midFlightJson[0] = saved[0];
+                midFlightJson[0] = memStore.data;
                 check(midFlightJson[0] != null && midFlightJson[0].contains("\"hold\":true"), "B10: held-back crash-recovery unlink persisted on disk");
                 Map<String, Object> firstLinkFrame = relay.frames.stream().filter(m -> "link".equals(m.get("t"))).findFirst().get();
                 orphanedLinkId = (String) firstLinkFrame.get("link");
@@ -3250,7 +3193,7 @@ public final class AwayTest {
                 inbox.close();
             }
             // Simulate hard crash at mid-flight (restore disk snapshot taken before abortNewLink ran)!
-            saved[0] = midFlightJson[0];
+            memStore.data = midFlightJson[0];
 
             // Restart Herald from mid-flight store -> held-back unlink becomes active and is sent to server!
             relay.frames.clear();
@@ -3298,10 +3241,7 @@ public final class AwayTest {
             Fake f = new Fake();
             AtomicLong clockSec = new AtomicLong(1798500000L);
             f.now = clockSec.get() * 1000L;
-            AwayInbox inbox = new AwayInbox(f.cards, f.auth, new AwayInbox.Store() {
-                @Override public String load() { return null; }
-                @Override public void save(String json) {}
-            }, clockSec::get, () -> true, () -> "TV", false);
+            AwayInbox inbox = new AwayInbox(f.cards, f.auth, NO_STORE, clockSec::get, () -> true, () -> "TV", false);
             inbox.setRunner(f.api.companion::handleAway);
             f.cards.setAway(inbox);
             String tok = pairPhone(f, "B12-phone", "sender");
@@ -3331,10 +3271,8 @@ public final class AwayTest {
             Fake f = new Fake();
             long now = 1798500000L;
             f.settings.put(Json.fields("away", Json.fields("server", relay.url)));
-            AwayInbox inbox = new AwayInbox(f.cards, f.auth, new AwayInbox.Store() {
-                @Override public String load() { return null; }
-                @Override public void save(String json) {}
-            }, () -> now, () -> true, f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
+            AwayInbox inbox = new AwayInbox(f.cards, f.auth, NO_STORE,
+                    () -> now, () -> true, f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
             AwayLink link = new AwayLink(inbox, f.settings::away, () -> now, null);
             inbox.setSender(link);
             inbox.start();
@@ -3446,10 +3384,8 @@ public final class AwayTest {
             long now = 1798500000L;
             f.settings.put(Json.fields("away", Json.fields("server", relay.url)));
             relay.holdLinked.set(true);
-            AwayInbox inbox = new AwayInbox(f.cards, f.auth, new AwayInbox.Store() {
-                @Override public String load() { return null; }
-                @Override public void save(String json) {}
-            }, () -> now, () -> true, f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
+            AwayInbox inbox = new AwayInbox(f.cards, f.auth, NO_STORE,
+                    () -> now, () -> true, f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
             AwayLink link = new AwayLink(inbox, f.settings::away, null, () -> now, null, 30, 1000L);
             inbox.setSender(link);
             inbox.start();
@@ -3491,10 +3427,7 @@ public final class AwayTest {
             long now = 1798500000L;
             AtomicBoolean screen = new AtomicBoolean(false);
             AtomicInteger dispatchCalls = new AtomicInteger();
-            AwayInbox inbox = new AwayInbox(f.cards, f.auth, new AwayInbox.Store() {
-                @Override public String load() { return null; }
-                @Override public void save(String json) {}
-            }, () -> now, screen::get, () -> "TV", false);
+            AwayInbox inbox = new AwayInbox(f.cards, f.auth, NO_STORE, () -> now, screen::get, () -> "TV", false);
             inbox.setRunner((client, method, path, body, exp) -> {
                 dispatchCalls.incrementAndGet();
                 return null;
@@ -3530,10 +3463,7 @@ public final class AwayTest {
         // 1. Dormant trust store check: production 4-arg AwayLink constructor must NOT resolve SSLSocketFactory while dormant!
         {
             Fake f = new Fake();
-            AwayInbox inbox = new AwayInbox(f.cards, f.auth, new AwayInbox.Store() {
-                @Override public String load() { return null; }
-                @Override public void save(String json) {}
-            }, () -> 1798500000L, () -> true, () -> "TV", false);
+            AwayInbox inbox = new AwayInbox(f.cards, f.auth, NO_STORE, () -> 1798500000L, () -> true, () -> "TV", false);
             AwayLink link = new AwayLink(inbox, f.settings::away, () -> 1798500000L, null);
             inbox.setSender(link);
             inbox.start();
@@ -3555,11 +3485,7 @@ public final class AwayTest {
             long realNow = 1798500000L;
             AtomicLong clockSec = new AtomicLong(realNow);
             f.now = realNow * 1000L;
-            String[] disk = {null};
-            AwayInbox.Store mem = new AwayInbox.Store() {
-                @Override public String load() { return disk[0]; }
-                @Override public void save(String json) { disk[0] = json; }
-            };
+            MemStore mem = new MemStore();
             String tok = pairPhone(f, "Clock1970", "sender");
             Auth.Client cli = f.auth.authorize("Bearer " + tok);
             AwayInbox setup = new AwayInbox(f.cards, f.auth, mem, clockSec::get, () -> false, () -> "TV", false);
@@ -3573,7 +3499,7 @@ public final class AwayTest {
                         new AwayInbox.Req("POST", "/v1/companion/cards", Json.fields("message", "Card " + i)));
             }
             setup.drain();
-            check(disk[0] != null, "1970 setup saved");
+            check(mem.data != null, "1970 setup saved");
 
             // Boot at epoch 0 and tick at 0 and 86400 (day 1 of 1970)!
             clockSec.set(0L);
@@ -3620,10 +3546,8 @@ public final class AwayTest {
             long realNow = 1798500000L;
             AtomicLong clockSec = new AtomicLong(realNow);
             f.settings.put(Json.fields("away", Json.fields("server", relay.url)));
-            AwayInbox inbox = new AwayInbox(f.cards, f.auth, new AwayInbox.Store() {
-                @Override public String load() { return null; }
-                @Override public void save(String json) {}
-            }, clockSec::get, () -> true, f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
+            AwayInbox inbox = new AwayInbox(f.cards, f.auth, NO_STORE,
+                    clockSec::get, () -> true, f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
             AwayLink link = new AwayLink(inbox, f.settings::away, clockSec::get, null);
             inbox.setSender(link);
             inbox.start();
@@ -3677,10 +3601,8 @@ public final class AwayTest {
                 long now = 1798500000L;
                 f.settings.put(Json.fields("away", Json.fields("server", relay.url)));
                 relay.onConnectFrames.set(List.of(badRetry));
-                AwayInbox inbox = new AwayInbox(f.cards, f.auth, new AwayInbox.Store() {
-                    @Override public String load() { return null; }
-                    @Override public void save(String json) {}
-                }, () -> now, () -> true, f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
+                AwayInbox inbox = new AwayInbox(f.cards, f.auth, NO_STORE,
+                        () -> now, () -> true, f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
                 AwayLink link = new AwayLink(inbox, f.settings::away, () -> now, null);
                 inbox.setSender(link);
                 inbox.start();
@@ -3877,10 +3799,8 @@ public final class AwayTest {
             long now = 1798500000L;
             f.settings.put(Json.fields("away", Json.fields("server", relay.url)));
             relay.stallFirstSocket.set(true);
-            AwayInbox inbox = new AwayInbox(f.cards, f.auth, new AwayInbox.Store() {
-                @Override public String load() { return null; }
-                @Override public void save(String json) {}
-            }, () -> now, () -> true, f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
+            AwayInbox inbox = new AwayInbox(f.cards, f.auth, NO_STORE,
+                    () -> now, () -> true, f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
             AwayLink link = new AwayLink(inbox, f.settings::away, null, () -> now, null, 30, 3000L, 500L);
             inbox.setSender(link);
             inbox.start();
@@ -3907,10 +3827,8 @@ public final class AwayTest {
             long now = 1798500000L;
             f.settings.put(Json.fields("away", Json.fields("server", relay.url)));
             relay.stallFirstSocket.set(true);
-            AwayInbox inbox = new AwayInbox(f.cards, f.auth, new AwayInbox.Store() {
-                @Override public String load() { return null; }
-                @Override public void save(String json) {}
-            }, () -> now, () -> true, f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
+            AwayInbox inbox = new AwayInbox(f.cards, f.auth, NO_STORE,
+                    () -> now, () -> true, f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
             AwayLink link = new AwayLink(inbox, f.settings::away, null, () -> now, null, 30, 3000L, 30_000L);
             inbox.setSender(link);
             inbox.start();
@@ -3952,10 +3870,8 @@ public final class AwayTest {
             AtomicLong clockSec = new AtomicLong(t0);
             f.settings.put(Json.fields("away", Json.fields("server", relay.url)));
             relay.failCreateStatus.set(503);
-            AwayInbox inbox = new AwayInbox(f.cards, f.auth, new AwayInbox.Store() {
-                @Override public String load() { return null; }
-                @Override public void save(String json) {}
-            }, clockSec::get, () -> true, f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
+            AwayInbox inbox = new AwayInbox(f.cards, f.auth, NO_STORE,
+                    clockSec::get, () -> true, f.settings::name, () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
             AwayLink link = new AwayLink(inbox, f.settings::away, clockSec::get, null);
             inbox.setSender(link);
             inbox.start();
@@ -5156,16 +5072,7 @@ public final class AwayTest {
             Thread srv = new Thread(() -> {
                 try (Socket p = ss.accept()) {
                     BufferedInputStream in = new BufferedInputStream(p.getInputStream());
-                    String key = "";
-                    for (String h; !(h = readTestLine(in)).isEmpty(); ) {
-                        if (h.toLowerCase(java.util.Locale.ROOT).startsWith("sec-websocket-key:")) {
-                            key = h.substring(h.indexOf(':') + 1).trim();
-                        }
-                    }
-                    OutputStream out = p.getOutputStream();
-                    out.write(("HTTP/1.1 101 x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "
-                            + AwaySocket.accepts(key) + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
-                    out.flush();
+                    OutputStream out = upgradeWs(p, in);
                     DataInputStream din = new DataInputStream(in);
                     while (true) {
                         int b0 = din.read();
@@ -5219,16 +5126,7 @@ public final class AwayTest {
             Thread srv = new Thread(() -> {
                 try (Socket p = ss.accept()) {
                     BufferedInputStream in = new BufferedInputStream(p.getInputStream());
-                    String key = "";
-                    for (String h; !(h = readTestLine(in)).isEmpty(); ) {
-                        if (h.toLowerCase(java.util.Locale.ROOT).startsWith("sec-websocket-key:")) {
-                            key = h.substring(h.indexOf(':') + 1).trim();
-                        }
-                    }
-                    OutputStream out = p.getOutputStream();
-                    out.write(("HTTP/1.1 101 x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "
-                            + AwaySocket.accepts(key) + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
-                    out.flush();
+                    OutputStream out = upgradeWs(p, in);
                     // Never read again: fill TCP send buffer so writer blocks inside writeLock!
                     done.await(15, TimeUnit.SECONDS);
                 } catch (Exception ignored) {}
@@ -5880,16 +5778,7 @@ public final class AwayTest {
                 Thread srv = new Thread(() -> {
                     try (Socket p = ss.accept()) {
                         BufferedInputStream in = new BufferedInputStream(p.getInputStream());
-                        String key = "";
-                        for (String h; !(h = readTestLine(in)).isEmpty(); ) {
-                            if (h.toLowerCase(java.util.Locale.ROOT).startsWith("sec-websocket-key:")) {
-                                key = h.substring(h.indexOf(':') + 1).trim();
-                            }
-                        }
-                        OutputStream out = p.getOutputStream();
-                        out.write(("HTTP/1.1 101 x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "
-                                + AwaySocket.accepts(key) + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
-                        out.flush();
+                        OutputStream out = upgradeWs(p, in);
                         byte[] payload = "{\"t\":\"tls_split\"}".getBytes(StandardCharsets.UTF_8);
                         out.write(0x81);
                         out.write(payload.length);
@@ -5919,16 +5808,7 @@ public final class AwayTest {
                 Thread srv = new Thread(() -> {
                     try (Socket p = ss.accept()) {
                         BufferedInputStream in = new BufferedInputStream(p.getInputStream());
-                        String key = "";
-                        for (String h; !(h = readTestLine(in)).isEmpty(); ) {
-                            if (h.toLowerCase(java.util.Locale.ROOT).startsWith("sec-websocket-key:")) {
-                                key = h.substring(h.indexOf(':') + 1).trim();
-                            }
-                        }
-                        OutputStream out = p.getOutputStream();
-                        out.write(("HTTP/1.1 101 x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "
-                                + AwaySocket.accepts(key) + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
-                        out.flush();
+                        OutputStream out = upgradeWs(p, in);
                         byte[] payload = "{\"t\":\"tls_hang\"}".getBytes(StandardCharsets.UTF_8);
                         out.write(0x81);
                         out.write(payload.length);
@@ -7669,6 +7549,104 @@ public final class AwayTest {
         }
     }
 
+    /** The next join waits for `unlinked`, so the unlink it waits for must go out although 32 already wait. */
+    private static void fullUnlinkQueueDoesNotStopLaterJoins() throws Exception {
+        for (boolean replace : new boolean[]{true, false}) {
+            String mode = replace ? "replace: " : "abort: ";
+            long now = 1798500000L;
+            Fake f = new Fake();
+            f.now = now * 1000L;
+            f.settings.put(at("away", Json.fields("server", "http://127.0.0.1:1")));
+            MemStore st = new MemStore();
+            AwayInbox inbox = makeOnlineInbox(f, st, new AtomicLong(now), true);
+            List<String> sent = java.util.Collections.synchronizedList(new ArrayList<>());
+            inbox.setSender(j -> { sent.add(j); return true; });
+            Auth.Client cli = f.auth.authorize("Bearer " + pairPhone(f, "FullQueue", "sender"));
+            AwayInbox.PreparedLink old = inbox.prepareNewLink(cli.opaqueId());
+            inbox.commitNewLink(cli.opaqueId(), old);
+            for (int i = 0; i < 32; i++) inbox.onLeft(AwaySeal.randomBase64Url(8));
+            inbox.drain();
+            eq(32, inbox.pendingUnlinks().size(), mode + "the queue is full");
+            sent.clear();
+
+            String waitFor;
+            if (replace) {
+                inbox.commitNewLink(cli.opaqueId(), inbox.prepareNewLink(cli.opaqueId()));
+                waitFor = old.linkId;
+            } else {
+                waitFor = AwaySeal.randomBase64Url(8);
+                inbox.abortNewLink(waitFor);
+            }
+            check(inbox.isReplacementUnlinkPending(), mode + "the next join waits for the answer");
+            check(st.data.contains(waitFor), mode + "the unlink is saved");
+            eq(inbox.saveJsonForTest(), st.data, mode + "file and memory agree");
+            inbox.drain();
+            check(sent.stream().anyMatch(s -> s.contains("\"unlink\"") && s.contains(waitFor)), mode + "the unlink goes out");
+
+            MemStore copy = new MemStore();
+            copy.data = st.data;
+            AwayInbox restarted = new AwayInbox(f.cards, f.auth, copy, () -> now, () -> true, () -> "TV",
+                    () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, false);
+            restarted.start();
+            check(restarted.pendingUnlinks().contains(waitFor), mode + "a restart keeps the unlink");
+            restarted.close();
+
+            inbox.onUnlinked(waitFor);
+            check(!inbox.isReplacementUnlinkPending(), mode + "the next join goes on");
+            eq(32, inbox.pendingUnlinks().size(), mode + "the queue is back at its limit");
+        }
+        pass("away: a full unlink queue does not stop later joins");
+    }
+
+    /** A restart with more than 32 open unlinks waits like the run before it, or a second crash drops the newest unlink. */
+    private static void restartWithFullUnlinkQueueKeepsJoinsWaiting() throws Exception {
+        long now = 1798500000L;
+        Fake f = new Fake();
+        f.now = now * 1000L;
+        f.settings.put(at("away", Json.fields("server", "http://127.0.0.1:1")));
+        MemStore st = new MemStore();
+        AwayInbox before = makeOnlineInbox(f, st, new AtomicLong(now), true);
+        String owner = f.auth.authorize("Bearer " + pairPhone(f, "RestartFull", "sender")).opaqueId();
+        AwayInbox.PreparedLink old = before.prepareNewLink(owner);
+        before.commitNewLink(owner, old);
+        for (int i = 0; i < 32; i++) before.onLeft(AwaySeal.randomBase64Url(8));
+        before.commitNewLink(owner, before.prepareNewLink(owner));
+        eq(33, before.pendingUnlinks().size(), "restart full: the replaced link's unlink is over the limit");
+        before.drain();
+        before.close();
+
+        // The server's answers stay out: a join after the restart must not send its link yet.
+        List<String> sent = new java.util.concurrent.CopyOnWriteArrayList<>(); // Read while the join thread sends.
+        AwayInbox restarted = new AwayInbox(f.cards, f.auth, st, () -> now, () -> true, () -> "TV",
+                () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, true);
+        restarted.setSender(j -> { sent.add(j); return true; });
+        restarted.start();
+        restarted.onConnected();
+        AwayLink early = new AwayLink(restarted, f.settings::away, null, () -> now, null, 30, 300L);
+        failure(() -> early.requestLink(owner), 503, "no_connection");
+        check(sent.stream().noneMatch(s -> s.contains("\"secret_hash\"")), "restart full: no link goes out before the answer");
+        eq(33, restarted.pendingUnlinks().size(), "restart full: the join adds no unlink");
+
+        // The answer arrives: the next join goes on, and a crash during it keeps its unlink.
+        restarted.onUnlinked(old.linkId);
+        AwayLink next = new AwayLink(restarted, f.settings::away, null, () -> now, null, 30, 5000L);
+        Thread join = new Thread(() -> { try { next.requestLink(owner); } catch (Api.Failure closed) { } });
+        join.start();
+        waitCondition(() -> sent.stream().anyMatch(s -> s.contains("\"secret_hash\"")), 3000, "restart full: the next join goes on");
+        String joining = (String) Json.parse(sent.stream().filter(s -> s.contains("\"secret_hash\"")).findFirst().get()).get("link");
+        MemStore crash = new MemStore();
+        crash.data = st.data;
+        next.close();
+        join.join(3000);
+        restarted.close();
+        AwayInbox again = new AwayInbox(f.cards, f.auth, crash, () -> now, () -> true, () -> "TV",
+                () -> AwayLink.serverFrom(f.settings.away()), AwayKeys::forServer, false);
+        again.start();
+        check(again.pendingUnlinks().contains(joining), "restart full: a crash during the join keeps its unlink");
+        again.close();
+        pass("away: a restart with a full unlink queue keeps the next join waiting");
+    }
+
     private static void awayThirdCheckFixes() throws Exception {
         awayThirdCheckE1();
         awayThirdCheckE2();
@@ -7687,6 +7665,8 @@ public final class AwayTest {
         awayAuditK3_failureAfterFileReplaced();
         awayAuditK5K6_tickPlanEndCancelAroundShow();
         awayAuditM1_offDuringWaitingJoin();
+        fullUnlinkQueueDoesNotStopLaterJoins();
+        restartWithFullUnlinkQueueKeepsJoinsWaiting();
         awayAuditM9_relinkDropsShownCard();
         awayAuditClockJump400DaysKeepsWaitingCards();
         awaySlowClockThenRightClockEndsOnTime();

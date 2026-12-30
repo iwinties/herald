@@ -153,11 +153,7 @@ async def resolve_image_only(
     signed_ttl=webrtc.SIGNED_CAMERA_TTL,
 ):
     """Resolve a decoder-free image route: push, then signed MJPEG, then signed snapshot."""
-    try:
-        entity = get_camera_from_entity_id(hass, entity_id)
-    except Exception:  # noqa: BLE001
-        entity = None
-    if entity is None and hass.states.get(entity_id) is None:
+    if not webrtc.camera_present(hass, entity_id, get_camera_from_entity_id):
         raise CameraUnavailableError(f"{entity_id} is unavailable")
 
     if "push" in transports:
@@ -370,7 +366,6 @@ class PlaybackHistory:
             "camera_gen": rec["gen"] if rec is not None and (effective_probe or adaptive_image) else None,
             "created_at": ts,
             "primary_failed": False,
-            "primary_played": False,
             "backup_played": False,
             "backup_failed": False,
             "state": None,
@@ -378,7 +373,6 @@ class PlaybackHistory:
             "state_at": None,
             "superseded": False,
         }
-        self._attempts.move_to_end(card_id)
         if effective_probe and rec is not None:
             rec["probe_pending_until"] = 0.0
             self._recompute(entity_id, ts)
@@ -465,7 +459,6 @@ class PlaybackHistory:
         return {
             "failures": failures,
             "adaptive_active": active,
-            "updated_at": updated_at,
             "last_probe_at": max(probes) if probes else updated_at,
             "expires_at": expires_at,
         }
@@ -583,7 +576,7 @@ class PlaybackHistory:
         if rec is None:
             return None
         base = self._eval(entity_id, rec, now, ignore_primary=True)
-        if base["expires_at"] is None or base["expires_at"] <= now:
+        if base["expires_at"] is None:
             self._drop_camera(entity_id, evicted=False)
             return None
         rec.update(self._eval(entity_id, rec, now))
@@ -674,12 +667,10 @@ class PlaybackHistory:
             "probe_pending_until": 0.0,
             "failures": 0,
             "adaptive_active": False,
-            "updated_at": None,
             "last_probe_at": None,
             "expires_at": None,
         }
         self._cameras[entity_id] = rec
-        self._cameras.move_to_end(entity_id)
         while len(self._cameras) > const.WEBOS_HISTORY_MAX_CAMERAS:
             self._drop_camera(next(iter(self._cameras)), evicted=True)
         return rec
@@ -747,36 +738,35 @@ class PlaybackHistory:
                 else:
                     self._recompute(entity_id, ts)
                 return
-            if state == "playing":
-                if attempt["superseded"] or attempt["backup_failed"] or attempt["state"] == "fallback_ok":
-                    return
-                was_primary = attempt["state"] == "primary_ok"
-                if was_primary:
-                    attempt["state"] = attempt["state_order"] = attempt["state_at"] = None
-                attempt["backup_played"] = True
-                order = self._next_seq()
-                rec = self._cameras.get(entity_id)
-                p_ord, p_id = self._primary_barrier(entity_id)
-                masked = p_ord is not None and (order < p_ord or attempt["id"] < p_id)
-                if masked and not (rec is not None and attempt["is_probe"] and attempt["camera_gen"] == rec["gen"]):
-                    attempt["state"], attempt["state_order"], attempt["state_at"] = "fallback_ok", order, ts
-                    attempt["is_probe"] = False
-                    attempt["camera_gen"] = None
-                    if was_primary:
-                        self._restore_unmasked(entity_id, ts)
-                    return
-                if rec is None:
-                    rec = self._ensure_camera(entity_id)
+            if attempt["superseded"] or attempt["backup_failed"] or attempt["state"] == "fallback_ok":
+                return
+            was_primary = attempt["state"] == "primary_ok"
+            if was_primary:
+                attempt["state"] = attempt["state_order"] = attempt["state_at"] = None
+            attempt["backup_played"] = True
+            order = self._next_seq()
+            rec = self._cameras.get(entity_id)
+            p_ord, p_id = self._primary_barrier(entity_id)
+            masked = p_ord is not None and (order < p_ord or attempt["id"] < p_id)
+            if masked and not (rec is not None and attempt["is_probe"] and attempt["camera_gen"] == rec["gen"]):
                 attempt["state"], attempt["state_order"], attempt["state_at"] = "fallback_ok", order, ts
-                if not (attempt["is_probe"] and attempt["camera_gen"] == rec["gen"]):
-                    attempt["is_probe"] = False
-                attempt["camera_gen"] = rec["gen"]
-                self._cameras.move_to_end(entity_id)
+                attempt["is_probe"] = False
+                attempt["camera_gen"] = None
                 if was_primary:
                     self._restore_unmasked(entity_id, ts)
-                else:
-                    self._recompute(entity_id, ts)
                 return
+            if rec is None:
+                rec = self._ensure_camera(entity_id)
+            attempt["state"], attempt["state_order"], attempt["state_at"] = "fallback_ok", order, ts
+            if not (attempt["is_probe"] and attempt["camera_gen"] == rec["gen"]):
+                attempt["is_probe"] = False
+            attempt["camera_gen"] = rec["gen"]
+            self._cameras.move_to_end(entity_id)
+            if was_primary:
+                self._restore_unmasked(entity_id, ts)
+            else:
+                self._recompute(entity_id, ts)
+            return
 
         if state == "failed":
             attempt["primary_failed"] = True
@@ -786,21 +776,19 @@ class PlaybackHistory:
             self._restore_unmasked(entity_id, ts)
             return
 
-        if state == "playing":
-            if (
-                attempt["superseded"]
-                or attempt["primary_failed"]
-                or attempt["backup_played"]
-                or attempt["backup_failed"]
-                or attempt["state"] is not None
-            ):
-                return
-            attempt["primary_played"] = True
-            attempt["state"], attempt["state_order"], attempt["state_at"] = "primary_ok", self._next_seq(), ts
-            rec = self._cameras.get(entity_id)
-            if rec is not None:
-                attempt["camera_gen"] = rec["gen"]
-                self._recompute(entity_id, ts)
+        if (
+            attempt["superseded"]
+            or attempt["primary_failed"]
+            or attempt["backup_played"]
+            or attempt["backup_failed"]
+            or attempt["state"] is not None
+        ):
+            return
+        attempt["state"], attempt["state_order"], attempt["state_at"] = "primary_ok", self._next_seq(), ts
+        rec = self._cameras.get(entity_id)
+        if rec is not None:
+            attempt["camera_gen"] = rec["gen"]
+            self._recompute(entity_id, ts)
 
     def on_card_terminal(
         self,

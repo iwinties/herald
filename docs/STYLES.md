@@ -6,6 +6,10 @@ A new Free TV stores 3 custom Looks and an [Original Free](MIGRATION.md#keep-you
 
 On Android TV, use the arrow keys in a full-screen Look preview to move focus between sample chips or Quick Controls. The preview uses local sample values and never sends a command. Press **Back** to close it. In a locked Pro preview, **OK** opens the Pro options.
 
+Built-in Looks with a card background start at 100% opacity so bright scenes and letterbox bars stay behind the copy. Minimal and Subtitle draw text directly over video. Edge Glow lights the perimeter. To show the program through a card, lower `style.opacity` or choose [gradient stops](#gradient-stops) with alpha. Existing custom colors and opacity settings still apply.
+
+On Android 12 and later, a TV-only system or a TV with no touchscreen can show a solid card, strip or pill without taking remote focus. A mouse click inside its bounds can stop at the card. Android limits the opacity of windows that pass touches through, including passive alerts on touchscreen devices.
+
 ## Clock and tint
 
 In **Display**, give the clock and chips the same position to group them. `style.backdrop_opacity` dims the program during one alert; `display.tint_opacity` sets a persistent tint. [Clock and chip example](../examples/home-assistant.md#put-a-clock-beside-a-status-chip)
@@ -34,7 +38,7 @@ Herald applies the category’s Look and customizations, then the card’s Look 
 
 ## Named Looks
 
-[Try the interactive preview](https://herald.tbrkr.co/#looks) with the same lamps on a card, a chip and a Quick Controls panel. All **74 Looks** are free to preview and edit. **10 are Free** on TV. **Herald Pro** ($5.99 once) adds the other **64**.
+[Try the interactive preview](https://herald.tbrkr.co/#looks) with the same lamps on a card, a chip and a Quick Controls panel. All **84 Looks** are free to preview and edit. **10 are Free** on TV. **Herald Pro** ($5.99 once) adds the other **74**.
 
 ### Featured
 
@@ -50,9 +54,9 @@ Choose **Full TV** to check placement, then **Close-up** for details. The previe
 
 In the [theme gallery](https://herald.tbrkr.co/themes), **Featured** is a curated order. **Most viewed** and **Most copied** use separate activity counts. On TV, open **Preview Pro Looks** and advance with **Next Look** or OK. Back leaves the preview without applying a Look.
 
-### Browse all 74
+### Browse all 84
 
-Select a name to edit that Look in Studio or enter its code in the [Gallery](QUICK_CONTROLS.md#choose-a-starting-point). The images below are Studio previews. Choose **Compare with Free** to check the version you can import. **Start → Change colors** offers named palettes and a custom color. **Undo** restores the previous design. [Check bright and dark scenes](#glass-edge).
+Select a name to edit that Look in Studio or enter its code in the [Gallery](QUICK_CONTROLS.md#choose-a-starting-point). The previews below show Studio or the TV app. Choose **Compare with Free** to check the version you can import. **Start → Change colors** offers named palettes and a custom color. **Undo** restores the previous design. [Check bright and dark scenes](#glass-edge).
 
 If Pro ends, the TV retains saved Looks and references. Pro-only styles and IDs beyond your Free allowance fall back to Classic. The eligible custom Looks still use their Free settings. You can export or delete the others. Review the originals when you restore access.
 
@@ -101,11 +105,32 @@ Use **Move and resize light** to place the artwork. Choose **Center** to keep th
 
 ### Sculpted Looks
 
-These 30 Pro Looks give cards, status chips and Quick Controls their own shapes and focus cues. Try Index for stacked file tabs, Aperture for a radial dial or Whisper for a compact icon strip. You can edit and preview them in Studio for free. Applying them on a TV requires Pro and a receiver with `look_motifs_v1`.
+These 40 Pro Looks give cards, status chips and Quick Controls their own shapes and focus cues. Try Index for stacked file tabs, Aperture for a radial dial or Whisper for a compact icon strip. You can edit and preview them in Studio for free. Applying them on a TV requires Pro and a receiver with `look_motifs_v1`.
 
 Use `background` and `opacity` for the base. Set `motif_color`, `motif_secondary_color` or `motif_surface_color` to customize the artwork. Keep `auto` to let the Look choose each color. [Try the three color examples](EXAMPLES.md#recolor-a-sculpted-look-or-use-radial-quick-controls). These Looks draw their own frame, so `border` does not show on them. Button borders do.
 
 Choose `still` for `motif_motion` to stop decorative movement. Choose **Panel → Layout → Look layout** and **Appearance → Quick Controls cards** to use the suggested arrangement. The final column opens the editable panel for each Look. [Compare six panel examples](QUICK_CONTROLS.md#try-a-sculpted-panel). Set `motif_navigation` to `look`, `radial` or `paged` to move through Quick Controls the way the Look suggests, or `default` for a plain row or grid. [All motif options](API.md#style-fields)
+
+#### Illustrated Looks
+
+Choose **Postcard** for a delivery alert or **Nocturne** for a bedtime reminder. In Home Assistant, set `look: postcard` on a card. For a matching panel, choose **Postcard** in Quick Controls and select **Look layout**. You can also mix them, for example with **Deep Sea** gauges for the living room lights.
+
+These ten Pro Looks come with the TV app and use no custom slots. Update the receiver first. These are cropped Android TV screenshots. Choose a name to edit the card in Studio or select the panel to edit the controls. Both previews are free.
+
+| Look and Studio code | Notification | Quick Controls |
+| --- | --- | --- |
+| [Monument](https://herald.tbrkr.co/editor?ref=ha_docs#look.monument)<br>`monument`<br>`HT-ARTS-MNMT` | <img src="images/looks/monument.webp" width="300" alt="Monument card with an Art Deco tower"> | [<img src="images/looks/controls-monument.webp" width="156" alt="Monument panel showing one reading per pillar">](https://herald.tbrkr.co/editor?ref=ha_docs#controls.monument) |
+| [Matcha](https://herald.tbrkr.co/editor?ref=ha_docs#look.matcha)<br>`matcha`<br>`HT-ARTS-MTCH` | <img src="images/looks/matcha.webp" width="300" alt="Matcha card with tea leaves"> | [<img src="images/looks/controls-matcha.webp" width="156" alt="Matcha panel with mirrored leaf pairs">](https://herald.tbrkr.co/editor?ref=ha_docs#controls.matcha) |
+| [Signal Box](https://herald.tbrkr.co/editor?ref=ha_docs#look.signal-box)<br>`signal-box`<br>`HT-ARTS-SGNB` | <img src="images/looks/signal-box.webp" width="300" alt="Signal Box card with signal trace"> | [<img src="images/looks/controls-signal-box.webp" width="156" alt="Signal Box panel with stepped LED meters">](https://herald.tbrkr.co/editor?ref=ha_docs#controls.signal-box) |
+| [Postcard](https://herald.tbrkr.co/editor?ref=ha_docs#look.postcard)<br>`postcard`<br>`HT-ARTS-PSTC` | <img src="images/looks/postcard.webp" width="300" alt="Postcard notification with a postmarked landscape"> | [<img src="images/looks/controls-postcard.webp" width="156" alt="Postcard panel with perforated ticket stubs">](https://herald.tbrkr.co/editor?ref=ha_docs#controls.postcard) |
+| [Deep Sea](https://herald.tbrkr.co/editor?ref=ha_docs#look.deep-sea)<br>`deep-sea`<br>`HT-ARTS-DEEP` | <img src="images/looks/deep-sea.webp" width="300" alt="Deep Sea card with submarine"> | [<img src="images/looks/controls-deep-sea.webp" width="156" alt="Deep Sea panel with four depth gauges">](https://herald.tbrkr.co/editor?ref=ha_docs#controls.deep-sea) |
+| [Lilac Press](https://herald.tbrkr.co/editor?ref=ha_docs#look.lilac-press)<br>`lilac-press`<br>`HT-ARTS-LLAC` | <img src="images/looks/lilac-press.webp" width="300" alt="Lilac Press card with sealed stationery"> | [<img src="images/looks/controls-lilac-press.webp" width="156" alt="Lilac Press panel with stacked paper tabs">](https://herald.tbrkr.co/editor?ref=ha_docs#controls.lilac-press) |
+| [Speedway](https://herald.tbrkr.co/editor?ref=ha_docs#look.speedway)<br>`speedway`<br>`HT-ARTS-SPWY` | <img src="images/looks/speedway.webp" width="300" alt="Speedway card with checkered flag"> | [<img src="images/looks/controls-speedway.webp" width="156" alt="Speedway panel with diagonal lanes">](https://herald.tbrkr.co/editor?ref=ha_docs#controls.speedway) |
+| [Rosewater](https://herald.tbrkr.co/editor?ref=ha_docs#look.rosewater)<br>`rosewater`<br>`HT-ARTS-RSWT` | <img src="images/looks/rosewater.webp" width="300" alt="Rosewater card with rosette"> | [<img src="images/looks/controls-rosewater.webp" width="156" alt="Rosewater panel with four petals around a central seam">](https://herald.tbrkr.co/editor?ref=ha_docs#controls.rosewater) |
+| [Nocturne](https://herald.tbrkr.co/editor?ref=ha_docs#look.nocturne)<br>`nocturne`<br>`HT-ARTS-NCTN` | <img src="images/looks/nocturne.webp" width="300" alt="Nocturne card with crescent moon"> | [<img src="images/looks/controls-nocturne.webp" width="156" alt="Nocturne panel with orbital icons beside two-line readings">](https://herald.tbrkr.co/editor?ref=ha_docs#controls.nocturne) |
+| [Ink Wash](https://herald.tbrkr.co/editor?ref=ha_docs#look.ink-wash)<br>`ink-wash`<br>`HT-ARTS-NKWX` | <img src="images/looks/ink-wash.webp" width="300" alt="Ink Wash card with mountain print"> | [<img src="images/looks/controls-ink-wash.webp" width="156" alt="Ink Wash panel with staggered brush strokes">](https://herald.tbrkr.co/editor?ref=ha_docs#controls.ink-wash) |
+
+Leave `motif_navigation` at its default to switch freely between Look layout and a standard grid. Use `motif_surface_color` to distinguish resting controls from the panel background.
 
 #### Instruments and controls · Pro
 
@@ -195,7 +220,7 @@ All 14 classics have Studio presets. A named Pro Look requires Pro on the TV. So
 
 [![Android TV emulator showing different artwork placements](images/looks/glass-tv.webp)](EXAMPLES.md#move-the-artwork)
 
-All 74 built-in Looks also style chips, focus colors, tooltips and [Quick Controls](QUICK_CONTROLS.md) (dock, tiles, focus ring, corners and type). Set `look` to a lowercase ID such as `paper-note` and change any other field. If a new built-in Look takes your custom ID, Herald renames yours at startup (`<id>_custom`, then `<id>_custom_2`) and updates categories, `display.chip_look`, ntfy topics and saved chips. [Looks API](API.md#looks)
+All 84 built-in Looks also style chips, focus colors, tooltips and [Quick Controls](QUICK_CONTROLS.md) (dock, tiles, focus ring, corners and type). Set `look` to a lowercase ID such as `paper-note` and change any other field. If a new built-in Look takes your custom ID, Herald renames yours at startup (`<id>_custom`, then `<id>_custom_2`) and updates categories, `display.chip_look`, ntfy topics and saved chips. [Looks API](API.md#looks)
 
 General, announcement, reminder and system use Glass; doorbell and camera Classic; alarm Alert; media Pill. **Announce** starts off for all eight. Unknown valid IDs use general. New categories copy general with Glass and **Announce** off, up to 32 categories in all.
 
@@ -237,7 +262,7 @@ All 16 effects. In Studio, drag the small position preview (the TV preview moves
 
 ### Glass edge
 
-**Aurora Glass** adds a translucent right edge that shows the picture behind it. The TV blends the layers: Herald never reads the program, and it works with system blur off. **Preview lighting** checks a design over Dusk, Daylight, Night and Changing light in Studio only. On another card, **Glass edge → Subtle**, **Balanced** or **Clear** sets **Sweep** at 100% and replaces the [gradient stops](#gradient-stops) so the right edge is about 65%, 33% or 10% opaque (Subtle suits long messages). Edge and light are independent: `background_effect: aurora_glass` keeps your fill, `look: aurora-glass` gives both. Studio saves real colors and stops.
+**Aurora Glass** starts with colored light over a solid sweep. To let video show at the right edge, use **Glass edge** in Studio. The TV blends the layers: Herald never reads the program, and it works with system blur off. **Preview lighting** checks a design over Dusk, Daylight, Night and Changing light in Studio only. **Glass edge → Subtle**, **Balanced** or **Clear** sets **Sweep** at 100% and replaces the [gradient stops](#gradient-stops) so the right edge is about 65%, 33% or 10% opaque (Subtle suits long messages). Changing the light with `background_effect: aurora_glass` keeps your fill. Studio saves real colors and stops.
 
 ### Patterns and stripes
 

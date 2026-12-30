@@ -6,6 +6,8 @@ import http from "node:http";
 import https from "node:https";
 import { URL } from "node:url";
 
+import { redactSecretInText as redactToken } from "./key_store.mjs";
+
 export const DEVMODE_SESSION_ENDPOINTS = Object.freeze({
   checkUrl: "https://developer.lge.com/secure/CheckDevModeSession.dev",
   resetUrl: "https://developer.lge.com/secure/ResetDevModeSession.dev",
@@ -29,22 +31,6 @@ function createCodedError(code, message) {
   const err = new Error(message);
   err.code = code;
   return err;
-}
-
-function redactToken(text, token) {
-  if (text === null || text === undefined) {
-    return null;
-  }
-  let out = String(text);
-  if (typeof token === "string" && token.length > 0) {
-    out = out.split(token).join("[REDACTED]");
-    const encoded = encodeURIComponent(token);
-    if (encoded !== token) {
-      out = out.split(encoded).join("[REDACTED]");
-    }
-  }
-  out = out.replace(/sessionToken=[^&\s'"]+/gi, "sessionToken=[REDACTED]");
-  return out;
 }
 
 export function validateSessionToken(token) {

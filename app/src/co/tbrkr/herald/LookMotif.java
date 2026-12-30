@@ -166,7 +166,7 @@ final class LookMotif {
     }
 
     private static Integer pickAutoRgb(Object raw) {
-        if (!(raw instanceof String) || "auto".equals(raw) || !Style.validColor(raw)) return null;
+        if (!Style.validColor(raw)) return null;
         return parseRgb(raw, 0);
     }
 
@@ -219,11 +219,6 @@ final class LookMotif {
     }
 
     static SecondPalette resolvePalette(Map<String, Object> style, int fallbackAccent, boolean hud) {
-        return resolvePalette(style, fallbackAccent, hud, null, null, null);
-    }
-
-    static SecondPalette resolvePalette(Map<String, Object> style, int fallbackAccent, boolean hud,
-                                       Integer tileBg, Integer tileAccent, Integer tileText) {
         Map<String, Object> s = style != null ? style : Collections.emptyMap();
         String motifName = s.get("motif") instanceof String ? (String) s.get("motif") : "none";
         Provider provider = EXTRA_PROVIDERS.get(motifName);
@@ -233,21 +228,21 @@ final class LookMotif {
         int defMid = provider != null ? provider.defaultMid() : 0x293337;
         int defAlt = provider != null ? provider.defaultAlt() : 0x9eacbc;
 
-        int bg = tileBg != null ? (tileBg & 0xffffff) : parseRgb(s.get("background"), defBg);
+        int bg = parseRgb(s.get("background"), defBg);
         int opacityPct = s.get("opacity") instanceof Number
                 ? Math.max(0, Math.min(100, ((Number) s.get("opacity")).intValue()))
                 : 95;
         int alpha = Math.round(opacityPct * 255f / 100f);
 
-        Integer explicitAccent = tileAccent != null ? Integer.valueOf(tileAccent & 0xffffff) : pickAutoRgb(s.get("motif_color"));
+        Integer explicitAccent = pickAutoRgb(s.get("motif_color"));
         Integer rawChipFocus = pickAutoRgb(s.get("chip_focus_background"));
+        Integer rawButtonFocus = pickAutoRgb(s.get("button_focus_background"));
         if (hud && "fringe".equals(motifName) && rawChipFocus != null && rawChipFocus.intValue() == 0xFFFAFF) {
             rawChipFocus = null;
         }
         Integer focusAccent = hud
-                ? (rawChipFocus != null ? rawChipFocus : pickAutoRgb(s.get("button_focus_background")))
-                : (pickAutoRgb(s.get("button_focus_background")) != null
-                    ? pickAutoRgb(s.get("button_focus_background")) : pickAutoRgb(s.get("chip_focus_background")));
+                ? (rawChipFocus != null ? rawChipFocus : rawButtonFocus)
+                : (rawButtonFocus != null ? rawButtonFocus : rawChipFocus);
         Integer iconAccent = pickAutoRgb(s.get("icon_color"));
         int accent = explicitAccent != null ? explicitAccent
                 : focusAccent != null ? focusAccent
@@ -257,16 +252,9 @@ final class LookMotif {
         boolean bgChanged = bg != (defBg & 0xffffff);
         boolean accentChanged = accent != (defAccent & 0xffffff);
 
-        Integer explicitText = tileText != null ? Integer.valueOf(tileText & 0xffffff)
-                : (pickAutoRgb(s.get("title_color")) != null ? pickAutoRgb(s.get("title_color")) : pickAutoRgb(s.get("text_color")));
-        int ink;
-        if (tileText != null) {
-            ink = legible(bg, tileText, 4.5);
-        } else if (bgChanged) {
-            ink = legible(bg, explicitText != null ? explicitText : defInk, 6.0);
-        } else {
-            ink = legible(bg, explicitText != null ? explicitText : defInk, 4.5);
-        }
+        Integer titleColor = pickAutoRgb(s.get("title_color"));
+        Integer explicitText = titleColor != null ? titleColor : pickAutoRgb(s.get("text_color"));
+        int ink = legible(bg, explicitText != null ? explicitText : defInk, bgChanged ? 6.0 : 4.5);
 
         Integer explicitSurface = pickAutoRgb(s.get("motif_surface_color"));
         Integer btnBg = pickAutoRgb(s.get("button_background"));
@@ -313,15 +301,11 @@ final class LookMotif {
                 || !"quick_control".equals(row.get("variant"))) return false;
         Object motif = style.get("motif");
         return motif instanceof String && !"none".equals(motif)
-                && ((String) motif).replace('_', '-').equals(row.get("look"));
+                && (row.get("look") == null || ((String) motif).replace('_', '-').equals(row.get("look")));
     }
 
-    @SuppressWarnings("unchecked")
     static boolean isActive(Map<String, Object> style) {
-        if (style == null) return false;
-        Object m = style.get("motif");
-        if (!(m instanceof String)) return false;
-        String s = (String) m;
+        String s = motifOf(style);
         return !"none".equals(s) && (FIRST_SET_MOTIFS.contains(s) || EXTRA_PROVIDERS.containsKey(s));
     }
 
@@ -352,9 +336,33 @@ final class LookMotif {
     static final int SPLIT_FLAP_DURATION_MS = 170;
     static final int SPLIT_FLAP_STAGGER_MS = 13;
 
+    private static Face illustratedFace(SecondPalette q, boolean focused, int w, int h,
+            int ix, int iy, int glyph, int left, int nameY, int end,
+            int valueLeft, int valueY, int right, boolean center) {
+        int ink = opaque(focused ? q.onA : q.onM);
+        Face b = new Face(w, h, ink, ink, focused ? ink : opaque(q.selected));
+        b.ix = ix; b.iy = iy; b.glyphSize = glyph;
+        b.x = left; b.y = nameY; b.end = end;
+        b.vx = valueLeft; b.vy = valueY; b.right = right;
+        b.size = 23; b.valueSize = 21; b.centered = center;
+        return b;
+    }
+
     // [width, height, spacing] in 1080p units, shared with the study fixtures.
     // A radial gap also reserves the center for the selected instrument.
     static int[] panelMetrics(String motif, String layout, boolean focused) {
+        switch (motif) {
+            case "monument": return new int[] { 176, 160, 14 };
+            case "matcha": return new int[] { 182, 137, 10 };
+            case "signal_box": return new int[] { 378, 73, 9 };
+            case "postcard": return new int[] { 374, 86, 10 };
+            case "deep_sea": return new int[] { 172, 172, 12 };
+            case "lilac_press": return new int[] { 180, 140, 12 };
+            case "speedway": return new int[] { 378, 75, 6 };
+            case "rosewater": return new int[] { 178, 154, 7 };
+            case "nocturne": return new int[] { 368, 86, 0 };
+            case "ink_wash": return new int[] { 374, 82, 8 };
+        }
         if ("radial".equals(layout)) return new int[] { 70, 70, 68 };
         if ("grid".equals(layout))
             return "canopy".equals(motif) ? new int[] { 180, 148, 10 } : new int[] { 182, 151, 10 };
@@ -632,14 +640,7 @@ final class LookMotif {
 
     static int statusChipPartDurationMs(Map<String, Object> style, boolean reducedMotion,
                                         boolean levelChanged, boolean valueChanged) {
-        if (!isActive(style) || !resolveMotion(style, reducedMotion)) return 0;
-        String m = motifOf(style);
-        switch (m) {
-            case "stereo": return levelChanged ? 360 : 0;
-            case "koi": return (levelChanged || valueChanged) ? 370 : 0;
-            case "aperture": return (levelChanged || valueChanged) ? 280 : 0;
-            default: return 0;
-        }
+        return heroMotionDurationMs(style, reducedMotion, false, levelChanged, valueChanged);
     }
 
     static int louverMotionDurationMs(Map<String, Object> style, boolean reducedMotion, boolean focusMoved) {
@@ -693,7 +694,7 @@ final class LookMotif {
      * Mirrors pro-worker/public/look-motif.mjs applyMotifStyleSync().
      */
     static Map<String, Object> applyStyleSync(Map<String, Object> style) {
-        if (style == null || !isActive(style)) return style;
+        if (!isActive(style)) return style;
         String motif = motifOf(style);
         if ("index".equals(motif) && validHex(style.get("motif_color")) && !sameHex(style.get("motif_color"), "#244AD6")) {
             Map<String, Object> out = new LinkedHashMap<>(style);
@@ -820,27 +821,9 @@ final class LookMotif {
                 | Math.max(0, Math.min(255, bl))) & 0xFFFFFF;
     }
 
-    private static double relLum(int rgb) {
-        int[] ch = { (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255 };
-        double[] w = { 0.2126, 0.7152, 0.0722 };
-        double out = 0.0;
-        for (int i = 0; i < 3; i++) {
-            double v = ch[i] / 255.0;
-            double lin = v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
-            out += w[i] * lin;
-        }
-        return out;
-    }
-
-    static double contrastRgb(int a, int b) {
-        double x = relLum(a) + 0.05;
-        double y = relLum(b) + 0.05;
-        return x >= y ? x / y : y / x;
-    }
-
     static int readableOn(int bgRgb, Integer preferredRgb, int darkFallback, int lightFallback) {
-        if (preferredRgb != null && contrastRgb(bgRgb, preferredRgb) >= 4.2) return preferredRgb;
-        return contrastRgb(bgRgb, darkFallback) >= contrastRgb(bgRgb, lightFallback) ? darkFallback : lightFallback;
+        if (preferredRgb != null && contrastRatio(bgRgb, preferredRgb) >= 4.2) return preferredRgb;
+        return contrastRatio(bgRgb, darkFallback) >= contrastRatio(bgRgb, lightFallback) ? darkFallback : lightFallback;
     }
 
     private static boolean sameHex(Object a, String b) {
@@ -1122,37 +1105,42 @@ final class LookMotif {
         return b;
     }
 
+    static float sidecarWidth(float width) { return Math.max(48f, Math.min(84f, width * .15f)); }
+
     // The plate is drawn in design pixels. Keep copy and actions clear of its
     // ornament, including previews whose artwork is sampled at half resolution.
     static int[] cardInsets(String motif, int width, int padX, int padY, int scale) {
         int left = 0, top = 0, right = 0;
         switch (motif) {
+            case "monument": case "matcha": case "signal_box": case "postcard": case "deep_sea":
+            case "lilac_press": case "speedway": case "rosewater": case "nocturne": case "ink_wash":
+                right = 134; break;
             case "fanfare": left = 22; top = 21; right = 150; break;
             case "porcelain": right = 98; break;
-            case "index": top = 34; right = 90; break;
+            case "index": top = 44; right = 68; break;
             case "canopy": right = 157; break;
             case "whisper": right = 83; break;
-            case "stereo": left = 26; right = 205; break;
+            case "stereo": left = 34; right = 205; break;
             case "odeon": left = 25; right = 178; break;
             case "koi": right = 160; break;
             case "departures": right = 80; break;
             case "aperture": right = 144; break;
             case "bonbon": right = 143; break;
             case "extra_life": right = 122; break;
-            case "cutout": right = 113; break;
-            case "louver": top = 31; right = 116; break;
+            case "cutout": left = 28; top = 36; right = 122; break;
+            case "louver": left = 32; top = 46; right = 116; break;
             case "form_club": right = 152; break;
-            case "sidecar": left = 130; break;
+            case "sidecar": left = 110; break;
             case "proof": top = 66; break;
             case "lowlight": right = 124; break;
             case "bookmark": right = 118; break;
             case "selvedge": left = 96; break;
-            case "mist": left = 117; break;
+            case "mist": right = 84; break;
             case "terrazzo": left = 32; top = 32; right = 32; break;
-            case "reserve": left = 100; break;
-            case "cove": left = 56; right = 94; break;
+            case "reserve": right = 94; break;
+            case "cove": left = 62; right = 88; break;
             case "sprint": top = 52; right = 122; break;
-            case "halftone": top = 52; right = 164; break;
+            case "halftone": right = 140; break;
         }
         return new int[] {
             Math.max(padX, Math.min(left * scale, width * 30 / 100)),
@@ -1166,6 +1154,31 @@ final class LookMotif {
         MotifPalette p = MotifPalette.resolve(style, accentHex, true);
         String m = p.motif;
         SecondPalette q = EXTRA_PROVIDERS.containsKey(m) ? resolvePalette(style, p.primary, true) : null;
+        boolean odd = index % 2 != 0;
+        switch (m) {
+            case "monument":
+                return illustratedFace(q, focused, 176, 160, 88, 38, 36, 16, 78, 160, 16, 126, 160, true);
+            case "matcha":
+                return illustratedFace(q, focused, 182, 137, odd ? 144 : 38, 39, 32, 14, 83, 168,
+                        odd ? 14 : 65, 39, odd ? 112 : 158, true);
+            case "signal_box":
+                return illustratedFace(q, focused, 378, 73, 31, 36, 31, 73, 36, 187, 278, 36, 366, false);
+            case "postcard":
+                return illustratedFace(q, focused, 374, 86, 42, 43, 31, 84, 43, 241, 264, 43, 358, false);
+            case "deep_sea":
+                return illustratedFace(q, focused, 172, 172, 86, 48, 30, 24, 118, 148, 21, 84, 151, true);
+            case "lilac_press":
+                return illustratedFace(q, focused, 180, 140, 36, 94, 35, 12, 27, 121, 64, 94, 158, false);
+            case "speedway":
+                return illustratedFace(q, focused, 378, 75, 325, 37, 31, 85, 37, 203, 208, 37, 296, false);
+            case "rosewater":
+                return illustratedFace(q, focused, 178, 154, odd ? 53 : 125, 42, 37, 14, 84, 164, 14, 116, 164, true);
+            case "nocturne":
+                return illustratedFace(q, focused, 368, 86, 42, 43, 29, 114, 28, 287, 114, 56, 287, true);
+            case "ink_wash":
+                return illustratedFace(q, focused, 374, 82, odd ? 309 : 65, 39, 31,
+                        odd ? 22 : 103, 38, odd ? 156 : 237, odd ? 161 : 242, 38, odd ? 267 : 348, false);
+        }
         int ink = focused ? p.focusInk : p.ink;
         int glyph = ink;
         if (q != null) {
@@ -1254,8 +1267,8 @@ final class LookMotif {
         } else if ("row".equals(arrangement) || "radial".equals(arrangement)) {
             boolean radial = "radial".equals(arrangement);
             b.w = radial ? 70 : 88; b.h = radial ? 70 : 116;
-            b.ix = b.w / 2; b.iy = radial ? 35 : 32; b.x = 3; b.end = b.w - 3;
-            b.y = 97; b.iy = "form_club".equals(m) ? 41 : 36; b.size = 18; b.centered = true; b.showName = !radial; b.showValue = false;
+            b.ix = b.w / 2; b.x = 3; b.end = b.w - 3;
+            b.y = 97; b.iy = radial ? 35 : "form_club".equals(m) ? 41 : 36; b.size = 18; b.centered = true; b.showName = !radial; b.showValue = false;
         }
         return b;
     }
@@ -1426,13 +1439,8 @@ final class LookMotif {
             } else if ("up".equals(dir)) {
                 targetLocal = 0;
             }
-            if (targetLocal >= 0) {
-                if (targetLocal != slice.localIndex) return new NavStep(slice.start + targetLocal, false, null);
-                if (slice.pageCount > 1) {
-                    int delta = ("right".equals(dir) || "down".equals(dir)) ? 1 : -1;
-                    return new NavStep(((slice.page + delta + slice.pageCount) % slice.pageCount) * 4, true, null);
-                }
-                return new NavStep(sel, false, null);
+            if (targetLocal >= 0 && targetLocal != slice.localIndex) {
+                return new NavStep(slice.start + targetLocal, false, null);
             }
             if (slice.pageCount > 1) {
                 int delta = ("right".equals(dir) || "down".equals(dir)) ? 1 : -1;
@@ -1505,15 +1513,6 @@ final class LookMotif {
     // Split-flap cell helper for Departures (only changed cells animate)
     // -------------------------------------------------------------------------
 
-    static String[] splitFlapCells(String text, int maxCells) {
-        String s = text == null ? "" : text.trim().toUpperCase(Locale.ROOT);
-        int cap = Math.max(1, maxCells);
-        int len = Math.min(cap, s.length());
-        String[] out = new String[len];
-        for (int i = 0; i < len; i++) out[i] = String.valueOf(s.charAt(i));
-        return out;
-    }
-
     /** Returns value cells for Departures (up to 6 characters), or null when a single fallback label should be used. */
     static String[] splitFlapValueCells(String text) {
         if (text == null) return null;
@@ -1567,17 +1566,6 @@ final class LookMotif {
         if (elapsedMs < delay || elapsedMs >= delay + SPLIT_FLAP_DURATION_MS) return SplitFlapFrame.REST;
         float progress = (elapsedMs - delay) / (float) SPLIT_FLAP_DURATION_MS;
         return new SplitFlapFrame(lerp(.18f, 1f, progress), lerp(.4f, 1f, progress));
-    }
-
-    static boolean[] splitFlapChanged(String prevText, String nextText, int maxCells) {
-        String[] a = splitFlapCells(prevText, maxCells);
-        String[] b = splitFlapCells(nextText, maxCells);
-        boolean[] changed = new boolean[b.length];
-        for (int i = 0; i < b.length; i++) {
-            int prevIdx = a.length - (b.length - i);
-            changed[i] = prevIdx < 0 || !a[prevIdx].equals(b[i]);
-        }
-        return changed;
     }
 
     // -------------------------------------------------------------------------
@@ -1955,31 +1943,26 @@ final class LookMotif {
                 break;
             }
             case "cutout": {
-                addCutoutSticker(d, p, 12f, 14f, w - 24f, h - 26f, 11f, p.bg, -1.2f, a);
+                d.fillRoundRect(2, 2, w - 4, h - 4, 14, argb(p.bg, a));
+                d.strokeRoundRect(2, 2, w - 4, h - 4, 14, 4f, argb(p.ink, a));
                 // Striped translucent masking tape top-left at (68, 16) rotated -10 deg
-                float[] tape = rotatedRectPoly(68f, 16f, 88f, 22f, -10f);
+                float[] tape = rotatedRectPoly(68f, 17f, 88f, 22f, -10f);
                 d.fillPath(tape, argb(mixRgb(p.bg, 0x8BC0FF, 0.55), a * 0.85f));
                 int stripeCol = argb(mixRgb(p.secondary, 0x7EB3F5, 0.72), a * 0.72f);
                 for (int ti = 0; ti < 5; ti++) {
-                    float[] seg = transformPoints(68f, 16f, 1f, -10f,
+                    float[] seg = transformPoints(68f, 17f, 1f, -10f,
                             new float[] { -34f + 16f * ti, -8f, -29f + 16f * ti, 13f });
                     d.line(seg[0], seg[1], seg[2], seg[3], 2f, stripeCol);
                 }
-                // Highlighter streak behind headline
-                d.fillPath(new float[] { 26, 66, Math.min(w - 165, 360), 52, Math.min(w - 170, 354), 84, 34, 94 },
-                        argb(p.cutoutStickers[2], a * 0.88f));
-                addCutoutBolt(d, p, w - 74f, 72f, 1.0f, 9f, a);
-                float[] scribble = transformPoints(w - 168f, 32f, 0.78f, 0f,
-                        new float[] { 0, 16, 21, 3, 16, 18, 36, 6, 33, 18, 56, 1 });
-                d.strokePath(scribble, 3.5f, argb(p.ink, a));
+                addCutoutBolt(d, p, w - 66f, 66f, 0.84f, 9f, a);
                 break;
             }
             case "louver": {
                 addLouverCasing(d, p, w, h, a);
                 addLouverVanes(d, p, 36f, 18f, w - 72f, 20f, 2, 0, a);
-                d.fillRoundRect(18f, 42f, w - 36f, Math.max(70f, h - 140f), 6f, argb(mixRgb(p.bg, 0x040B0D, 0.55), a));
+                d.fillRoundRect(18f, 42f, w - 36f, Math.max(1f, h - 58f), 6f, argb(mixRgb(p.bg, 0x040B0D, 0.55), a));
                 addLouverVanes(d, p, w - 102f, 48f, 68f, 72f, 6, level.hasLevel ? level.level : 55, a);
-                addLouverVanes(d, p, 40f, h - 26f, w - 80f, 12f, 1, 0, a);
+                addLouverVanes(d, p, 40f, h - 14f, w - 80f, 6f, 1, 0, a);
                 break;
             }
             case "form_club": {
@@ -2222,13 +2205,11 @@ final class LookMotif {
         return d;
     }
 
-    static DrawList buildHero(MotifPalette p, Map<String, Object> style, float w, float h,
-                              int slotIdx, LiveLevel lv, int page, int pageCount) {
-        return buildHero(p, style, w, h, slotIdx, lv, page, pageCount, 4);
+    static DrawList buildHero(MotifPalette p, float w, float h, int slotIdx, LiveLevel lv) {
+        return buildHero(p, w, h, slotIdx, lv, 4);
     }
 
-    static DrawList buildHero(MotifPalette p, Map<String, Object> style, float w, float h,
-                              int slotIdx, LiveLevel lv, int page, int pageCount, int pageSlots) {
+    static DrawList buildHero(MotifPalette p, float w, float h, int slotIdx, LiveLevel lv, int pageSlots) {
         DrawList d = new DrawList(w, h);
         if (p == null || "none".equals(p.motif)) return d;
         LiveLevel level = lv != null ? lv : LiveLevel.idleDefault();

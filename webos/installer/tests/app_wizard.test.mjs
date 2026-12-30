@@ -35,6 +35,7 @@ import { HERALD_APP_ID, HERALD_SERVICE_ID, INITD_HERALD_RECEIVER_SCRIPT } from "
 import { MAX_IPK_BYTES } from "../transport/ipk_inspector.mjs";
 import { HeraldWebosReleaseClient } from "../transport/release_client.mjs";
 import { WebosSshTransport } from "../transport/ssh_transport.mjs";
+import { buildArBuffer, buildTarBuffer, generateSelfSignedCert } from "./fixture_helpers.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const INSTALLER_ROOT = path.resolve(__dirname, "..");
@@ -42,67 +43,8 @@ const REPO_ROOT = path.resolve(INSTALLER_ROOT, "../..");
 const CLI_PATH = path.join(INSTALLER_ROOT, "app/cli.mjs");
 
 // ---------------------------------------------------------------------------
-// Synthetic deterministic .ipk builder & self-signed X.509 cert generator
+// Synthetic deterministic .ipk builder
 // ---------------------------------------------------------------------------
-
-function makeTarHeader({ name, size = 0, typeflag = "0", mode = 0o644 }) {
-  const header = Buffer.alloc(512, 0);
-  Buffer.from(name, "utf8").copy(header, 0, 0, 100);
-  Buffer.from(`${mode.toString(8).padStart(7, "0")}\0`, "ascii").copy(header, 100);
-  Buffer.from("0000000\0", "ascii").copy(header, 108);
-  Buffer.from("0000000\0", "ascii").copy(header, 116);
-  Buffer.from(`${size.toString(8).padStart(11, "0")}\0`, "ascii").copy(header, 124);
-  Buffer.from("00000000000\0", "ascii").copy(header, 136);
-  header.fill(0x20, 148, 156);
-  header[156] = typeflag.charCodeAt(0);
-  Buffer.from("ustar\0", "ascii").copy(header, 257);
-  Buffer.from("00", "ascii").copy(header, 263);
-
-  let sum = 0;
-  for (let i = 0; i < 512; i += 1) {
-    sum += header[i];
-  }
-  Buffer.from(`${sum.toString(8).padStart(6, "0")}\0 `, "ascii").copy(header, 148);
-  return header;
-}
-
-function buildTar(entries) {
-  const blocks = [];
-  for (const e of entries) {
-    const data = e.data ? Buffer.from(e.data) : Buffer.alloc(0);
-    blocks.push(makeTarHeader({ name: e.name, size: data.length, typeflag: e.typeflag || "0" }));
-    if (data.length > 0) {
-      blocks.push(data);
-      const pad = (512 - (data.length % 512)) % 512;
-      if (pad > 0) {
-        blocks.push(Buffer.alloc(pad, 0));
-      }
-    }
-  }
-  blocks.push(Buffer.alloc(1024, 0));
-  return Buffer.concat(blocks);
-}
-
-function buildAr(members) {
-  const parts = [Buffer.from("!<arch>\n", "ascii")];
-  for (const m of members) {
-    const data = Buffer.from(m.data);
-    const hdr = Buffer.alloc(60, 0x20);
-    Buffer.from(m.name, "ascii").copy(hdr, 0, 0, 16);
-    Buffer.from("0", "ascii").copy(hdr, 16);
-    Buffer.from("0", "ascii").copy(hdr, 28);
-    Buffer.from("0", "ascii").copy(hdr, 34);
-    Buffer.from("100644", "ascii").copy(hdr, 40);
-    Buffer.from(String(data.length), "ascii").copy(hdr, 48);
-    hdr[58] = 0x60;
-    hdr[59] = 0x0a;
-    parts.push(hdr, data);
-    if (data.length % 2 === 1) {
-      parts.push(Buffer.from("\n", "ascii"));
-    }
-  }
-  return Buffer.concat(parts);
-}
 
 function createSyntheticOverlayIpk(version = "0.1.0", store = false) {
   const controlText = [
@@ -131,9 +73,9 @@ function createSyntheticOverlayIpk(version = "0.1.0", store = false) {
     services: [{ name: HERALD_SERVICE_ID }],
   });
 
-  const controlTarGz = zlib.gzipSync(buildTar([{ name: "./control", data: controlText }]));
+  const controlTarGz = zlib.gzipSync(buildTarBuffer([{ name: "./control", data: controlText }]));
   const dataTarGz = zlib.gzipSync(
-    buildTar([
+    buildTarBuffer([
       { name: `./usr/palm/applications/${HERALD_APP_ID}/appinfo.json`, data: appinfo },
       { name: `./usr/palm/applications/${HERALD_APP_ID}/index.html`, data: "<html></html>" },
       ...(store ? [] : [
@@ -143,116 +85,13 @@ function createSyntheticOverlayIpk(version = "0.1.0", store = false) {
     ]),
   );
 
-  const ipkBuf = buildAr([
+  const ipkBuf = buildArBuffer([
     { name: "debian-binary", data: "2.0\n" },
     { name: "control.tar.gz", data: controlTarGz },
     { name: "data.tar.gz", data: dataTarGz },
   ]);
   const sha256 = crypto.createHash("sha256").update(ipkBuf).digest("hex").toLowerCase();
   return { ipkBuf, sha256 };
-}
-
-function derLength(len) {
-  if (len < 0x80) {
-    return Buffer.from([len]);
-  }
-  const bytes = [];
-  let n = len;
-  while (n > 0) {
-    bytes.unshift(n & 0xff);
-    n = Math.floor(n / 256);
-  }
-  bytes.unshift(0x80 | bytes.length);
-  return Buffer.from(bytes);
-}
-
-function derTag(tag, content) {
-  const body = Buffer.isBuffer(content) ? content : Buffer.from(content);
-  return Buffer.concat([Buffer.from([tag]), derLength(body.length), body]);
-}
-
-function derSequence(items) {
-  return derTag(0x30, Buffer.concat(items));
-}
-
-function derSet(items) {
-  return derTag(0x31, Buffer.concat(items));
-}
-
-function derInteger(bufOrNum) {
-  let buf = Buffer.isBuffer(bufOrNum) ? bufOrNum : Buffer.from([bufOrNum]);
-  let start = 0;
-  while (start < buf.length - 1 && buf[start] === 0) {
-    start += 1;
-  }
-  let trimmed = buf.subarray(start);
-  if ((trimmed[0] & 0x80) !== 0) {
-    trimmed = Buffer.concat([Buffer.from([0x00]), trimmed]);
-  }
-  return derTag(0x02, trimmed);
-}
-
-function derOid(oidStr) {
-  const parts = oidStr.split(".").map((p) => Number.parseInt(p, 10));
-  const out = [parts[0] * 40 + parts[1]];
-  for (let i = 2; i < parts.length; i += 1) {
-    let arc = parts[i];
-    if (arc < 0x80) {
-      out.push(arc);
-    } else {
-      const stack = [arc & 0x7f];
-      arc = Math.floor(arc / 128);
-      while (arc > 0) {
-        stack.unshift((arc & 0x7f) | 0x80);
-        arc = Math.floor(arc / 128);
-      }
-      out.push(...stack);
-    }
-  }
-  return derTag(0x06, Buffer.from(out));
-}
-
-function generateSelfSignedCert() {
-  const { publicKey, privateKey } = crypto.generateKeyPairSync("ec", {
-    namedCurve: "prime256v1",
-  });
-  const spkiDer = publicKey.export({ type: "spki", format: "der" });
-  const keyPem = privateKey.export({ type: "pkcs8", format: "pem" });
-  const sigAlg = derSequence([derOid("1.2.840.10045.4.3.2")]);
-  const serial = derInteger(crypto.randomBytes(8));
-  const cnAttr = derSequence([derOid("2.5.4.3"), derTag(0x0c, Buffer.from("Herald Test TV", "utf8"))]);
-  const name = derSequence([derSet([cnAttr])]);
-  const now = new Date(Date.now() - 60_000);
-  const later = new Date(Date.now() + 86_400_000 * 30);
-  const utc = (d) => {
-    const p = (n) => String(n).padStart(2, "0");
-    return derTag(
-      0x17,
-      Buffer.from(
-        `${p(d.getUTCFullYear() % 100)}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}Z`,
-        "ascii",
-      ),
-    );
-  };
-  const tbs = derSequence([
-    derTag(0xa0, derInteger(2)),
-    serial,
-    sigAlg,
-    name,
-    derSequence([utc(now), utc(later)]),
-    name,
-    spkiDer,
-  ]);
-  const signature = crypto.sign("sha256", tbs, privateKey);
-  const certDer = derSequence([tbs, sigAlg, derTag(0x03, Buffer.concat([Buffer.from([0x00]), signature]))]);
-  const certPem = [
-    "-----BEGIN CERTIFICATE-----",
-    certDer.toString("base64").replace(/(.{64})/g, "$1\n"),
-    "-----END CERTIFICATE-----",
-    "",
-  ].join("\n");
-  const certSha256 = crypto.createHash("sha256").update(certDer).digest("hex").toLowerCase();
-  return { certPem, keyPem, certSha256 };
 }
 
 function listenServer(server, host = "127.0.0.1") {
@@ -3195,7 +3034,7 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
     const jsonCsrf = { "X-Herald-Wizard": "1", "Content-Type": "application/json" };
 
     const pollJobDone = async (jobId) => {
-      for (let i = 0; i < 60; i += 1) {
+      for (const end = Date.now() + 60_000; Date.now() < end;) {
         const jr = await httpRequestRaw(addr.port, { method: "GET", path: `/api/jobs/${encodeURIComponent(jobId)}` });
         assert.equal(jr.status, 200);
         if (jr.json.job.status === "done" || jr.json.job.status === "failed") {
@@ -3297,7 +3136,7 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
       });
       assert.equal(expStart.status, 202);
       // Wait for background job to finish WITHOUT polling /api/jobs/<id>.
-      for (let i = 0; i < 60; i += 1) {
+      for (const end = Date.now() + 60_000; Date.now() < end;) {
         const rec = server.jobs.get(expStart.json.jobId);
         if (rec && rec.status === "done") {
           break;

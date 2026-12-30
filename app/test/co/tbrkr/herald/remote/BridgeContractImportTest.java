@@ -9,8 +9,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Compiles from the add-on's package (co.tbrkr.herald.remote) and uses every shared symbol the
- * Herald Remote Keys add-on needs, so a symbol that is not public fails the build here.
+ * Compiles from the add-on's package (co.tbrkr.herald.remote) and uses the main shared symbols the
+ * Herald Remote Keys add-on needs, so one that is not public fails here; the add-on's own compile covers the rest.
  * PLAN-20261215-remote-keys-addon T01.
  */
 public final class BridgeContractImportTest {

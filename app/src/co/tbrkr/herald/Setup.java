@@ -12,18 +12,12 @@ final class Setup {
         return hasFireTvFeature || ("Amazon".equalsIgnoreCase(manufacturer) && model != null && model.startsWith("AFT"));
     }
 
-    static Target overlayTarget(boolean withPackage, boolean plain, boolean details) {
-        return overlayTarget(false, withPackage, plain, details);
-    }
-
     static Target overlayTarget(boolean fireTv, boolean withPackage, boolean plain, boolean details) {
         if (withPackage) return Target.PACKAGE_OVERLAY;
         if (plain) return Target.OVERLAY;
         if (fireTv) return Target.ADB;
         return details ? Target.APP_DETAILS : Target.ADB;
     }
-
-    static Target batteryTarget(boolean resolves) { return batteryTarget(false, resolves); }
 
     static Target batteryTarget(boolean fireTv, boolean resolves) { return !fireTv && resolves ? Target.BATTERY : Target.ADB; }
     static String trackingStatus(java.util.Map<String, Object> tv, boolean playback) {

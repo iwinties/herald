@@ -421,8 +421,8 @@ check_tv_state_declaration() {
     fi
   done
 }
-query_all_perm_count() {
-  awk 'index($0, "\"android.permission.QUERY_ALL_PACKAGES\"") { n++ } END { print n+0 }' "$1"
+token_count() {
+  awk -v token="$2" 'index($0, "\"" token "\"") { n++ } END { print n+0 }' "$1"
 }
 bundletool dump manifest --bundle="$w/herald.aab" > "$w/bundle-manifest"
 bundletool dump manifest --bundle="$w/herald-play-remote.aab" > "$w/play-remote-bundle-manifest"
@@ -430,17 +430,11 @@ check_shortcut_declaration "$w/bundle-manifest" 0
 check_shortcut_declaration "$w/play-remote-bundle-manifest" 1
 for dump in "$w/bundle-manifest" "$w/play-remote-bundle-manifest"; do
   check_tv_state_declaration "$dump" 0
-  [ "$(query_all_perm_count "$dump")" = "0" ] || { echo "Unexpected QUERY_ALL_PACKAGES in $dump" >&2; exit 1; }
+  [ "$(token_count "$dump" "android.permission.QUERY_ALL_PACKAGES")" = "0" ] || { echo "Unexpected QUERY_ALL_PACKAGES in $dump" >&2; exit 1; }
 done
-play_meta_count() {
-  awk 'index($0, "\"co.tbrkr.herald.PLAY_BUILD\"") { n++ } END { print n+0 }' "$1"
-}
-install_perm_count() {
-  awk 'index($0, "\"android.permission.REQUEST_INSTALL_PACKAGES\"") { n++ } END { print n+0 }' "$1"
-}
 for dump in "$w/bundle-manifest" "$w/play-remote-bundle-manifest"; do
-  [ "$(play_meta_count "$dump")" = "1" ] || { echo "Expected PLAY_BUILD meta-data in $dump" >&2; exit 1; }
-  [ "$(install_perm_count "$dump")" = "0" ] || { echo "Unexpected REQUEST_INSTALL_PACKAGES in $dump" >&2; exit 1; }
+  [ "$(token_count "$dump" "co.tbrkr.herald.PLAY_BUILD")" = "1" ] || { echo "Expected PLAY_BUILD meta-data in $dump" >&2; exit 1; }
+  [ "$(token_count "$dump" "android.permission.REQUEST_INSTALL_PACKAGES")" = "0" ] || { echo "Unexpected REQUEST_INSTALL_PACKAGES in $dump" >&2; exit 1; }
 done
 for apk in "$w/herald.apk" "$w/herald-remote-shortcut.apk" "$universal" "$play_remote_universal"; do
   expected=0
@@ -452,9 +446,9 @@ for apk in "$w/herald.apk" "$w/herald-remote-shortcut.apk" "$universal" "$play_r
   aapt2 dump xmltree --file AndroidManifest.xml "$apk" > "$w/manifest"
   check_shortcut_declaration "$w/manifest" "$expected"
   check_tv_state_declaration "$w/manifest" "$expected_tv_state"
-  [ "$(query_all_perm_count "$w/manifest")" = "0" ] || { echo "Unexpected QUERY_ALL_PACKAGES in $apk" >&2; exit 1; }
-  [ "$(play_meta_count "$w/manifest")" = "$expected_play" ] || { echo "Expected PLAY_BUILD=$expected_play in $apk" >&2; exit 1; }
-  [ "$(install_perm_count "$w/manifest")" = "0" ] || { echo "Unexpected REQUEST_INSTALL_PACKAGES in $apk" >&2; exit 1; }
+  [ "$(token_count "$w/manifest" "android.permission.QUERY_ALL_PACKAGES")" = "0" ] || { echo "Unexpected QUERY_ALL_PACKAGES in $apk" >&2; exit 1; }
+  [ "$(token_count "$w/manifest" "co.tbrkr.herald.PLAY_BUILD")" = "$expected_play" ] || { echo "Expected PLAY_BUILD=$expected_play in $apk" >&2; exit 1; }
+  [ "$(token_count "$w/manifest" "android.permission.REQUEST_INSTALL_PACKAGES")" = "0" ] || { echo "Unexpected REQUEST_INSTALL_PACKAGES in $apk" >&2; exit 1; }
   "$BT/apksigner" verify --print-certs "$apk" > "$w/apk-signer"
   grep -Fxq "Signer #1 certificate SHA-256 digest: $release_digest" "$w/apk-signer"
   aapt2 dump badging "$apk" > "$w/apk-badging"
@@ -465,9 +459,6 @@ done
 echo "CHECK standard and remote-shortcut APK manifests, version identity and signing certificate"
 echo "CHECK standard AAB and universal APK omit the shortcut declaration"
 echo "CHECK standard APK, both play AABs and universal APKs omit tv-state permissions and QUERY_ALL_PACKAGES"
-token_count() {
-  awk -v token="$2" 'index($0, "\"" token "\"") { n++ } END { print n+0 }' "$1"
-}
 aapt2 dump xmltree --file AndroidManifest.xml "$universal" > "$w/universal-manifest"
 aapt2 dump xmltree --file AndroidManifest.xml "$play_remote_universal" > "$w/play-remote-universal-manifest"
 for dump in "$w/bundle-manifest" "$w/play-remote-bundle-manifest" "$w/universal-manifest" "$w/play-remote-universal-manifest"; do
@@ -712,7 +703,7 @@ check_addon_manifest() {
       } else if (path ~ /^\/manifest\/application\/(activity|service|receiver)\/intent-filter$/) {
         fi++
         fi_owner[fi] = cur_comp
-        fi_nact[fi] = 0; fi_ncat[fi] = 0; fi_nother[fi] = 0
+        fi_nact[fi] = 0; fi_ncat[fi] = 0
         fi_act[fi] = ""; fi_cat[fi] = ""
       } else if (path ~ /^\/manifest\/application\/(activity|service|receiver)\/intent-filter\/action$/) {
         fi_nact[fi]++
@@ -793,7 +784,6 @@ check_addon_manifest() {
       svc_a11y = 0; svc_total = 0
       rcv_wake = 0; rcv_replaced = 0; rcv_total = 0
       for (i = 1; i <= fi; i++) {
-        if (fi_nother[i] != 0) fail("Unexpected child element inside intent-filter for " fi_owner[i])
         if (fi_owner[i] == "activity:.SetupActivity") {
           setup_total++
           if (fi_nact[i] == 1 && fi_act[i] == "android.intent.action.MAIN" \

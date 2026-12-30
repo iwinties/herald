@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.ConnectException;
 import java.net.InetAddress;
-import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
@@ -160,15 +159,7 @@ final class CameraDiscoveryTest {
 
     private Map<String, Object> probe(Object... doc) { return cameras.probe(fields(doc)); }
 
-    private static void fails(int status, String error, Runnable call) {
-        try { call.run(); }
-        catch (Api.Failure e) {
-            eq(error, e.getMessage(), "error");
-            eq(status, e.status, error);
-            return;
-        }
-        throw new AssertionError("expected " + status + " " + error);
-    }
+    private static void fails(int status, String error, Runnable call) { failure(call, status, error); }
 
     @SuppressWarnings("unchecked")
     private static List<Map<String, Object>> rows(Map<String, Object> reply, String list) { return (List<Map<String, Object>>) reply.get(list); }

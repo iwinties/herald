@@ -129,7 +129,6 @@ public final class Json {
         Map<String, Object> object(int depth) {
             if (depth > 16) throw fail("object too deep");
             Map<String, Object> m = new LinkedHashMap<String, Object>();
-            space();
             expect('{');
             space();
             if (peek() == '}') {

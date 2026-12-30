@@ -45,41 +45,38 @@ final class ChipBoard {
         this.file = file;
         this.clock = clock;
         if (file.isFile()) {
-            String json = null;
-            boolean readFailed = false;
+            String json;
             try {
                 json = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
             } catch (IOException e) {
                 discardedStored = true;
-                readFailed = true;
+                return;
             }
-            if (!readFailed) {
-                boolean[] remapped = new boolean[1];
-                Map<String, ChipSpec> loaded;
-                try {
-                    Map<String,Object> source = Json.parse(json);
-                    loaded = parse(source, true, remapped);
-                    if (source.containsKey("panel")) {
-                        try { panel = PanelState.restore(source.get("panel"), loaded); }
-                        catch (RuntimeException damaged) {
-                            discardedStored = true;
-                            loaded.keySet().removeIf(PanelState::scoped);
-                        }
+            boolean[] remapped = new boolean[1];
+            Map<String, ChipSpec> loaded;
+            try {
+                Map<String,Object> source = Json.parse(json);
+                loaded = parseStored(source, remapped);
+                if (source.containsKey("panel")) {
+                    try { panel = PanelState.restore(source.get("panel"), loaded); }
+                    catch (RuntimeException damaged) {
+                        discardedStored = true;
+                        loaded.keySet().removeIf(PanelState::scoped);
                     }
-                } catch (RuntimeException e) {
-                    discardedStored = true;
-                    backupCorrupt(file);
-                    loaded = new LinkedHashMap<>();
-                    remapped[0] = true;
                 }
-                chips = loaded;
-                if (remapped[0]) {
-                    try {
-                        save(chips);
-                    } catch (Api.Failure ignored) {
-                        // Preserve valid loaded chips in memory and leave the original file intact on
-                        // disk when migration persistence fails, so it retries on the next write/restart.
-                    }
+            } catch (RuntimeException e) {
+                discardedStored = true;
+                backupCorrupt(file);
+                loaded = new LinkedHashMap<>();
+                remapped[0] = true;
+            }
+            chips = loaded;
+            if (remapped[0]) {
+                try {
+                    save(chips);
+                } catch (Api.Failure ignored) {
+                    // Preserve valid loaded chips in memory and leave the original file intact on
+                    // disk when migration persistence fails, so it retries on the next write/restart.
                 }
             }
         }
@@ -108,8 +105,12 @@ final class ChipBoard {
         return result;
     }
 
-    private Map<String, ChipSpec> parse(Map<String, Object> doc, boolean stored) {
-        return parse(doc, stored, null);
+    private Map<String, ChipSpec> parse(Map<String, Object> doc) {
+        return parse(doc, false, null);
+    }
+
+    private Map<String, ChipSpec> parseStored(Map<String, Object> doc, boolean[] remapped) {
+        return parse(doc, true, remapped);
     }
 
     private Map<String, ChipSpec> parse(Map<String, Object> doc, boolean stored, boolean[] remapped) {
@@ -135,7 +136,7 @@ final class ChipBoard {
                     }
                     if (copy != null) {
                         row = copy;
-                        if (remapped != null) remapped[0] = true;
+                        remapped[0] = true;
                     }
                 } else {
                     row = applyExternalAlias(row);
@@ -149,7 +150,7 @@ final class ChipBoard {
             } catch (RuntimeException e) {
                 if (!stored) throw e;
                 discardedStored = true;
-                if (remapped != null) remapped[0] = true;
+                remapped[0] = true;
             }
         }
         return result;
@@ -210,7 +211,7 @@ final class ChipBoard {
             String owner = (String)panel.get("owner");
             next.values().removeIf(c -> quickControl(c) && owner.equals(c.quickOwner)
                     && (PanelState.owns(panel, c.id) || !meta.get("owner").equals("") && c.id.startsWith("qc_")));
-            Map<String,ChipSpec> added = parse(Json.fields("chips", rows), false);
+            Map<String,ChipSpec> added = parse(Json.fields("chips", rows));
             for (ChipSpec item : added.values()) {
                 if (next.containsKey(item.id)) throw PanelState.conflict();
                 item.quickOwner = (String)meta.get("owner");
@@ -347,7 +348,7 @@ final class ChipBoard {
 
     synchronized void replace(Map<String, Object> doc) {
         Map<String, ChipSpec> current = live();
-        Map<String, ChipSpec> next = parse(doc, false);
+        Map<String, ChipSpec> next = parse(doc);
         for (String id : next.keySet()) if (PanelState.scoped(id)) throw PanelState.conflict();
         for (ChipSpec prior : current.values()) if (PanelState.owns(panel, prior.id)) next.put(prior.id, prior);
         saveChecked(current, next);
@@ -388,7 +389,7 @@ final class ChipBoard {
     }
 
     private boolean pressAction(ChipSpec selected, String buttonId, boolean keep, EventLog events) {
-        if (selected == null || selected.button == null || chips.get(selected.id) != selected || !available(live()).contains(selected)
+        if (chips.get(selected.id) != selected || !available(live()).contains(selected)
                 || selected.expiresAt != 0 && selected.expiresAt <= clock.getAsLong() / 1000) return false;
         if (!keep && !delete(selected.id)) return false;
         Map<String,Object> fields = Json.fields("id", selected.id, "button", buttonId);

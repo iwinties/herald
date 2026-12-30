@@ -96,11 +96,6 @@ final class WebRtcPlayer {
             whepAuth = WebRtcSessions.basicAuth(split[1]);
             baseUrl = WebRtcSessions.originOf(targetUrl);
         }
-        if (perf != null && perf.attempt() != null) {
-            perf.attempt().engine("webview");
-            perf.attempt().surfacePath("WebView");
-            perf.attempt().transport(brokered != null ? "webrtc" : "whep");
-        }
         String html;
         try (InputStream in = context.getResources().openRawResource(R.raw.webrtc)) { html = read(in); }
         String call = "start(" + Json.stringify(brokered != null ? "webrtc" : "whep")
@@ -108,23 +103,9 @@ final class WebRtcPlayer {
                 + "," + Json.stringify(brokered == null ? new ArrayList<>() : brokered.getOrDefault("ice_servers", new ArrayList<>()))
                 + "," + Json.stringify(brokered == null ? "" : brokered.getOrDefault("data_channel", ""))
                 + "," + muted + "," + (perf != null && perf.wantsSamples()) + "," + Json.stringify(whepAuth) + ")";
-        WebView page = new WebView(context);
+        WebView page = playerPage(context);
         web = page;
-        WebSettings settings = page.getSettings();
-        settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(true);
-        settings.setAllowFileAccess(false);
-        settings.setAllowContentAccess(false);
-        settings.setMediaPlaybackRequiresUserGesture(false);
-        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-        page.setBackgroundColor(Color.BLACK);
         page.addJavascriptInterface(new Bridge(), "herald");
-        // WebView's default poster is a large gray play symbol, shown while a feed connects or after it stops.
-        page.setWebChromeClient(new android.webkit.WebChromeClient() {
-            @Override public android.graphics.Bitmap getDefaultVideoPoster() {
-                return android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888);
-            }
-        });
         page.setWebViewClient(new WebViewClient() {
             @Override public void onPageFinished(WebView v, String url) {
                 if (web == page) {
@@ -137,7 +118,7 @@ final class WebRtcPlayer {
                     Log.w("Herald", "webrtc " + spec.id + " WebView renderer died");
                     if (!released && state.owns(generation)) {
                         if (perf != null) perf.stage("failure");
-                        state.failed(generation, PlaybackFailure.web("renderer died", whepUrl));
+                        state.failed(generation, PlaybackFailure.web("renderer died"));
                     }
                 }
                 return true;
@@ -145,6 +126,36 @@ final class WebRtcPlayer {
         });
         surface.attach(page);
         page.loadDataWithBaseURL(baseUrl, html, "text/html", "utf-8", null);
+    }
+
+    /** A black WebView with the settings the single player and the shared wall need. */
+    static WebView playerPage(Context context) {
+        WebView page = new WebView(context);
+        WebSettings settings = page.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        page.setBackgroundColor(Color.BLACK);
+        // WebView's default poster is a large gray play symbol, shown while a feed connects or after it stops.
+        page.setWebChromeClient(new android.webkit.WebChromeClient() {
+            @Override public android.graphics.Bitmap getDefaultVideoPoster() {
+                return android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888);
+            }
+        });
+        return page;
+    }
+
+    /** The page's JPEG data URL as a bitmap, or null when it is too large or unreadable. */
+    static android.graphics.Bitmap decodeStill(String dataUrl) {
+        String prefix = "data:image/jpeg;base64,";
+        if (dataUrl == null || !dataUrl.startsWith(prefix) || dataUrl.length() > 512 * 1024) return null;
+        byte[] bytes;
+        try { bytes = android.util.Base64.decode(dataUrl.substring(prefix.length()), android.util.Base64.DEFAULT); }
+        catch (IllegalArgumentException malformed) { return null; }
+        return android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
     }
 
     void release() {
@@ -230,8 +241,7 @@ final class WebRtcPlayer {
             Log.w("Herald", "webrtc " + spec.id + " failed: " + reason);
             main.post(() -> { if (!released && state.owns(generation)) {
                 if (perf != null) perf.stage("failure");
-                Object whep = spec.video.get("whep");
-                state.failed(generation, PlaybackFailure.web(reason, whep instanceof String ? (String) whep : null));
+                state.failed(generation, PlaybackFailure.web(reason));
             } });
         }
         @JavascriptInterface public void offer(String sdp) {
@@ -268,12 +278,7 @@ final class WebRtcPlayer {
             main.post(() -> { if (state.owns(generation)) surface.frames(count); });
         }
         @JavascriptInterface public void still(String dataUrl) {
-            String prefix = "data:image/jpeg;base64,";
-            if (dataUrl == null || !dataUrl.startsWith(prefix) || dataUrl.length() > 512 * 1024) return;
-            byte[] bytes;
-            try { bytes = android.util.Base64.decode(dataUrl.substring(prefix.length()), android.util.Base64.DEFAULT); }
-            catch (IllegalArgumentException malformed) { return; }
-            android.graphics.Bitmap frame = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+            android.graphics.Bitmap frame = decodeStill(dataUrl);
             if (frame != null) main.post(() -> { if (state.owns(generation)) surface.still(frame); });
         }
         @JavascriptInterface public void size(int width, int height) {

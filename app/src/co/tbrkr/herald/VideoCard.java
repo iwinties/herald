@@ -71,13 +71,12 @@ final class VideoCard implements MediaState.Output {
     static final long STALL_BEFORE_READY_MS = 10500, STALL_AFTER_READY_MS = 3000;
     private static final int COMPACT_MAX_WIDTH = 1280, COMPACT_MAX_HEIGHT = 720, COMPACT_MAX_BITRATE = 4_000_000;
 
-    private static List<MediaCodecInfo> selectSoftware(String mime, List<MediaCodecInfo> all,
-            boolean secure, boolean tunneling) {
+    private static List<MediaCodecInfo> selectSoftware(String mime, List<MediaCodecInfo> all) {
         List<MediaCodecInfo> soft = new ArrayList<>();
         for (MediaCodecInfo info : all) {
             if (MediaState.softwareDecoder(info.name, info.softwareOnly)) soft.add(info);
         }
-        if (!soft.isEmpty() || secure || tunneling) return soft;
+        if (!soft.isEmpty()) return soft;
         // Synthesize standard AOSP software codecs when a TV's media_codecs.xml omits them (PiPup #97/#100).
         for (String name : MediaState.fallbackSoftwareCodecNames(mime)) {
             soft.add(MediaCodecInfo.newInstance(name, mime, mime, null, false, true, false, false, false));
@@ -90,7 +89,7 @@ final class VideoCard implements MediaState.Output {
         List<MediaCodecInfo> all = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling);
         if (!MimeTypes.isVideo(mime)) return all;
         if (secure || tunneling) return Collections.emptyList();
-        List<MediaCodecInfo> soft = selectSoftware(mime, all, false, false);
+        List<MediaCodecInfo> soft = selectSoftware(mime, all);
         return soft.isEmpty() ? all : soft;
     };
 
@@ -119,14 +118,6 @@ final class VideoCard implements MediaState.Output {
         mutedFallback = false;
         softwareRetryPending = false;
         mutedRetryPending = false;
-    }
-
-    static ExoPlayer create(android.content.Context context, CardSpec spec, boolean muted) {
-        return create(context, spec, muted, false, true);
-    }
-
-    static ExoPlayer create(android.content.Context context, CardSpec spec, boolean muted, boolean software) {
-        return create(context, spec, muted, software, true);
     }
 
     static ExoPlayer create(android.content.Context context, CardSpec spec, boolean muted,
@@ -235,13 +226,10 @@ final class VideoCard implements MediaState.Output {
         start(taken == null ? null : taken.player);
     }
 
-    void start(ExoPlayer prepared) {
+    private void start(ExoPlayer prepared) {
         if (prepared == null) {
             fromWarm = false;
             warmReady = false;
-        } else if (!fromWarm) {
-            fromWarm = true;
-            warmReady = prepared.getPlaybackState() == Player.STATE_READY;
         }
         CardSpec spec = view.spec;
         long generation = state.generation;
@@ -444,7 +432,7 @@ final class VideoCard implements MediaState.Output {
             player.addListener(listener);
             frameCounter = (presentationTimeUs, releaseTimeNs, format, mediaFormat) -> frames.incrementAndGet();
             player.setVideoFrameMetadataListener(frameCounter);
-            if (curPerf != null && curPerf.wantsSamples()) perfPoll = VideoCard.sampleDecoder(player, frames, main, curPerf);
+            if (curPerf != null && curPerf.wantsSamples()) perfPoll = new DecoderSample(player, frames, main, curPerf);
             audioListener = new AnalyticsListener() {
                 @Override public void onAudioPositionAdvancing(EventTime time, long startMs) {
                     if (audioListener == this) state.audioAdvancing(generation);
@@ -493,11 +481,6 @@ final class VideoCard implements MediaState.Output {
     }
 
     /** Media3 counters measure decoder output and frame releases, not display presentation. */
-    static DecoderSample sampleDecoder(ExoPlayer player, java.util.concurrent.atomic.AtomicLong releases,
-            Handler handler, CameraPerf perf) {
-        return new DecoderSample(player, releases, handler, perf);
-    }
-
     static final class DecoderSample implements Runnable, AnalyticsListener {
         final ExoPlayer player;
         final java.util.concurrent.atomic.AtomicLong releases;
@@ -577,15 +560,13 @@ final class VideoCard implements MediaState.Output {
             perfPoll = null;
         }
         ExoPlayer saved = player;
-        if (saved != null) {
-            saved.removeListener(listener);
-            saved.removeAnalyticsListener(audioListener);
-            if (frameCounter != null) saved.clearVideoFrameMetadataListener(frameCounter);
-            frameCounter = null;
-            audio(saved,true);
-            saved.clearVideoTextureView(view.videoTexture);
-            player = null;
-        }
+        saved.removeListener(listener);
+        saved.removeAnalyticsListener(audioListener);
+        if (frameCounter != null) saved.clearVideoFrameMetadataListener(frameCounter);
+        frameCounter = null;
+        audio(saved,true);
+        saved.clearVideoTextureView(view.videoTexture);
+        player = null;
         close();
         return saved;
     }
@@ -641,18 +622,7 @@ final class VideoCard implements MediaState.Output {
     }
 
     @Override public void diagOutcome(String outcome, String failure, String fallback) {
-        CameraPerf cur = perf;
-        if (cur == null || cur.attempt() == null) return;
-        String resolved = outcome;
-        String resolvedFailure = failure;
-        if ("failed_before_frame".equals(outcome) && cur.hasStage("timeout")) {
-            resolved = "timeout";
-            if (resolvedFailure == null) resolvedFailure = "no_picture";
-        } else if ("failed_after_frame".equals(outcome) && cur.hasStage("stall_end")) {
-            resolved = "stall";
-            if (resolvedFailure == null) resolvedFailure = "timeout";
-        }
-        cur.attempt().complete(resolved, resolvedFailure);
+        if (perf != null) perf.outcome(outcome, failure);
     }
 
     @Override public void releasePlayer() {

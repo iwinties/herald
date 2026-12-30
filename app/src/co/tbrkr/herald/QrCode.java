@@ -231,46 +231,33 @@ final class QrCode {
         }
     }
 
+    private int linePenalty(int line, boolean vertical, int[] runHistory) {
+        int score = 0, run = 0;
+        boolean runColor = false;
+        Arrays.fill(runHistory, 0);
+        for (int i = 0; i < size; i++) {
+            boolean color = vertical ? modules[i][line] : modules[line][i];
+            if (color == runColor) {
+                run++;
+                if (run == 5) score += 3;
+                else if (run > 5) score += 1;
+            } else {
+                finderPenaltyAddHistory(run, runHistory);
+                if (!runColor) score += finderPenaltyCountPatterns(runHistory) * 40;
+                runColor = color;
+                run = 1;
+            }
+        }
+        return score + finderPenaltyTerminateAndCount(runColor, run, runHistory) * 40;
+    }
+
     private int penaltyScore() {
         int score = 0;
         int[] runHistory = new int[7];
-        // Rules 1 & 3 horizontally: runs of 5+ same-color modules + finder-like 1:1:3:1:1 patterns.
-        for (int y = 0; y < size; y++) {
-            boolean runColor = false;
-            int runX = 0;
-            Arrays.fill(runHistory, 0);
-            for (int x = 0; x < size; x++) {
-                if (modules[y][x] == runColor) {
-                    runX++;
-                    if (runX == 5) score += 3;
-                    else if (runX > 5) score += 1;
-                } else {
-                    finderPenaltyAddHistory(runX, runHistory);
-                    if (!runColor) score += finderPenaltyCountPatterns(runHistory) * 40;
-                    runColor = modules[y][x];
-                    runX = 1;
-                }
-            }
-            score += finderPenaltyTerminateAndCount(runColor, runX, runHistory) * 40;
-        }
-        // Rules 1 & 3 vertically.
-        for (int x = 0; x < size; x++) {
-            boolean runColor = false;
-            int runY = 0;
-            Arrays.fill(runHistory, 0);
-            for (int y = 0; y < size; y++) {
-                if (modules[y][x] == runColor) {
-                    runY++;
-                    if (runY == 5) score += 3;
-                    else if (runY > 5) score += 1;
-                } else {
-                    finderPenaltyAddHistory(runY, runHistory);
-                    if (!runColor) score += finderPenaltyCountPatterns(runHistory) * 40;
-                    runColor = modules[y][x];
-                    runY = 1;
-                }
-            }
-            score += finderPenaltyTerminateAndCount(runColor, runY, runHistory) * 40;
+        // Rules 1 & 3 on rows and columns: runs of 5+ same-color modules + finder-like 1:1:3:1:1 patterns.
+        for (int line = 0; line < size; line++) {
+            score += linePenalty(line, false, runHistory);
+            score += linePenalty(line, true, runHistory);
         }
         // Rule 2: 2x2 solid blocks
         for (int y = 0; y < size - 1; y++) {

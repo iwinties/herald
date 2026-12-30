@@ -39,7 +39,7 @@ final class Style {
             "text_align", "start", "progress_bar", "none"));
     static final Map<String, Object> CHIP_STYLE_DEFAULTS = Collections.unmodifiableMap(Json.fields(
             "chip_size", "medium", "chip_padding", "normal", "chip_gap", "normal"));
-    static final String MOTIF_CHOICES = "none fanfare porcelain index canopy whisper stereo odeon koi departures aperture bonbon extra_life cutout louver form_club thread sidecar proof lowlight bookmark selvedge mist terrazzo reserve cove sprint cobalt halftone fringe satsuma";
+    static final String MOTIF_CHOICES = "none fanfare porcelain index canopy whisper stereo odeon koi departures aperture bonbon extra_life cutout louver form_club thread sidecar proof lowlight bookmark selvedge mist terrazzo reserve cove sprint cobalt halftone fringe satsuma monument matcha signal_box postcard deep_sea lilac_press speedway rosewater nocturne ink_wash";
     static final Map<String, Object> MOTIF_DEFAULTS = Collections.unmodifiableMap(Json.fields(
             "motif", "none", "motif_color", "auto", "motif_secondary_color", "auto",
             "motif_surface_color", "auto", "motif_motion", "auto", "motif_navigation", "default"));
@@ -253,8 +253,7 @@ final class Style {
         Settings.rejectUnknown(patch, fields, path);
         for (String[] pair : PAIRED) {
             Object colour = patch.get(pair[0]);
-            if (!(colour instanceof String) || ((String) colour).length() != 9
-                    || !fields.containsKey(pair[0]) || !fields.containsKey(pair[1])) continue;
+            if (!(colour instanceof String) || ((String) colour).length() != 9) continue;
             String hex = (String) colour;
             result.put(pair[0], "#" + hex.substring(3));
             result.put(pair[1], opacityOfAlpha(alpha(hex), Integer.parseInt(pair[2])));

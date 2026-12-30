@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.content.ComponentName;
 import android.content.Intent;
-import android.content.pm.PackageManager;
 import android.widget.FrameLayout;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -347,7 +346,7 @@ public final class SettingsActivity extends Activity {
                     + left + "," + top + "," + right + "," + bottom);
             return insets;
         });
-        LinearLayout sections = column(frame, R.id.herald_rail, 25);
+        LinearLayout sections = railColumn(frame);
         View railDivider = new View(this);
         railDivider.setBackgroundColor(0xff1f2a38);
         frame.addView(railDivider, new LinearLayout.LayoutParams(Math.max(1, sh(.0015f)), -1));
@@ -594,17 +593,8 @@ public final class SettingsActivity extends Activity {
                 if (!fromPurchaseFlow && !restore && (ent.isPro() || ent.isDeactivated())) {
                     return;
                 }
-                PlayStore.Owned target = null;
-                boolean hasPending = false;
-                for (PlayStore.Owned o : owned) {
-                    if (o == null) continue;
-                    if (!o.pending) {
-                        target = o;
-                        break;
-                    }
-                    hasPending = true;
-                }
-                if (target != null) {
+                PlayStore.Owned target = PlayActivation.pick(owned);
+                if (target != null && !target.pending) {
                     playStatus = getString(R.string.pro_activating);
                     if (isHeraldProSection()) render(rows.indexOfChild(rows.getFocusedChild()));
                     playActivating = true;
@@ -617,7 +607,7 @@ public final class SettingsActivity extends Activity {
                         }
                         if (isHeraldProSection()) render(0);
                     });
-                } else if (hasPending) {
+                } else if (target != null) {
                     playStatus = PlayVerify.message(PlayVerify.Outcome.PENDING);
                     if (isHeraldProSection()) render(rows.indexOfChild(rows.getFocusedChild()));
                 }
@@ -746,12 +736,12 @@ public final class SettingsActivity extends Activity {
     private int sh(float fraction) {
         return Math.round(getResources().getDisplayMetrics().heightPixels * fraction);
     }
-    private LinearLayout column(LinearLayout frame, int id, int weight) {
+    private LinearLayout railColumn(LinearLayout frame) {
         ScrollView scroll = new ScrollView(this);
-        scroll.setId(id);
+        scroll.setId(R.id.herald_rail);
         scroll.setFocusable(false);
-        if (id == R.id.herald_rail) scroll.setBackgroundColor(0xff141c26);
-        frame.addView(scroll, new LinearLayout.LayoutParams(0, -1, weight));
+        scroll.setBackgroundColor(0xff141c26);
+        frame.addView(scroll, new LinearLayout.LayoutParams(0, -1, 25));
         LinearLayout column = new LinearLayout(this);
         column.setPadding(sh(.022f), sh(.034f), sh(.020f), sh(.028f));
         column.setClipToPadding(false);
@@ -1217,14 +1207,8 @@ public final class SettingsActivity extends Activity {
         LinearLayout card = dialogCard(getString(R.string.view_title), false, body);
         Dialog dialog = createFramelessDialog(card);
         MenuSample examples = new MenuSample(dialog, owner, body, 0, 1);
-        class Menu implements Runnable {
-            String drawn;
-            void choose(String key, int delta) {
-                if (menuSample == examples) closeDemo();
-                if (service != owner || !editor.press(key, delta)) { dialog.dismiss(); return; }
-                draw(drawn.equals(editor.page()) ? key : null);
-            }
-            void draw(String focus) {
+        new EditorMenu(dialog, owner, list, status, examples) {
+            @Override void draw(String focus) {
                 list.removeAllViews();
                 List<ViewingEditor.Row> entries = editor.rows();
                 drawn = editor.page();
@@ -1246,36 +1230,75 @@ public final class SettingsActivity extends Activity {
                 }
                 if (target != null) target.requestFocus();
             }
-            @Override public void run() {
-                if (!dialog.isShowing()) return;
-                if (service != owner || isFinishing() || isDestroyed()) { dialog.dismiss(); return; }
-                List<ViewingEditor.Row> entries = editor.rows();
-                boolean stale = !editor.page().equals(drawn) || entries.size() != list.getChildCount();
-                for (int i = 0; !stale && i < entries.size(); i++) {
-                    ViewingEditor.Row row = entries.get(i);
-                    stale = !(row.label + "    ·    " + row.value).contentEquals(((Button)list.getChildAt(i)).getText());
-                }
-                if (stale) draw(null);
-                else {
-                    status.setText(editor.status());
-                    examples.refresh(editor.page());
-                }
-                main.postDelayed(this, 1000);
+            @Override boolean press(String key, int delta) { return editor.press(key, delta); }
+            @Override String page() { return editor.page(); }
+            @Override String statusText() { return editor.status(); }
+            @Override List<String> lines() {
+                List<String> out = new ArrayList<>();
+                for (ViewingEditor.Row row : editor.rows()) out.add(row.label + "    ·    " + row.value);
+                return out;
             }
+        }.open();
+    }
+
+    /** A TV editor's dialog: a pressed row, Back, the one-second refresh and closing. */
+    private abstract class EditorMenu implements Runnable {
+        private final Dialog dialog;
+        private final HeraldService owner;
+        private final LinearLayout list;
+        private final TextView status;
+        private final MenuSample examples;
+        String drawn;
+
+        EditorMenu(Dialog dialog, HeraldService owner, LinearLayout list, TextView status, MenuSample examples) {
+            this.dialog = dialog;
+            this.owner = owner;
+            this.list = list;
+            this.status = status;
+            this.examples = examples;
         }
-        Menu menu = new Menu();
-        dialog.setOnKeyListener((d, code, event) -> {
-            if (code != KeyEvent.KEYCODE_BACK) return false;
-            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) menu.choose("back", 1);
-            return true;
-        });
-        dialog.setOnDismissListener(d -> {
-            main.removeCallbacks(menu);
+
+        abstract boolean press(String key, int delta);
+        abstract String page();
+        abstract String statusText();
+        abstract List<String> lines();
+        abstract void draw(String focus);
+
+        void choose(String key, int delta) {
             if (menuSample == examples) closeDemo();
-        });
-        presentFramelessDialog(dialog, Math.round(getResources().getDisplayMetrics().widthPixels * .58f), null);
-        menu.draw(null);
-        main.postDelayed(menu, 1000);
+            if (service != owner || !press(key, delta)) { dialog.dismiss(); return; }
+            draw(page().equals(drawn) ? key : null);
+        }
+
+        @Override public void run() {
+            if (!dialog.isShowing()) return;
+            if (service != owner || isFinishing() || isDestroyed()) { dialog.dismiss(); return; }
+            List<String> lines = lines();
+            boolean stale = !page().equals(drawn) || lines.size() != list.getChildCount();
+            for (int i = 0; !stale && i < lines.size(); i++)
+                stale = !lines.get(i).contentEquals(((Button) list.getChildAt(i)).getText());
+            if (stale) draw(null);
+            else {
+                status.setText(statusText());
+                examples.refresh(page());
+            }
+            main.postDelayed(this, 1000);
+        }
+
+        void open() {
+            dialog.setOnKeyListener((d, code, event) -> {
+                if (code != KeyEvent.KEYCODE_BACK) return false;
+                if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) choose("back", 1);
+                return true;
+            });
+            dialog.setOnDismissListener(d -> {
+                main.removeCallbacks(this);
+                if (menuSample == examples) closeDemo();
+            });
+            presentFramelessDialog(dialog, Math.round(getResources().getDisplayMetrics().widthPixels * .58f), null);
+            draw(null);
+            main.postDelayed(this, 1000);
+        }
     }
 
     private void cameraTours() {
@@ -1295,14 +1318,8 @@ public final class SettingsActivity extends Activity {
         LinearLayout card = dialogCard("Camera tours", false, body);
         Dialog dialog = createFramelessDialog(card);
         MenuSample examples = new MenuSample(dialog, owner, body, 2);
-        class Menu implements Runnable {
-            String drawn;
-            void choose(String key, int delta) {
-                if (menuSample == examples) closeDemo();
-                if (service != owner || !editor.press(key, delta)) { dialog.dismiss(); return; }
-                draw(drawn != null && drawn.equals(editor.page()) ? key : null);
-            }
-            void draw(String focus) {
+        new EditorMenu(dialog, owner, list, status, examples) {
+            @Override void draw(String focus) {
                 list.removeAllViews();
                 List<TourEditor.Row> entries = editor.rows();
                 drawn = editor.page();
@@ -1331,36 +1348,15 @@ public final class SettingsActivity extends Activity {
                 }
                 if (target != null) target.requestFocus();
             }
-            @Override public void run() {
-                if (!dialog.isShowing()) return;
-                if (service != owner || isFinishing() || isDestroyed()) { dialog.dismiss(); return; }
-                List<TourEditor.Row> entries = editor.rows();
-                boolean stale = !editor.page().equals(drawn) || entries.size() != list.getChildCount();
-                for (int i = 0; !stale && i < entries.size(); i++) {
-                    TourEditor.Row row = entries.get(i);
-                    stale = !(row.label + "    ·    " + row.value).contentEquals(((Button) list.getChildAt(i)).getText());
-                }
-                if (stale) draw(null);
-                else {
-                    status.setText(editor.status());
-                    examples.refresh(editor.page());
-                }
-                main.postDelayed(this, 1000);
+            @Override boolean press(String key, int delta) { return editor.press(key, delta); }
+            @Override String page() { return editor.page(); }
+            @Override String statusText() { return editor.status(); }
+            @Override List<String> lines() {
+                List<String> out = new ArrayList<>();
+                for (TourEditor.Row row : editor.rows()) out.add(row.label + "    ·    " + row.value);
+                return out;
             }
-        }
-        Menu menu = new Menu();
-        dialog.setOnKeyListener((d, code, event) -> {
-            if (code != KeyEvent.KEYCODE_BACK) return false;
-            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) menu.choose("back", 1);
-            return true;
-        });
-        dialog.setOnDismissListener(d -> {
-            main.removeCallbacks(menu);
-            if (menuSample == examples) closeDemo();
-        });
-        presentFramelessDialog(dialog, Math.round(getResources().getDisplayMetrics().widthPixels * .58f), null);
-        menu.draw(null);
-        main.postDelayed(menu, 1000);
+        }.open();
     }
 
     private void showStyledListDialog(String title, String[] labels, boolean[] proFlags, int selectedIndex,
@@ -1384,19 +1380,20 @@ public final class SettingsActivity extends Activity {
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             boolean isSel = i == selectedIndex;
+            boolean pro = proFlags != null && i < proFlags.length && proFlags[i];
             TextView tv = new TextView(this);
             styleText(tv);
             tv.setText(labels[i]);
             tv.setTextColor(isSel ? 0xff7fd0fa : TEXT);
             if (isSel) tv.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             row.addView(tv, new LinearLayout.LayoutParams(0, -2, 1f));
-            if (proFlags != null && idx < proFlags.length && proFlags[idx]) {
+            if (pro) {
                 row.addView(proBadge(true), new LinearLayout.LayoutParams(-2, -2));
             } else if (isSel) {
                 View chk = IconViews.make(this, "mdi:check", sh(.022f), BLUE, null);
                 if (chk != null) row.addView(chk, new LinearLayout.LayoutParams(sh(.024f), sh(.024f)));
             }
-            row.setContentDescription(labels[i] + (proFlags != null && idx < proFlags.length && proFlags[idx] ? ", Pro" : ""));
+            row.setContentDescription(labels[i] + (pro ? ", Pro" : ""));
             row.setOnClickListener(v -> {
                 if (holder[0] != null) holder[0].dismiss();
                 act(() -> onPick.accept(idx));
@@ -1592,12 +1589,10 @@ public final class SettingsActivity extends Activity {
             boolean sel = i == section;
             tabs.get(i).setSelected(sel);
             tabs.get(i).setFocusedByDefault(sel);
-            if (i < tabIndicators.size()) tabIndicators.get(i).setVisibility(sel ? View.VISIBLE : View.INVISIBLE);
-            if (i < tabLabels.size()) {
-                boolean isProTab = "Herald Pro".equals(SettingsModel.SECTIONS.get(i));
-                tabLabels.get(i).setTypeface(Typeface.DEFAULT, sel ? Typeface.BOLD : Typeface.NORMAL);
-                tabLabels.get(i).setTextColor(isProTab ? GOLD_TEXT : (sel ? 0xffffffff : TEXT));
-            }
+            tabIndicators.get(i).setVisibility(sel ? View.VISIBLE : View.INVISIBLE);
+            boolean isProTab = "Herald Pro".equals(SettingsModel.SECTIONS.get(i));
+            tabLabels.get(i).setTypeface(Typeface.DEFAULT, sel ? Typeface.BOLD : Typeface.NORMAL);
+            tabLabels.get(i).setTextColor(isProTab ? GOLD_TEXT : (sel ? 0xffffffff : TEXT));
         }
     }
 
@@ -1820,9 +1815,7 @@ public final class SettingsActivity extends Activity {
                         : Settings.object(settings.get(name.toLowerCase(Locale.ROOT)), name);
                 boolean on = Boolean.TRUE.equals(config.get("enabled"));
                 LinearLayout link = valueRow(name, on ? "On" : "Off", SettingsModel.help(name));
-                View current = link.getChildAt(link.getChildCount() - 1);
-                link.removeView(current);
-                link.addView(statusPill(on ? "On" : "Off", on ? GREEN : MUTED, on ? GREEN_BG : 0x18ffffff, on ? 0x5566bb6a : 0));
+                replaceValue(link, statusPill(on ? "On" : "Off", on ? GREEN : MUTED, on ? GREEN_BG : 0x18ffffff, on ? 0x5566bb6a : 0));
                 TextView chev = heading(link, "  ›", .026f, SUBTLE, false);
                 chev.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
                 bindLeftToRail(link);
@@ -1982,8 +1975,7 @@ public final class SettingsActivity extends Activity {
         if (end < entries.size()) {
             pendingLookBatch = () -> {
                 pendingLookBatch = null;
-                if (gen == lookGridGen && !isFinishing())
-                    appendLookBatch(settings, entries, end, isPro, gap, gen);
+                appendLookBatch(settings, entries, end, isPro, gap, gen);
             };
             main.post(pendingLookBatch);
             return;
@@ -2253,6 +2245,19 @@ public final class SettingsActivity extends Activity {
                 which -> motionPreview(settings,look,category,which == 1)));
     }
 
+    /** The dialog width and screen-shaped scene height for a preview at most {@code maxSceneH} high. */
+    private int[] previewSize(int maxSceneH) {
+        android.util.DisplayMetrics screen = getResources().getDisplayMetrics();
+        int pad = sh(.032f);
+        int width = Math.round(screen.widthPixels * .62f);
+        int sceneH = Math.round((float) Math.max(1, width - pad * 2) * screen.heightPixels / Math.max(1, screen.widthPixels));
+        if (sceneH > maxSceneH) {
+            sceneH = maxSceneH;
+            width = Math.round((float) sceneH * screen.widthPixels / Math.max(1, screen.heightPixels)) + pad * 2;
+        }
+        return new int[]{width, sceneH};
+    }
+
     private void motionPreview(Settings settings, Look look, String category, boolean resize) {
         Map<String,Object> sample = Json.fields("category", category == null ? "general" : category,
                 "title","Community bulletin","message","The planetarium opens at seven. Join the winter sky tour, "
@@ -2264,17 +2269,8 @@ public final class SettingsActivity extends Activity {
             sample.put("buttons",java.util.Collections.singletonList(Json.fields("id","expand","label","Expand","action","expand")));
         }
         LookPreview scene = new LookPreview(this,new CardSpec(sample,settings),false);
-        android.util.DisplayMetrics screen = getResources().getDisplayMetrics();
-        int pad = sh(.032f);
-        int width = Math.round(screen.widthPixels * .62f);
-        int sceneW = Math.max(1, width - pad * 2);
-        int maxSceneH = sh(.58f);
-        int sceneH = Math.round((float) sceneW * screen.heightPixels / Math.max(1, screen.widthPixels));
-        if (sceneH > maxSceneH) {
-            sceneH = maxSceneH;
-            sceneW = Math.round((float) sceneH * screen.widthPixels / Math.max(1, screen.heightPixels));
-            width = sceneW + pad * 2;
-        }
+        int[] size = previewSize(sh(.58f));
+        int width = size[0], sceneH = size[1];
         scene.setLayoutParams(new LinearLayout.LayoutParams(-1, sceneH));
 
         LinearLayout card = dialogCard("Preview motion", false, scene);
@@ -2416,11 +2412,8 @@ public final class SettingsActivity extends Activity {
         Dialog dialog = createFramelessDialog(card);
         holder[0] = dialog;
         int width = Math.round(getResources().getDisplayMetrics().widthPixels * .46f);
-        presentFramelessDialog(dialog, width, firstPicker != null ? firstPicker : saveBtn);
-        if (firstPicker != null) {
-            final View target = firstPicker;
-            target.post(target::requestFocus);
-        }
+        presentFramelessDialog(dialog, width, firstPicker);
+        firstPicker.post(firstPicker::requestFocus);
         preview.run();
     }
 
@@ -2452,7 +2445,6 @@ public final class SettingsActivity extends Activity {
                 boolean announce = Boolean.TRUE.equals(item.get("announce"));
                 Map<String,Object> eff = Settings.object(item.get("effective"), "effective");
                 LinearLayout row = valueRow(rowTitle, lookLabel, null);
-                // Add accent dot on the left of the category row
                 Object accentRaw = eff.get("accent");
                 int accentColor = BLUE;
                 if (accentRaw instanceof String && Style.validColor(accentRaw)) {
@@ -2692,8 +2684,7 @@ public final class SettingsActivity extends Activity {
         int index = rows.getChildCount();
         LinearLayout row = valueRow(getString(R.string.ancs_label), getString(on ? R.string.on : R.string.off),
                 getString(R.string.ancs_info));
-        row.removeView(row.getChildAt(row.getChildCount() - 1));
-        row.addView(toggleSwitch(on));
+        replaceValue(row, toggleSwitch(on));
         bindLeftToRail(row);
         row.setOnClickListener(v -> act(() -> {
             if (!on && !permitted) requestPermissions(AncsBridge.permissions(), ANCS_PERMISSIONS);
@@ -2946,9 +2937,7 @@ public final class SettingsActivity extends Activity {
 
         String testStatus = getString(overlay ? R.string.ready : R.string.need_overlay);
         LinearLayout testRow = valueRow(getString(R.string.test_step), testStatus, null);
-        View oldTestVal = testRow.getChildAt(testRow.getChildCount() - 1);
-        testRow.removeView(oldTestVal);
-        testRow.addView(statusPill(testStatus, overlay ? 0xff7fd0fa : AMBER,
+        replaceValue(testRow, statusPill(testStatus, overlay ? 0xff7fd0fa : AMBER,
                 overlay ? 0x243ba3e0 : AMBER_BG, overlay ? 0x553ba3e0 : 0x55ffb74d));
         bindLeftToRail(testRow);
         testRow.setOnClickListener(v -> act(() -> {
@@ -3056,9 +3045,7 @@ public final class SettingsActivity extends Activity {
         String status = getString(batteryRow ? (granted ? R.string.exempt : R.string.not_exempt)
                 : (granted ? R.string.allowed : R.string.missing));
         LinearLayout row = valueRow(label, status, null);
-        View oldVal = row.getChildAt(row.getChildCount() - 1);
-        row.removeView(oldVal);
-        row.addView(statusPill(status, granted ? GREEN : AMBER, granted ? GREEN_BG : AMBER_BG,
+        replaceValue(row, statusPill(status, granted ? GREEN : AMBER, granted ? GREEN_BG : AMBER_BG,
                 granted ? 0x5566bb6a : 0x55ffb74d));
         bindLeftToRail(row);
         row.setOnClickListener(v -> {
@@ -3076,8 +3063,7 @@ public final class SettingsActivity extends Activity {
         });
     }
 
-    /** Opens an app's page in the Google Play app. Needs no permission and no package query. */
-    /** {@code noStore}: what to say when Google Play cannot be opened. It names the app to search for. */
+    /** Opens an app's page in Google Play, without a permission or package query; {@code noStore} is shown when Play cannot open. */
     private void openPlayListing(String packageName, int noStore) {
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + packageName))
@@ -3454,9 +3440,11 @@ public final class SettingsActivity extends Activity {
             }
             throw failure;
         }
+        if (herald == null || service != herald) throw new Api.Failure(503, "Start receiving to set up remote keys.");
         int code = ((Number) learned.get("key_code")).intValue();
         String device = (String) learned.get("device");
-        List<RemoteKeys.Mapping> keys = herald.storedRemoteKeys();
+        ShortcutSwap.Edit seen = new ShortcutSwap.Edit(herald::remoteKeySet);
+        List<RemoteKeys.Mapping> keys = seen.keys;
         // The mapping this button already runs, if any; one bound to another remote leaves it free here.
         RemoteKeys.Mapping same = RemoteKeys.match(keys, code, device);
         if (same != null) {
@@ -3479,10 +3467,8 @@ public final class SettingsActivity extends Activity {
         key.put("hold", "none");
         key.put("double", "none");
         key.put("keep_normal", false);
-        List<Object> next = RemoteKeys.toJson(keys);
-        next.add(key);
         int classic = RemoteShortcutHost.mode(this);
-        putRemoteKeyList(next);
+        putRemoteKeyList(herald, seen.add(key));
         // Saving a Free key turns the classic mode off (HeraldService.putRemoteKeys); say so.
         if (!pro && classic != 0 && RemoteShortcutHost.mode(this) == 0)
             feedback(RemoteShortcutHost.MODES[classic] + " is off now. Herald Free has one remote shortcut.");
@@ -3490,15 +3476,16 @@ public final class SettingsActivity extends Activity {
         remoteKeyEditor(id, device);
     }
 
-    private static RemoteKeys.Mapping remoteKey(HeraldService herald, String id) {
-        for (RemoteKeys.Mapping m : herald.storedRemoteKeys()) if (m.id.equals(id)) return m;
+    private static RemoteKeys.Mapping remoteKey(List<RemoteKeys.Mapping> keys, String id) {
+        for (RemoteKeys.Mapping m : keys) if (m.id.equals(id)) return m;
         return null;
     }
 
     /** One learned key: Press, Hold and Double actions, the normal action, Only this remote, Remove. */
     private void remoteKeyEditor(String id, String learnedDevice) {
         HeraldService herald = service;
-        RemoteKeys.Mapping m = herald == null ? null : remoteKey(herald, id);
+        ShortcutSwap.Edit seen = herald == null ? null : new ShortcutSwap.Edit(herald::remoteKeySet);
+        RemoteKeys.Mapping m = seen == null ? null : remoteKey(seen.keys, id);
         if (m == null) return;
         ScrollView scroll = new ScrollView(this);
         scroll.setFocusable(false);
@@ -3514,24 +3501,22 @@ public final class SettingsActivity extends Activity {
             String label = g[2].equals("event") ? RemoteKeyLabels.of(herald.storedRemoteKeyLabels(), id, g[0]) : null;
             View row = editorRow(list, holder, g[1],
                     label == null ? remoteActionLabel(g[2]) : remoteActionLabel(g[2]) + ": " + label,
-                    () -> pickRemoteKeyAction(id, learnedDevice, g[0], g[1], g[2]));
+                    () -> pickRemoteKeyAction(herald, seen, id, learnedDevice, g[0], g[1], g[2]));
             if (first == null) first = row;
         }
         editorRow(list, holder, "Also do the normal action", m.keepNormal ? "On" : "Off", () -> {
-            changeRemoteKey(id, key -> key.put("keep_normal", !m.keepNormal));
+            changeRemoteKey(herald, seen, id, key -> key.put("keep_normal", !m.keepNormal));
             remoteKeyEditor(id, learnedDevice);
         });
         String device = m.device != null ? m.device : learnedDevice;
         if (device != null) {
             editorRow(list, holder, "Only this remote", m.device != null ? "On" : "Off", () -> {
-                changeRemoteKey(id, key -> key.put("device", m.device != null ? null : device));
+                changeRemoteKey(herald, seen, id, key -> key.put("device", m.device != null ? null : device));
                 remoteKeyEditor(id, device);
             });
         }
         editorRow(list, holder, getString(R.string.remove), null, () -> {
-            List<Object> next = RemoteKeys.toJson(herald.storedRemoteKeys());
-            next.removeIf(item -> id.equals(((Map<?, ?>) item).get("id")));
-            putRemoteKeyList(next);
+            putRemoteKeyList(herald, seen.remove(id));
             rerender();
             feedback(m.name + " removed.");
         });
@@ -3546,10 +3531,7 @@ public final class SettingsActivity extends Activity {
         }
         holder[0] = showStyledDialog(m.deviceName == null ? m.name : m.name + " · " + m.deviceName, false, scroll,
                 "Done", null, false, false, null);
-        if (first != null) {
-            View target = first;
-            target.post(target::requestFocus);
-        }
+        first.post(first::requestFocus);
     }
 
     private View editorRow(LinearLayout list, Dialog[] holder, String title, String value, Runnable pick) {
@@ -3582,7 +3564,8 @@ public final class SettingsActivity extends Activity {
         return row;
     }
 
-    private void pickRemoteKeyAction(String id, String learnedDevice, String gesture, String title, String current) {
+    private void pickRemoteKeyAction(HeraldService herald, ShortcutSwap.Edit seen, String id,
+            String learnedDevice, String gesture, String title, String current) {
         String[] values = RemoteKeys.ACTIONS.toArray(new String[0]);
         String[] labels = new String[values.length];
         boolean[] proFlags = new boolean[values.length];
@@ -3592,29 +3575,29 @@ public final class SettingsActivity extends Activity {
             proFlags[i] = !pro && values[i].equals("event");
         }
         showStyledListDialog(title, labels, proFlags, RemoteKeys.ACTIONS.indexOf(current), item -> {
-            HeraldService herald = service;
-            List<RemoteKeys.Mapping> stored = herald == null ? new ArrayList<>() : herald.storedRemoteKeys();
-            changeRemoteKey(id, key -> RemoteKeys.pick(key, gesture, values[item], pro, stored));
+            changeRemoteKey(herald, seen, id, key -> RemoteKeys.pick(key, gesture, values[item], pro, seen.keys));
             remoteKeyEditor(id, learnedDevice);
         });
     }
 
-    @SuppressWarnings("unchecked")
-    private void changeRemoteKey(String id, Consumer<Map<String, Object>> change) {
-        HeraldService herald = service;
-        if (herald == null) throw new Api.Failure(503, "Start receiving to set up remote keys.");
-        List<Object> next = RemoteKeys.toJson(herald.storedRemoteKeys());
-        for (Object item : next) if (id.equals(((Map<String, Object>) item).get("id"))) change.accept((Map<String, Object>) item);
-        putRemoteKeyList(next);
+    private void changeRemoteKey(HeraldService herald, ShortcutSwap.Edit seen, String id,
+            Consumer<Map<String, Object>> change) {
+        if (herald == null || service != herald) throw new Api.Failure(503, "Start receiving to set up remote keys.");
+        putRemoteKeyList(herald, seen.change(id, change));
         rerender();
     }
 
     /** Saves the whole list through the same path as PUT /v1/remote_keys; failures reach act(). */
-    private void putRemoteKeyList(List<Object> keys) {
-        HeraldService herald = service;
-        if (herald == null) throw new Api.Failure(503, "Start receiving to set up remote keys.");
+    private void putRemoteKeyList(HeraldService herald, Map<String, Object> body) {
+        if (herald == null || service != herald) throw new Api.Failure(503, "Start receiving to set up remote keys.");
         try {
-            herald.putRemoteKeys(Json.fields("revision", herald.remoteKeysDocument().get("revision"), "keys", keys));
+            herald.putRemoteKeys(body);
+        } catch (Api.Failure e) {
+            if (e.status == 409 && ShortcutSwap.REVISION_CHANGED.equals(e.getMessage())) {
+                rerender();
+                throw new Api.Failure(409, "Your remote keys changed meanwhile. Try again.");
+            }
+            throw e;
         } catch (RemoteKeys.Invalid e) {
             throw new Api.Failure(400, e.field.endsWith(".press") ? "Pick an action for Press, Hold or Double press."
                     : "keys".equals(e.field) ? "That button is already set up." : "Check this remote key.");
@@ -3648,6 +3631,8 @@ public final class SettingsActivity extends Activity {
             boolean next = !ur.isEnabled();
             if (ur.setEnabled(next, snap, System.currentTimeMillis() / 1000L)) {
                 feedback(getString(next ? R.string.usage_stats_enabled : R.string.usage_stats_disabled));
+            } else {
+                feedback("Could not save that setting. Check TV storage and try again.");
             }
             render(0);
         });
@@ -3746,7 +3731,7 @@ public final class SettingsActivity extends Activity {
         return item.localized(getResources().getStringArray(R.array.showcase_lamps));
     }
 
-    private LookPreview showcaseScene(Settings previewSettings, SettingsModel.ProShowcaseItem item, int sceneH) {
+    private LookPreview showcaseScene(Settings previewSettings, SettingsModel.ProShowcaseItem item) {
         List<Map<String, Object>> buttons = new ArrayList<>(item.buttons.size());
         for (int i = 0; i < item.buttons.size(); i++) {
             buttons.add(Json.fields("id", "showcase_" + i, "label", item.buttons.get(i),
@@ -3760,24 +3745,14 @@ public final class SettingsActivity extends Activity {
                 "buttons", buttons);
         LookPreview scene = new LookPreview(this, new CardSpec(sample, previewSettings), false);
         scene.showTour(Look.builtin(item.lookId));
-        scene.setLayoutParams(new FrameLayout.LayoutParams(-1, sceneH));
         return scene;
     }
 
     /** {@code codeScreen}: where this preview was opened from, for a code request made from it. */
     private void previewProShowcase(int startIndex, String codeScreen) {
         Settings previewSettings = new Settings("Herald", null, null, null);
-        android.util.DisplayMetrics screen = getResources().getDisplayMetrics();
-        int pad = sh(.032f);
-        int width = Math.round(screen.widthPixels * .62f);
-        int sceneW = Math.max(1, width - pad * 2);
-        int maxSceneH = sh(.54f);
-        int sceneH = Math.round((float) sceneW * screen.heightPixels / Math.max(1, screen.widthPixels));
-        if (sceneH > maxSceneH) {
-            sceneH = maxSceneH;
-            sceneW = Math.round((float) sceneH * screen.widthPixels / Math.max(1, screen.heightPixels));
-            width = sceneW + pad * 2;
-        }
+        int[] size = previewSize(sh(.54f));
+        int width = size[0], sceneH = size[1];
 
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
@@ -3799,14 +3774,13 @@ public final class SettingsActivity extends Activity {
 
         final int[] index = new int[]{Math.floorMod(startIndex, SettingsModel.PRO_SHOWCASE.size())};
         final LookPreview[] activeScene = new LookPreview[1];
-        final int finalSceneH = sceneH;
         Consumer<Boolean> showActive = animate -> {
             SettingsModel.ProShowcaseItem item = showcaseCopy(SettingsModel.proShowcaseAt(index[0]));
             caption.setText(item.lookName + " · " + item.highlight);
             counter.setText((index[0] + 1) + " / " + SettingsModel.PRO_SHOWCASE.size());
-            LookPreview nextScene = showcaseScene(previewSettings, item, finalSceneH);
+            LookPreview nextScene = showcaseScene(previewSettings, item);
             stageWrap.removeAllViews();
-            stageWrap.addView(nextScene, new FrameLayout.LayoutParams(-1, finalSceneH));
+            stageWrap.addView(nextScene, new FrameLayout.LayoutParams(-1, sceneH));
             activeScene[0] = nextScene;
             if (animate) nextScene.arrive();
         };
@@ -4215,7 +4189,6 @@ public final class SettingsActivity extends Activity {
             return;
         }
 
-        // Default Free state: 10-foot Hero Card + Gold CTA + 2x3 Feature Cards + Free footer
         LinearLayout hero = new LinearLayout(this);
         hero.setOrientation(LinearLayout.VERTICAL);
         hero.setBackground(cardBox(0xff1d2534, 0xff131924, 0x88e5b83b, .018f));
@@ -4506,6 +4479,12 @@ public final class SettingsActivity extends Activity {
 
         final Dialog[] holder = new Dialog[1];
         final LinearLayout[] checkRef = new LinearLayout[1];
+        java.util.function.BiConsumer<Integer, String> finish = (color, text) -> main.post(() -> {
+            if (holder[0] == null || !holder[0].isShowing()) return;
+            if (checkRef[0] != null) checkRef[0].setEnabled(true);
+            status.setTextColor(color);
+            status.setText(text);
+        });
         LinearLayout checkBtn = accentCtaButton(info, "mdi:refresh", getString(R.string.check_update), false, () -> {
             if (checkRef[0] != null) checkRef[0].setEnabled(false);
             status.setTextColor(MUTED);
@@ -4513,34 +4492,15 @@ public final class SettingsActivity extends Activity {
             Thread t = new Thread(() -> {
                 try {
                     ProClient.LatestRelease rel = ProClient.fetchLatestRelease(edition);
-                    main.post(() -> {
-                        if (holder[0] == null || !holder[0].isShowing()) return;
-                        if (checkRef[0] != null) checkRef[0].setEnabled(true);
-                        if (Setup.isNewerVersion(HeraldService.VERSION, rel.version)) {
-                            status.setTextColor(GREEN);
-                            status.setText("Version " + rel.version + " is available. Scan the QR code or update in Home Assistant.");
-                        } else {
-                            status.setTextColor(TEXT);
-                            status.setText("Up to date (v" + HeraldService.VERSION + ").");
-                        }
-                    });
+                    if (Setup.isNewerVersion(HeraldService.VERSION, rel.version))
+                        finish.accept(GREEN, "Version " + rel.version + " is available. Scan the QR code or update in Home Assistant.");
+                    else finish.accept(TEXT, "Up to date (v" + HeraldService.VERSION + ").");
                 } catch (ProClient.HttpStatusException e) {
-                    final String errMsg = e.statusCode >= 500
+                    finish.accept(0xffef9a9a, e.statusCode >= 500
                             ? "Release details unavailable (HTTP " + e.statusCode + "). Try again later."
-                            : "Update check failed (HTTP " + e.statusCode + ").";
-                    main.post(() -> {
-                        if (holder[0] == null || !holder[0].isShowing()) return;
-                        if (checkRef[0] != null) checkRef[0].setEnabled(true);
-                        status.setTextColor(0xffef9a9a);
-                        status.setText(errMsg);
-                    });
+                            : "Update check failed (HTTP " + e.statusCode + ").");
                 } catch (Exception e) {
-                    main.post(() -> {
-                        if (holder[0] == null || !holder[0].isShowing()) return;
-                        if (checkRef[0] != null) checkRef[0].setEnabled(true);
-                        status.setTextColor(0xffef9a9a);
-                        status.setText("Could not reach herald.tbrkr.co");
-                    });
+                    finish.accept(0xffef9a9a, "Could not reach herald.tbrkr.co");
                 }
             }, "herald-update-check");
             t.setDaemon(true);
@@ -4636,6 +4596,12 @@ public final class SettingsActivity extends Activity {
         current.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         rows.addView(row);
         return row;
+    }
+
+    /** Shows {@code value} at the end of a {@link #valueRow} in place of its text. */
+    private static void replaceValue(LinearLayout row, View value) {
+        row.removeViewAt(row.getChildCount() - 1);
+        row.addView(value);
     }
 
     private void field(String key, Object value, Consumer<Object> put) {
@@ -4736,12 +4702,8 @@ public final class SettingsActivity extends Activity {
 
         boolean isBool = value instanceof Boolean;
         if (isBool) {
-            View oldVal = row.getChildAt(row.getChildCount() - 1);
-            row.removeView(oldVal);
-            row.addView(toggleSwitch((Boolean) value));
+            replaceValue(row, toggleSwitch((Boolean) value));
         } else if (choices != null) {
-            View oldVal = row.getChildAt(row.getChildCount() - 1);
-            row.removeView(oldVal);
             LinearLayout valWrap = new LinearLayout(this);
             valWrap.setOrientation(LinearLayout.HORIZONTAL);
             valWrap.setGravity(Gravity.CENTER_VERTICAL);
@@ -4761,15 +4723,13 @@ public final class SettingsActivity extends Activity {
             valText.setMaxWidth(Math.round(.34f * getResources().getDisplayMetrics().widthPixels));
             TextView rightChev = heading(valWrap, " ›", .024f, 0x33ffffff, true);
             valWrap.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-            row.addView(valWrap);
+            replaceValue(row, valWrap);
             row.setOnFocusChangeListener((v, focus) -> {
                 scale(v, focus);
                 int c = focus ? 0xff7fd0fa : 0x33ffffff;
                 leftChev.setTextColor(c);
                 rightChev.setTextColor(c);
             });
-        } else {
-            bindLeftToRail(row);
         }
 
         IntConsumer step = dir -> {
@@ -4840,7 +4800,7 @@ public final class SettingsActivity extends Activity {
                 appearancePicker(key, title, value, choices, save);
                 return;
             }
-            if (choices != null && !key.equals("sound") && !key.equals("icon") && !key.endsWith("_color")) { step.accept(1); return; }
+            if (choices != null && !key.endsWith("_color")) { step.accept(1); return; }
             edit(title, String.valueOf(value), false, raw -> {
                 if (value instanceof Number) {
                     try { save.accept(Integer.valueOf(raw)); }
@@ -4915,9 +4875,7 @@ public final class SettingsActivity extends Activity {
             try {
                 Style.icon(icon, "icon");
                 if (key.endsWith("_color") && !Style.validColor(next)
-                        && !((key.equals("icon_color") || key.equals("live_badge_color") || key.equals("pattern_color")
-                           || key.equals("effect_color") || key.equals("effect_highlight_color")
-                           || key.equals("stripe_color")) && "auto".equals(next))) valid = false;
+                        && !(key.equals("icon_color") && "auto".equals(next))) valid = false;
             } catch (Settings.Invalid invalid) { valid = false; }
             saveBtn.setEnabled(valid);
             saveBtn.setClickable(valid);

@@ -18,16 +18,15 @@ FIRST_SET_IDS = (
 
 
 async def exercise(hass, east, west, root):
-    from homeassistant.exceptions import HomeAssistantError
     from custom_components.herald import layout_import, pro, quick_controls as qc
     from custom_components.herald.editor_fields import MOTIFS, NAV_LAYOUTS, uses_motifs
 
     # 1. Catalog counts, tiers, and 15 First-Set IDs
-    assert len(qc.BUILTIN_LOOKS) == 74, len(qc.BUILTIN_LOOKS)
+    assert len(qc.BUILTIN_LOOKS) == 84, len(qc.BUILTIN_LOOKS)
     assert sorted(qc.PICKER_LOOKS) == sorted(qc.BUILTIN_LOOKS)
     assert qc.PICKER_LOOKS[:7] == ("aperture", "aurora-glass", "index", "porcelain", "stereo", "satsuma", "whisper")
     assert len(pro.FREE_LOOKS) == 10, len(pro.FREE_LOOKS)
-    assert len(pro.PRO_BUILTIN_LOOKS) == 64, len(pro.PRO_BUILTIN_LOOKS)
+    assert len(pro.PRO_BUILTIN_LOOKS) == 74, len(pro.PRO_BUILTIN_LOOKS)
     assert pro.FREE_LOOKS.isdisjoint(pro.PRO_BUILTIN_LOOKS)
     assert set(qc.BUILTIN_LOOKS) == pro.FREE_LOOKS | pro.PRO_BUILTIN_LOOKS
     for lid in FIRST_SET_IDS:
@@ -36,7 +35,7 @@ async def exercise(hass, east, west, root):
         assert lid in qc.BUILTIN_LOOK_LABELS, lid
     for key in MOTIFS:
         assert key in pro.PRO_STYLE_KEYS, key
-    print("PASS first-set catalog: 74 built-in Looks (10 Free + 64 Pro) and motif schema keys")
+    print("PASS first-set catalog: 84 built-in Looks (10 Free + 74 Pro) and motif schema keys")
 
     # 2. Studio design import round-trip: Index plum #803AA6 + tile override #153732 + paged layout
     index_design = {
@@ -71,6 +70,8 @@ async def exercise(hass, east, west, root):
     # A shared background in a Studio export is part of the panel, not a
     # request to replace every illustrated button with a flat rectangle.
     state = SimpleNamespace(state="on", attributes={"friendly_name": "Lights", "brightness": 179})
+    illustrations = "monument matcha signal_box postcard deep_sea lilac_press speedway rosewater nocturne ink_wash".split()
+    assert {key.replace("_", "-") for key in illustrations} == pro.ILLUSTRATED_LOOKS
     for look in pro.MOTIF_LOOKS:
         motif = look.replace("-", "_")
         design = {
@@ -90,10 +91,17 @@ async def exercise(hass, east, west, root):
         normal = payload("light.lamps")
         custom = payload("light.porch")
         assert normal.get("look") == look, (look, normal)
+        if look in pro.ILLUSTRATED_LOOKS:
+            try:
+                layout_import.parse_design(json.dumps(design), is_pro=False)
+            except PermissionError:
+                pass
+            else:
+                raise AssertionError(f"Free accepted illustrated motif {look}")
         assert normal["style"]["motif"] == motif and normal["style"]["background"] == "#153732"
-        assert custom["look"] == look and custom["style"]["background"] == "#803AA6"
+        assert custom.get("look") == look and custom["style"]["background"] == "#803AA6"
         assert "motif" not in custom["style"]
-    print("PASS all 30 Studio panels preserve the named Look, group palette and individual background override")
+    print("PASS Studio panels preserve built-in motif palettes and individual backgrounds")
 
     # Free tier refuses motif designs and optional layouts
     for layout in NAV_LAYOUTS:

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.7
+
+- Prefer Samsung's `binary/cert-add-on_*.zip` CA bundle fallback before other archive paths.
+- Consolidate certificate signature verification, XML canonicalization and URL allowlist checks across the installer and add-on.
+- Desktop release binaries (`0.1.7`) now include `cert capture` and the browser developer tools paste formats added in `0.1.6`.
+
 ## 0.1.6
 
 - Accept Samsung sign-in responses pasted from browser developer tools (`Copy as cURL`, `Copy as fetch`, PowerShell, raw POST body, or Form Data lines) and show a clear error if only the bare `http://localhost:4794/signin/callback` URL is pasted.

@@ -223,9 +223,6 @@ final class CardBoard {
         if (dndEnabled() && !urgent) return "dnd";
         return null;
     }
-    synchronized boolean silentAudio(boolean urgent) {
-        return audioSilenceReason(urgent) != null;
-    }
     synchronized boolean silent(CardSpec spec) {
         return silent(spec, false);
     }
@@ -950,7 +947,6 @@ final class CardBoard {
                         }
                         visible.remove(weakest);
                         if (weakest.spec.rank() == 3) {
-                            if (isTour) throw new Api.Failure(409, "monitor conflict");
                             state = "queued";
                             break;
                         }
@@ -1155,9 +1151,9 @@ final class CardBoard {
     synchronized void attached(CardSpec spec, long addedAt) {
         Entry e = active.get(spec.id);
         if (!owns(spec) || !"showing".equals(e.state)) return;
-        if (e.attached) { e.reason = null; e.retryAt = 0; return; }
         e.reason = null;
         e.retryAt = 0;
+        if (e.attached) return;
         if (e.waitUntil > 0 || e.spaceUntil > 0) {
             if (spec.showBefore == 0 && expiredHold(e)) return;
             e.spaceUntil = 0;
@@ -1364,7 +1360,7 @@ final class CardBoard {
     /** Arrows in the open HUD can move focus to this camera. */
     synchronized boolean canFocusMonitor(String id) {
         Entry e = active.get(id);
-        return e != null && e.monitor != null && !e.monitor.tourTest && !e.expanded && !pill(e) && usable(e);
+        return e != null && e.monitor != null && !e.monitor.tourTest && !e.expanded && usable(e);
     }
     synchronized boolean interruptsSettings() {
         if (guest() || hudOpen || hudPaused) return true;
@@ -1741,7 +1737,7 @@ final class CardBoard {
         return e == null ? 0 : e.streamIndex;
     }
 
-    void checkTourSlot(String replacingCardId, boolean test) {
+    void checkTourSlot(String replacingCardId) {
         int visible = 0;
         int evictable = 0;
         for (Entry e : active.values()) {
@@ -1865,7 +1861,7 @@ final class CardBoard {
     private Entry lastCamera() {
         Entry best = null;
         for (Entry e : active.values()) {
-            if (e.monitor == null || e.monitor.tourTest || pill(e) || !usable(e)) continue;
+            if (e.monitor == null || e.monitor.tourTest || !usable(e)) continue;
             if (e.expanded) return e;
             if (best == null || e.order == lastMonitor || best.order != lastMonitor && e.turn > best.turn) best = e;
         }
@@ -1905,8 +1901,12 @@ final class CardBoard {
 
     /** Shows feed {@code index} on a monitor; a manual switch resets a rotating monitor's timer. */
     private void switchFeed(Entry old, int index, int direction) {
+        switchFeed(old, index, direction, clock.getAsLong());
+    }
+
+    private void switchFeed(Entry old, int index, int direction, long now) {
         Entry next = new Entry(old);
-        if (old.monitor.interval > 0) next.rotateAt = clock.getAsLong() + old.monitor.interval * 1000L;
+        if (old.monitor.interval > 0) next.rotateAt = now + old.monitor.interval * 1000L;
         next.streamDirection = direction;
         next.streamIndex = index;
         // Give each visit its own identity so late player and still callbacks cannot win a round trip.
@@ -2228,15 +2228,7 @@ final class CardBoard {
                 continue;
             }
             if (now < e.rotateAt) continue;
-            Entry next = new Entry(e);
-            next.streamDirection = 1;
-            next.streamIndex = Math.floorMod(e.streamIndex + 1, e.monitor.streams.size());
-            next.spec = e.monitor.streams.get(next.streamIndex).withId(e.spec.id);
-            appearance(next);
-            next.rotateAt = now + e.monitor.interval * 1000L;
-            active.put(e.spec.id, next);
-            if (next.spec.image != null) display.loadImage(next.spec);
-            changed();
+            switchFeed(e, Math.floorMod(e.streamIndex + 1, e.monitor.streams.size()), 1, now);
         }
     }
 

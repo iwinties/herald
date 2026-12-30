@@ -293,7 +293,7 @@ final class CardView extends FrameLayout {
         compactMediaHeight = Math.min(sh / 2, width * 9 / 16);
         if (spec.wall != null) {
             int n = spec.wall.size();
-            compactMediaHeight = Math.min(sh / 2, Math.round(width * WallGrid.rows(n) * 9f / (WallGrid.columns(n) * 16f)));
+            compactMediaHeight = Math.min(sh / 2, Math.round(width * CardFrame.wallRows(n) * 9f / (CardFrame.wallColumns(n) * 16f)));
         }
         int accent = Color.parseColor((String) s.get("accent"));
         int baseRgb = Color.parseColor((String) s.get("background")) & 0xffffff;
@@ -317,7 +317,7 @@ final class CardView extends FrameLayout {
         boolean shadeText = hasSurface && ("landscape".equals(illustration) || "orbit".equals(illustration)
                 || "equalizer".equals(illustration) || "weave".equals(illustration)
                 || "aurora_glass".equals(illustration) || glassCaption);
-        frostSheenColors = hasSurface ? SurfaceStyle.frostSheen(baseRgb, opacityPct, blur) : null;
+        frostSheenColors = hasSurface && !LookMotif.isActive(s) ? SurfaceStyle.frostSheen(baseRgb, opacityPct, blur) : null;
         if (frostSheenColors != null) {
             frostSheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             frostRimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -397,7 +397,7 @@ final class CardView extends FrameLayout {
         boolean centered = "center".equals(s.get("text_align"));
         int maxLines = (int) s.get("max_lines");
         String imagePos = (String) s.get("image_position");
-        boolean photoCard = !cameraCard && spec.image != null && spec.video == null && spec.wall == null;
+        boolean photoCard = !cameraCard && spec.image != null;
         boolean emptyPhotoTitle = photoCard && displayTitle.trim().isEmpty();
         boolean photoOnly = emptyPhotoTitle && spec.message.trim().isEmpty() && spec.metrics.isEmpty();
         sideImage = photoCard && !(photoOnly && spec.buttons.isEmpty())
@@ -455,8 +455,20 @@ final class CardView extends FrameLayout {
             if (cobalt && preferred == headerPalette.accent) preferred = headerPalette.bg;
             glyphColor = LookMotif.rgbHex(LookMotif.legible(discColor, preferred, 3.0));
         }
+        boolean railIcon = "sidecar".equals(LookMotif.motifOf(s)) && !single && !ticker && !cameraCard
+                && !sideImage && hasSurface && !photoOnly && !dot;
+        int rail = railIcon ? Math.round(LookMotif.sidecarWidth(compactWidth)) : 0;
+        int glyphPx = railIcon ? Math.round(.56f * rail) : titlePx;
+        if (railIcon) glyphColor = LookMotif.rgbHex(LookMotif.resolvePalette(s, accent, false).onA);
         View glyph = dot ? new View(context)
-                : IconViews.styled(context, icon, titlePx, badge ? Color.WHITE : accent, glyphColor, images);
+                : IconViews.styled(context, icon, glyphPx, badge ? Color.WHITE : accent, glyphColor, images);
+        if (railIcon && glyph != null) {
+            LayoutParams railParams = new LayoutParams(glyphPx, glyphPx, Gravity.LEFT | Gravity.CENTER_VERTICAL);
+            railParams.leftMargin = (rail - glyphPx) / 2;
+            addView(glyph, railParams);
+            glyph = null;
+        }
+        int textInset = 0;
         if (glyph != null && !messageOnly && !emptyPhotoTitle) {
             int side = dot ? Math.round(.3f * title) : titlePx;
             if (dot) glyph.setBackground(circle(accent));
@@ -474,6 +486,7 @@ final class CardView extends FrameLayout {
             else if (cobalt) lp.leftMargin = pad / 2;
             else lp.rightMargin = pad / 2;
             header.addView(glyph, lp);
+            if (plainHeader && !centered && headerPalette == null) textInset = side + lp.rightMargin;
         }
         LinearLayout lines = new LinearLayout(context);
         lines.setOrientation(LinearLayout.VERTICAL);
@@ -490,7 +503,7 @@ final class CardView extends FrameLayout {
             TextView category = label(categoryName.toUpperCase(Locale.ROOT), body * .7f, false);
             if (satsuma) category.setTextColor(titleInk);
             category.setLetterSpacing(.12f);
-            category.setAlpha(.8f);
+            category.setAlpha(.9f);
             if (centered) category.setGravity(Gravity.CENTER_HORIZONTAL);
             lines.addView(category);
         }
@@ -558,46 +571,46 @@ final class CardView extends FrameLayout {
             if (centered) line.setGravity(Gravity.CENTER_HORIZONTAL);
             lines.addView(line);
         } else if (!displayTitle.isEmpty() && !emptyPhotoTitle) {
-            if ("departures".equals(LookMotif.motifOf(s))) {
+            // Use the ordinary wrapping title if the board cannot fit every letter.
+            boolean board = "departures".equals(LookMotif.motifOf(s)) && plainHeader && hasSurface;
+            boolean liveTitle = board && live(displayTitle);
+            String wideClock = liveTitle ? LiveText.wideClock(clock(), "0") : "";
+            String wideRemaining = liveTitle ? LiveText.wideRemaining(secondsLeft(), "0") : "";
+            String flapTitle = liveTitle ? LiveText.render(displayTitle, wideClock, wideRemaining) : displayTitle;
+            int titleRoom = compactWidth - copy.getPaddingLeft() - copy.getPaddingRight() - textInset;
+            int pitch = board && !flapTitle.isEmpty() ? titleRoom / flapTitle.length() : 0;
+            if (board && pitch >= 14 && flapTitle.matches("[ -~]{1,18}")) {
                 LinearLayout flapRow = new LinearLayout(context);
                 flapRow.setOrientation(LinearLayout.HORIZONTAL);
                 flapRow.setGravity(Gravity.CENTER_VERTICAL);
-                boolean liveTitle = live(displayTitle);
-                String wideClock = liveTitle ? LiveText.wideClock(clock(), "0") : "";
-                String wideRemaining = liveTitle ? LiveText.wideRemaining(secondsLeft(), "0") : "";
                 cellsClock = wideClock.length();
                 cellsRemaining = wideRemaining.length();
-                String up = (liveTitle ? LiveText.render(displayTitle, wideClock, wideRemaining) : displayTitle).toUpperCase(Locale.ROOT);
-                int maxCells = Math.min(up.length(), 18);
+                String up = flapTitle.toUpperCase(Locale.ROOT);
                 int titleCol = color(s, "title_color");
-                int cellPadH = Math.max(3, Math.round(title * .18f));
-                int cellPadV = Math.max(2, Math.round(title * .10f));
                 int cellGap = Math.max(2, Math.round(title * .09f));
-                for (int ci = 0; ci < maxCells; ci++) {
+                int cellWidth = Math.min(pitch - cellGap, Math.round(title * .92f));
+                int cellPadV = Math.max(2, Math.round(title * .10f));
+                for (int ci = 0; ci < up.length(); ci++) {
                     char ch = up.charAt(ci);
                     if (ch == ' ' && !liveTitle) {
                         View sp = new View(context);
-                        flapRow.addView(sp, new LinearLayout.LayoutParams(Math.max(5, Math.round(title * .32f)), 1));
+                        flapRow.addView(sp, new LinearLayout.LayoutParams(Math.min(pitch, Math.max(5, Math.round(title * .32f))), 1));
                         continue;
                     }
                     TextView cell = new TextView(context);
                     cell.setText(String.valueOf(ch));
                     cell.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-                    cell.setTextSize(TypedValue.COMPLEX_UNIT_PX, title * .92f);
+                    cell.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.min(title * .92f, cellWidth));
                     cell.setTextColor(titleCol);
                     cell.setGravity(Gravity.CENTER);
-                    cell.setPadding(cellPadH, cellPadV, cellPadH, cellPadV);
+                    cell.setPadding(0, cellPadV, 0, cellPadV);
                     GradientDrawable cellBg = new GradientDrawable();
                     cellBg.setColor(0xFF14181E);
                     cellBg.setStroke(Math.max(1, Math.round(sh * .001f)), 0x44FFFFFF);
                     cellBg.setCornerRadius(Math.max(2f, sh * .003f));
                     cell.setBackground(cellBg);
-                    if (liveTitle) {
-                        cell.setWidth((int) Math.ceil(cell.getPaint().measureText("0")) + 2 * cellPadH);
-                        liveCells.add(cell);
-                    }
-                    LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                    if (liveTitle) liveCells.add(cell);
+                    LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(cellWidth, LinearLayout.LayoutParams.WRAP_CONTENT);
                     clp.rightMargin = cellGap;
                     flapRow.addView(cell, clp);
                 }
@@ -664,11 +677,13 @@ final class CardView extends FrameLayout {
             }
             if (centered) msg.setGravity(Gravity.CENTER_HORIZONTAL);
             live(msg, spec.message, maxLines);
+            if (!displayTitle.isEmpty() && !satsuma) msg.setPadding(textInset, Math.round(body * .16f), 0, 0);
             copy.addView(msg);
         }
         if (hasFrom) {
-            TextView from = label("From " + spec.from, body * .8f, false);
-            from.setAlpha(.7f);
+            TextView from = label(new TextView(context), "From " + spec.from, body * .82f, messageType);
+            from.setPadding(textInset, Math.round(body * .2f), 0, 0);
+            from.setAlpha(.86f);
             if (centered) from.setGravity(Gravity.CENTER_HORIZONTAL);
             copy.addView(from);
         }
@@ -775,29 +790,9 @@ final class CardView extends FrameLayout {
             String localTime = java.time.format.DateTimeFormatter.ofLocalizedTime(java.time.format.FormatStyle.MEDIUM)
                     .withLocale(Locale.getDefault()).withZone(java.time.ZoneId.systemDefault())
                     .format(java.time.Instant.ofEpochSecond(spec.previewTimestamp));
-            snapshotTime = label("Snapshot · " + localTime, body * .8f, true);
-            snapshotTime.setTextColor(Color.WHITE);
-            snapshotTime.setBackgroundColor(0xcc151515);
-            snapshotTime.setPadding(pad/2, pad/4, pad/2, pad/4);
-            snapshotTime.setVisibility(GONE);
-            LayoutParams badgePosition = new LayoutParams(-2, -2, badgeGravity);
-            if (overlayHeader) badgePosition.bottomMargin = pad/2;
-            else badgePosition.topMargin = pad/2;
-            badgePosition.setMarginStart(pad/2);
-            still.addView(snapshotTime, badgePosition);
+            snapshotTime = addCornerBadge(still, "Snapshot · " + localTime, body * .8f, pad, badgeGravity, overlayHeader);
         } else snapshotTime = null;
-        if (videoTexture != null) {
-            seenTime = label("", body * .8f, true);
-            seenTime.setTextColor(Color.WHITE);
-            seenTime.setBackgroundColor(0xcc151515);
-            seenTime.setPadding(pad/2, pad/4, pad/2, pad/4);
-            seenTime.setVisibility(GONE);
-            LayoutParams seenPosition = new LayoutParams(-2, -2, badgeGravity);
-            if (overlayHeader) seenPosition.bottomMargin = pad/2;
-            else seenPosition.topMargin = pad/2;
-            seenPosition.setMarginStart(pad/2);
-            still.addView(seenTime, seenPosition);
-        } else seenTime = null;
+        seenTime = videoTexture != null ? addCornerBadge(still, "", body * .8f, pad, badgeGravity, overlayHeader) : null;
         if (floatingHint) {
             int count = e.monitor.streams.size();
             String hintText = count > 1
@@ -827,19 +822,8 @@ final class CardView extends FrameLayout {
         // Keep status in the text area so fullscreen copy cannot cover it.
         if (!cameraCard && !emptyWebHeader && !emptyPhotoCopy) copy.addView(caption);
         else media.addView(caption, new LayoutParams(-2, -2, Gravity.CENTER));
-        if (videoTexture != null) {
-            // Above the picture in the corner the still's labels use; it never covers the middle of the feed.
-            backupBadge = label("", body * .8f, true);
-            backupBadge.setTextColor(Color.WHITE);
-            backupBadge.setBackgroundColor(0xcc151515);
-            backupBadge.setPadding(pad/2, pad/4, pad/2, pad/4);
-            backupBadge.setVisibility(GONE);
-            LayoutParams backupPosition = new LayoutParams(-2, -2, badgeGravity);
-            if (overlayHeader) backupPosition.bottomMargin = pad/2;
-            else backupPosition.topMargin = pad/2;
-            backupPosition.setMarginStart(pad/2);
-            media.addView(backupBadge, backupPosition);
-        } else backupBadge = null;
+        // Above the picture in the corner the still's labels use; it never covers the middle of the feed.
+        backupBadge = videoTexture != null ? addCornerBadge(media, "", body * .8f, pad, badgeGravity, overlayHeader) : null;
         boolean controls = cameraCard && !spec.buttons.isEmpty();
         String visibility = (String) s.get("camera_buttons");
         iconCorner = (String) s.get("camera_icon_buttons");
@@ -2022,7 +2006,7 @@ final class CardView extends FrameLayout {
                 break;
             default: throw new AssertionError(label.phase);
         }
-        if (buttons != null) buttons.setVisibility(INVISIBLE);
+        buttons.setVisibility(INVISIBLE);
         if (cameraControls != null) cameraControls.setVisibility(INVISIBLE);
         if (monitorHint != null) monitorHint.setVisibility(GONE);
         if (replyHint == null) {
@@ -2130,7 +2114,20 @@ final class CardView extends FrameLayout {
             if (spec.buttons.get(i).get("id").equals(id)) { selectButton(i); return; }
     }
 
-    /** A button's text: its icon glyph (mdi or emoji) before its label; either part may be absent. */
+    private TextView addCornerBadge(FrameLayout parent, String text, float sizePx, int pad, int gravity, boolean overlayHeader) {
+        TextView badge = label(text, sizePx, true);
+        badge.setTextColor(Color.WHITE);
+        badge.setBackgroundColor(0xcc151515);
+        badge.setPadding(pad / 2, pad / 4, pad / 2, pad / 4);
+        badge.setVisibility(GONE);
+        LayoutParams position = new LayoutParams(-2, -2, gravity);
+        if (overlayHeader) position.bottomMargin = pad / 2;
+        else position.topMargin = pad / 2;
+        position.setMarginStart(pad / 2);
+        parent.addView(badge, position);
+        return badge;
+    }
+
     private String buttonDescription(Map<String, Object> button) {
         if ("expand".equals(button.get("action"))) {
             if (full) return getContext().getString(R.string.minimize);
@@ -2139,6 +2136,7 @@ final class CardView extends FrameLayout {
         return (String) button.getOrDefault("label", "dismiss".equals(button.get("action")) ? getContext().getString(R.string.dismiss) : button.get("id"));
     }
 
+    /** A button's text: its icon glyph (mdi or emoji) before its label; either part may be absent. */
     private CharSequence buttonText(Map<String, Object> button, String label) {
         android.text.SpannableStringBuilder text = new android.text.SpannableStringBuilder();
         Object icon = button.get("icon");
@@ -2385,7 +2383,7 @@ final class CardView extends FrameLayout {
                 ? progressTotalMs : Math.min(progressTotalMs, progressDeadline - now);
         float start = Math.max(0f, Math.min(1f, (float) remaining / progressTotalMs));
         progressBar.setScaleX(start);
-        if (!android.animation.ValueAnimator.areAnimatorsEnabled() || remaining <= 0) return;
+        if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return;
         progressMotion = android.animation.ValueAnimator.ofFloat(start, 0f);
         progressMotion.setDuration(remaining);
         progressMotion.setInterpolator(new android.view.animation.LinearInterpolator());

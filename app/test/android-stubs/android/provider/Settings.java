@@ -5,8 +5,6 @@ import java.util.HashMap;
 import java.util.Map;
 
 public final class Settings {
-    public static final String ACTION_ACCESSIBILITY_SETTINGS = "android.settings.ACCESSIBILITY_SETTINGS";
-
     private Settings() {}
 
     public static final class Secure {

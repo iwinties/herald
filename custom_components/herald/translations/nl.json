@@ -1682,7 +1682,8 @@
       "tour_duplicate_camera": "Kies elke camera maar één keer.",
       "tour_confirm": "Vink het bevestigingsvakje aan om deze cameraronde te verwijderen.",
       "webos_only": "Afspeelinstellingen voor webOS-camera’s gelden alleen voor LG-tv’s met webOS.",
-      "invalid_mac": "Vul het MAC-adres van de tv in, bijvoorbeeld 00:00:5E:00:53:01."
+      "invalid_mac": "Vul het MAC-adres van de tv in, bijvoorbeeld 00:00:5E:00:53:01.",
+      "usage_stats_save_failed": "Home Assistant kon je instelling voor gebruiksstatistieken niet opslaan. Probeer het opnieuw."
     }
   },
   "issues": {

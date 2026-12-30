@@ -150,10 +150,7 @@ final class MonitorSpec {
             Object title = request.get("title");
             String pageTitle = title instanceof String ? (String) title : "Cameras";
             wallTitle = pageTitle;
-            List<CardSpec> pages = new ArrayList<>();
-            for (int i = 0; i < parsed.size(); i += max)
-                pages.add(parsed.get(i).asWall(parsed.subList(i, Math.min(i + max, parsed.size())), pageTitle));
-            streams = Collections.unmodifiableList(pages);
+            streams = wallPages(parsed, max, pageTitle);
         } else {
             wallTitle = null;
             streams = rawSources;
@@ -178,18 +175,25 @@ final class MonitorSpec {
         this.tourTest = tourTest;
     }
 
+    private static List<CardSpec> wallPages(List<CardSpec> sources, int max, String title) {
+        List<CardSpec> pages = new ArrayList<>();
+        for (int i = 0; i < sources.size(); i += max)
+            pages.add(sources.get(i).asWall(sources.subList(i, Math.min(i + max, sources.size())), title));
+        return Collections.unmodifiableList(pages);
+    }
+
+    private List<CardSpec> tourSources(String cardId, boolean test) {
+        List<CardSpec> muted = new ArrayList<>(rawSources.size());
+        for (CardSpec source : rawSources) muted.add(source.forTour(cardId, test));
+        return Collections.unmodifiableList(muted);
+    }
+
     /** Produces a muted, tour-tagged MonitorSpec using the supplied isolated card ID. */
     MonitorSpec asTour(String tourId, boolean test, String cardId) {
-        List<CardSpec> mutedRaw = new ArrayList<>(rawSources.size());
-        for (CardSpec source : rawSources) mutedRaw.add(source.forTour(cardId, test));
-        List<CardSpec> unmodRaw = Collections.unmodifiableList(mutedRaw);
+        List<CardSpec> unmodRaw = tourSources(cardId, test);
         List<CardSpec> nextStreams;
         if (wall()) {
-            String title = wallTitle == null ? "Cameras" : wallTitle;
-            List<CardSpec> pages = new ArrayList<>();
-            for (int i = 0; i < unmodRaw.size(); i += max)
-                pages.add(unmodRaw.get(i).asWall(unmodRaw.subList(i, Math.min(i + max, unmodRaw.size())), title));
-            nextStreams = Collections.unmodifiableList(pages);
+            nextStreams = wallPages(unmodRaw, max, wallTitle == null ? "Cameras" : wallTitle);
         } else {
             nextStreams = unmodRaw;
         }
@@ -201,17 +205,13 @@ final class MonitorSpec {
 
     /** Downgrades a running Pro tour on expiry to a muted manual view sized to the Free baseline. */
     MonitorSpec downgradeToManual(int baselineWallCells, String cardId, int startIndex) {
-        List<CardSpec> mutedRaw = new ArrayList<>(rawSources.size());
-        for (CardSpec source : rawSources) mutedRaw.add(source.forTour(cardId, false));
-        List<CardSpec> unmodRaw = Collections.unmodifiableList(mutedRaw);
+        List<CardSpec> unmodRaw = tourSources(cardId, false);
         if (wall()) {
             int nextMax = Math.max(1, Math.min(max, baselineWallCells));
             String title = wallTitle == null ? "Cameras" : wallTitle;
-            List<CardSpec> pages = new ArrayList<>();
-            for (int i = 0; i < unmodRaw.size(); i += nextMax)
-                pages.add(unmodRaw.get(i).asWall(unmodRaw.subList(i, Math.min(i + nextMax, unmodRaw.size())), title));
+            List<CardSpec> pages = wallPages(unmodRaw, nextMax, title);
             int clamped = Math.max(0, Math.min(startIndex, pages.size() - 1));
-            return new MonitorSpec(Collections.unmodifiableList(pages), unmodRaw, "on_demand", null, clamped,
+            return new MonitorSpec(pages, unmodRaw, "on_demand", null, clamped,
                     false, hasFeedButtons, "wall", 0, nextMax, title, tourId, false);
         }
         int clamped = Math.max(0, Math.min(startIndex, unmodRaw.size() - 1));

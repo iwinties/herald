@@ -1,13 +1,11 @@
 package co.tbrkr.herald;
 
 import android.content.Context;
-import android.graphics.Color;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.view.ViewGroup;
 import android.webkit.JavascriptInterface;
-import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import java.io.IOException;
@@ -99,22 +97,9 @@ final class WebRtcWall {
         try (InputStream in = context.getResources().openRawResource(R.raw.webrtc)) {
             html = WebRtcPlayer.read(in);
         }
-        WebView page = new WebView(context);
+        WebView page = WebRtcPlayer.playerPage(context);
         web = page;
-        WebSettings settings = page.getSettings();
-        settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(true);
-        settings.setAllowFileAccess(false);
-        settings.setAllowContentAccess(false);
-        settings.setMediaPlaybackRequiresUserGesture(false);
-        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-        page.setBackgroundColor(Color.BLACK);
         page.addJavascriptInterface(new Bridge(), "heraldWall");
-        page.setWebChromeClient(new android.webkit.WebChromeClient() {
-            @Override public android.graphics.Bitmap getDefaultVideoPoster() {
-                return android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888);
-            }
-        });
         page.setWebViewClient(new WebViewClient() {
             @Override public void onPageFinished(WebView v, String url) {
                 if (web != page || released) return;
@@ -143,7 +128,7 @@ final class WebRtcWall {
                     for (SlotState s : slots) {
                         if (s.active && s.state != null && s.state.owns(s.gen)) {
                             if (s.perf != null) s.perf.stage("failure");
-                            s.state.failed(s.gen, PlaybackFailure.web("renderer died", s.whepUrl));
+                            s.state.failed(s.gen, PlaybackFailure.web("renderer died"));
                         }
                     }
                 }
@@ -186,11 +171,6 @@ final class WebRtcWall {
             targetUrl = split[0] == null ? "" : split[0];
             s.whepUrl = targetUrl;
             s.whepAuth = WebRtcSessions.basicAuth(split[1]);
-        }
-        if (perf != null && perf.attempt() != null) {
-            perf.attempt().engine("webview");
-            perf.attempt().surfacePath("WebView");
-            perf.attempt().transport(brokered != null ? "webrtc" : "whep");
         }
         String call = "startSlot(" + index + "," + s.gen + "," + Json.stringify(brokered != null ? "webrtc" : "whep")
                 + "," + Json.stringify(targetUrl)
@@ -307,7 +287,7 @@ final class WebRtcWall {
                 if (s == null) return;
                 Log.w("Herald", "webrtc wall[" + slot + "] " + s.spec.id + " failed: " + reason);
                 if (s.perf != null) s.perf.stage("failure");
-                s.state.failed(gen, PlaybackFailure.web(reason, s.whepUrl));
+                s.state.failed(gen, PlaybackFailure.web(reason));
             });
         }
         @JavascriptInterface public void offer(int slot, long gen, String sdp) {
@@ -344,12 +324,7 @@ final class WebRtcWall {
             });
         }
         @JavascriptInterface public void still(int slot, long gen, String dataUrl) {
-            String prefix = "data:image/jpeg;base64,";
-            if (dataUrl == null || !dataUrl.startsWith(prefix) || dataUrl.length() > 512 * 1024) return;
-            byte[] bytes;
-            try { bytes = android.util.Base64.decode(dataUrl.substring(prefix.length()), android.util.Base64.DEFAULT); }
-            catch (IllegalArgumentException malformed) { return; }
-            android.graphics.Bitmap frame = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+            android.graphics.Bitmap frame = WebRtcPlayer.decodeStill(dataUrl);
             if (frame != null) main.post(() -> {
                 SlotState s = liveSlot(slot, gen);
                 if (s != null && s.callbacks != null) s.callbacks.still(frame);

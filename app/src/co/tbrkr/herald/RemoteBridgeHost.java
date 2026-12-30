@@ -359,23 +359,22 @@ final class RemoteBridgeHost {
         return false;
     }
 
+    /** The capture this session and id still wait for, or null. */
+    private static CompletableFuture<Map<String, Object>> pendingCapture(long sid, long id) {
+        synchronized (LOCK) {
+            return sid == 0 || sid != sessionId || id == 0 || id != captureId ? null : capture;
+        }
+    }
+
     /** The add-on ended a capture without a key (inactive, or no active config): learn answers 409 now. */
     private static void learnRefused(long sid, long id) {
-        CompletableFuture<Map<String, Object>> pending;
-        synchronized (LOCK) {
-            if (sid == 0 || sid != sessionId || id == 0 || id != captureId || capture == null) return;
-            pending = capture;
-        }
-        pending.completeExceptionally(new IllegalStateException("shortcut off"));
+        CompletableFuture<Map<String, Object>> pending = pendingCapture(sid, id);
+        if (pending != null) pending.completeExceptionally(new IllegalStateException("shortcut off"));
     }
 
     private static void learnResult(long sid, long id, int keyCode, String device, String deviceName) {
-        CompletableFuture<Map<String, Object>> pending;
-        synchronized (LOCK) {
-            if (sid == 0 || sid != sessionId || id == 0 || id != captureId || capture == null) return;
-            pending = capture;
-        }
-        if (!RemoteKeys.learnable(keyCode)) return;
+        CompletableFuture<Map<String, Object>> pending = pendingCapture(sid, id);
+        if (pending == null || !RemoteKeys.learnable(keyCode)) return;
         pending.complete(Json.fields("ok", true, "key_code", keyCode,
                 "key_name", RemoteKeys.keyName(keyCode, KeyEvent.keyCodeToString(keyCode)),
                 "device", MonitorShortcut.descriptor(device), "device_name", MonitorShortcut.shown(deviceName)));

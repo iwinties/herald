@@ -63,7 +63,7 @@ public sealed class MockSamsungCertServer : IDisposable, IAsyncDisposable
     public string? OverrideRepositoryUrl { get; set; }
     public Func<string, Task>? OnRequestAsync { get; set; }
 
-    public MockSamsungCertServer()
+    public MockSamsungCertServer(bool strayCertAddonFirst = false)
     {
         _authorCaKey = RSA.Create(2048);
         _publicCaKey = RSA.Create(2048);
@@ -73,7 +73,9 @@ public sealed class MockSamsungCertServer : IDisposable, IAsyncDisposable
         PublicDistributorCaCert = CreateSelfSignedCa("CN=Mock Samsung VD Public Distributor CA, O=Mock Samsung", _publicCaKey);
         PartnerDistributorCaCert = CreateSelfSignedCa("CN=Mock Samsung VD Partner Distributor CA, O=Mock Samsung", _partnerCaKey);
 
-        _extensionZipBytes = BuildNestedExtensionZip(AuthorCaCert, PublicDistributorCaCert, PartnerDistributorCaCert);
+        _extensionZipBytes = strayCertAddonFirst
+            ? BuildExtensionZipWithStrayAddonFirst(AuthorCaCert, PublicDistributorCaCert, PartnerDistributorCaCert)
+            : BuildNestedExtensionZip(AuthorCaCert, PublicDistributorCaCert, PartnerDistributorCaCert);
 
         Port = AllocateFreePort();
         _listener = new HttpListener();
@@ -481,6 +483,30 @@ public sealed class MockSamsungCertServer : IDisposable, IAsyncDisposable
         X509Certificate2 publicCa,
         X509Certificate2 partnerCa)
     {
+        return CreateZipBytes(new Dictionary<string, byte[]>
+        {
+            ["binary/cert-add-on_2.0.75_ubuntu-64.zip"] = BuildCertAddonZip(authorCa, publicCa, partnerCa)
+        });
+    }
+
+    // No ubuntu-64 build, and an add-on with other CAs listed before the one under binary/.
+    private static byte[] BuildExtensionZipWithStrayAddonFirst(
+        X509Certificate2 authorCa,
+        X509Certificate2 publicCa,
+        X509Certificate2 partnerCa)
+    {
+        return CreateZipBytes(new Dictionary<string, byte[]>
+        {
+            ["old/cert-add-on_1.0.0_windows-64.zip"] = BuildCertAddonZip(partnerCa, authorCa, publicCa),
+            ["binary/cert-add-on_2.0.75_windows-64.zip"] = BuildCertAddonZip(authorCa, publicCa, partnerCa)
+        });
+    }
+
+    private static byte[] BuildCertAddonZip(
+        X509Certificate2 authorCa,
+        X509Certificate2 publicCa,
+        X509Certificate2 partnerCa)
+    {
         var jarBytes = CreateZipBytes(new Dictionary<string, byte[]>
         {
             [$"res/ca/{SamsungCaStore.AuthorCaFileName}"] = authorCa.RawData,
@@ -488,14 +514,9 @@ public sealed class MockSamsungCertServer : IDisposable, IAsyncDisposable
             [$"res/ca/{SamsungCaStore.PartnerDistributorCaFileName}"] = Encoding.UTF8.GetBytes(partnerCa.ExportCertificatePem())
         });
 
-        var certAddonZipBytes = CreateZipBytes(new Dictionary<string, byte[]>
-        {
-            ["plugins/org.tizen.common.cert_2.0.75.20260101.jar"] = jarBytes
-        });
-
         return CreateZipBytes(new Dictionary<string, byte[]>
         {
-            ["binary/cert-add-on_2.0.75_ubuntu-64.zip"] = certAddonZipBytes
+            ["plugins/org.tizen.common.cert_2.0.75.20260101.jar"] = jarBytes
         });
     }
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.11
+
+- Refuse `.ipk` packages whose control file defines the same field more than once.
+- Share archive inspection, token redaction and install/remove output classification across the installer and Homebrew catalog tools.
+
 ## 0.1.10
 
 - Renew Developer Mode soon after the installer starts, not only once a day.

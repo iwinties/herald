@@ -24,38 +24,6 @@ def _schema_options(schema, field_name):
     raise AssertionError(f"field {field_name!r} not in schema {schema}")
 
 
-def _pro_allowances():
-    return {
-        "baseline": "current",
-        "status_chips": 12,
-        "quick_controls": 10,
-        "custom_looks": 32,
-        "card_buttons": 6,
-        "phone_replies": 4,
-        "wall_cells": 9,
-        "rotation": True,
-        "timed_pages": True,
-        "preload_all": True,
-        "panels": 8,
-    }
-
-
-def _free_allowances():
-    return {
-        "baseline": "current",
-        "status_chips": 3,
-        "quick_controls": 2,
-        "custom_looks": 3,
-        "card_buttons": 2,
-        "phone_replies": 2,
-        "wall_cells": 4,
-        "rotation": False,
-        "timed_pages": False,
-        "preload_all": False,
-        "panels": 1,
-    }
-
-
 class StubPanelManager:
     """In-memory stub obeying the agreed T13 panel manager contract."""
 
@@ -209,7 +177,6 @@ class StubPanelManager:
 async def exercise(hass, a, b, root):
     from custom_components.herald.panel_flow import UNLINK_MODE_VALUE
 
-
     entry = await pair(hass, a)
     box = entry.runtime_data
     options_mgr = hass.config_entries.options
@@ -259,7 +226,7 @@ async def exercise(hass, a, b, root):
     )
     before_free_options = dict(entry.options)
     box.data["pro"] = False
-    box.data["allowances_v1"] = _free_allowances()
+    box.data["allowances_v1"] = a.policy()["allowances_v1"]
     box.data["free_card_buttons"] = 2
     box.data["max_card_buttons"] = 6
     box.data["edition"] = "standard"
@@ -310,12 +277,12 @@ async def exercise(hass, a, b, root):
     # 3. Enable Pro and test all 7 operations + live entry.options preservation.
     a.flags["pro"] = True
     a.flags["panels_v1"] = True
-    a.flags["allowances_v1"] = _pro_allowances()
+    a.flags["allowances_v1"] = a.policy(license="pro")["allowances_v1"]
     a.flags["free_card_buttons"] = 2
     a.flags["max_card_buttons"] = 6
     box.data["panels_v1"] = True
     box.data["pro"] = True
-    box.data["allowances_v1"] = _pro_allowances()
+    box.data["allowances_v1"] = a.policy(license="pro")["allowances_v1"]
     box.data["free_card_buttons"] = 2
     box.data["max_card_buttons"] = 6
     box.data["viewing_mode"] = "normal"
@@ -591,7 +558,7 @@ async def exercise(hass, a, b, root):
 
     # Also verify Guest mode + Free preview hides names.
     box.data["pro"] = False
-    box.data["allowances_v1"] = _free_allowances()
+    box.data["allowances_v1"] = a.policy()["allowances_v1"]
     gf_init = await open_options()
     gf_view = await configure(gf_init, {"next_step_id": "quick_controls_panels"})
     assert gf_view["step_id"] == "panels_free"
@@ -600,7 +567,7 @@ async def exercise(hass, a, b, root):
     options_mgr.async_abort(gf_view["flow_id"])
 
     box.data["pro"] = True
-    box.data["allowances_v1"] = _pro_allowances()
+    box.data["allowances_v1"] = a.policy(license="pro")["allowances_v1"]
     box.data["viewing_mode"] = "normal"
     print("PASS Guest mode suppresses panel names on overview, Free preview and every form")
 
@@ -654,7 +621,7 @@ async def exercise(hass, a, b, root):
     exp_mid_form = await configure(exp_mid_menu, {"next_step_id": "panels_rename"})
     before_calls = len(stub.calls)
     box.data["pro"] = False
-    box.data["allowances_v1"] = _free_allowances()
+    box.data["allowances_v1"] = a.policy()["allowances_v1"]
     locked_res = await configure(
         exp_mid_form, {"panel_id": "movie_night", "name": "Blocked"}
     )
@@ -663,7 +630,7 @@ async def exercise(hass, a, b, root):
     options_mgr.async_abort(locked_res["flow_id"])
 
     box.data["pro"] = True
-    box.data["allowances_v1"] = _pro_allowances()
+    box.data["allowances_v1"] = a.policy(license="pro")["allowances_v1"]
     print("PASS stale revisions preserve original revision, external options and Pro lock")
 
     # 7. Every recognized manager error key surfaces cleanly on edit and describe.

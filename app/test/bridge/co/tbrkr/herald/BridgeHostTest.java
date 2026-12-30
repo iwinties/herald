@@ -24,11 +24,8 @@ import static co.tbrkr.herald.RemoteBridgeContract.*;
  * PLAN-20261215-remote-keys-addon review findings 3, 4 and 6.
  */
 public final class BridgeHostTest {
-    /** One event-only learned key (Pro) and one free HUD key. */
     static final String RED = "{\"id\":\"red\",\"name\":\"Red\",\"key_code\":183,\"device\":null,\"device_name\":null,"
             + "\"press\":\"event\",\"hold\":\"none\",\"double\":\"none\",\"keep_normal\":false}";
-    static final String RED_AS_HUD = "{\"id\":\"red\",\"name\":\"Red\",\"key_code\":184,\"device\":null,\"device_name\":null,"
-            + "\"press\":\"hud\",\"hold\":\"none\",\"double\":\"none\",\"keep_normal\":false}";
 
     private BridgeHostTest() {}
 

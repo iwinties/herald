@@ -134,9 +134,6 @@ def build_axml_manifest(
     str_start = sp_hdr_size + 4 * len(strings)
     sp_size = str_start + len(pool_data)
     sp_chunk = (
-        struct.pack("<HHIIIIIII", 0x0001, sp_hdr_size, sp_size, len(strings), 0, 0, str_start, 0, 0)[:sp_hdr_size]
-    )
-    sp_chunk = (
         struct.pack("<HHI", 0x0001, sp_hdr_size, sp_size)
         + struct.pack("<IIIII", len(strings), 0, 0, str_start, 0)
         + struct.pack(f"<{len(strings)}I", *offsets)
@@ -1480,7 +1477,6 @@ async def exercise(hass, a, b, root):
             saved_options = dict(box.entry.options)
             import time as _time
             from homeassistant.helpers import issue_registry as ir
-            from custom_components.herald.repairs import async_create_fix_flow
 
             async def fail_poll(ago):
                 box.unreachable_since = _time.monotonic() - ago

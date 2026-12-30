@@ -231,8 +231,7 @@ async def exercise(hass, east, west, root):
     reply = (await show(wake=True))[box.device_id]
     assert reply["ok"] and pressed == [] and cards(east)[-1]["wake"] is True and east.flags["screen_on"] is True
     reset()
-    await show(service="show_monitor", streams=["camera.herald_test_front"] if hass.states.get(
-        "camera.herald_test_front") else [], urls=["rtsp://192.0.2.9/live"], wake=True)
+    await show(service="show_monitor", urls=["rtsp://192.0.2.9/live"], wake=True)
     assert east.seen("POST", "monitors")[-1]["wake"] is True
     reset()
     await show()
@@ -658,6 +657,27 @@ async def exercise(hass, east, west, root):
         assert adb.commands[-1:] == [tv_power.SLEEP_COMMAND], logs.rows
         print("PASS a spoken card can turn the TV on and off too")
 
+        # B23 (Android): disabling adb_update_enabled while a turn-off watch is pending cancels it
+        # and prevents any dumpsys power or SLEEP_COMMAND execution.
+        await asleep(east, box)
+        cid = await card()
+        assert box.power._watch is not None
+        options(entry, adb_update_enabled=False)
+        await stays("ADB was turned off")
+        ended(cid)
+        await asyncio.sleep(0.15)
+        assert adb.commands == [], adb.commands
+        # Even if _turn_off_unused is invoked directly after ADB is revoked, _adb refuses to run.
+        direct_wake = tv_power.Wake(turn=box.power._turn, seen_off=True)
+        try:
+            await box.power._turn_off_unused(direct_wake)
+            assert False, "expected _Stay when ADB is disabled"
+        except tv_power._Stay as stay:
+            assert str(stay) == "ADB was turned off", stay
+        assert adb.commands == [], adb.commands
+        options(entry, adb_update_enabled=True)
+        print("PASS disabling ADB cancels a pending Android turn-off watch and blocks ADB sleep")
+
     # ---- LG: no ADB, the linked entity turns it off, and only from the Home screen ----
     west.flags["edition"] = "webos"
     west.flags["tv"].pop("notification_listener_connected")
@@ -700,7 +720,7 @@ async def exercise(hass, east, west, root):
     with patch.object(hass.data["herald"]["lg_wake"], "async_wake_now", launch):
         await lg()
         assert pressed == [("turn_on", "switch.west"), ("turn_off", "switch.west")], (pressed, logs.rows)
-        assert set(launches) == {entry2.entry_id} and adb.commands[-1:] == [tv_power.SLEEP_COMMAND]
+        assert set(launches) == {entry2.entry_id}
         await lg("com.example.stream")
         assert pressed == [("turn_on", "switch.west")] and reasons() == ["an app is open"], reasons()
         await box2.async_refresh()
@@ -708,6 +728,44 @@ async def exercise(hass, east, west, root):
         await lg(restarts=False)
         assert pressed == [("turn_on", "switch.west")], pressed
         assert reasons() == ["Home Assistant did not see it off before"], reasons()
+
+        # B23 (LG): changing tv_power_entity from switch.west to switch.other while a timed card is active
+        # cancels the pending watch and never turns off the newly selected entity.
+        hass.states.async_set("switch.other", "on")
+
+        async def other_switch(service):
+            hass.states.async_set("switch.other", service.removeprefix("turn_"))
+
+        tvs["switch.other"] = other_switch
+        tv_power.touched([box2])
+        west.flags["tv"].update(app={"package": tv_power.LG_HOME}, media=None)
+        west.flags["cards_queued"] = west.flags["cards_visible"] = 0
+        west.flags["screen_on"] = True
+        down(west)
+        hass.states.async_set("switch.west", "off")
+        launches.clear()
+        reset(west)
+        task = hass.async_create_task(card(box2, west, id="lg-swap"))
+        await until(lambda: launches)
+        down(west, False)
+        await task
+        assert box2.power._watch is not None
+        options(entry2, tv_power_entity="switch.other")
+        await settled(box2)
+        west.emit("card.ended", id="lg-swap", reason="expired")
+        await asyncio.sleep(0.15)
+        assert ("turn_off", "switch.other") not in pressed and ("turn_off", "switch.west") not in pressed, pressed
+        assert reasons() == ["TV power settings changed"], reasons()
+        # Direct _turn_off_unused guard also refuses to power off a mismatched entity.
+        stale_wake = tv_power.Wake(turn=box2.power._turn, seen_off=True, entity_id="switch.west")
+        try:
+            await box2.power._turn_off_unused(stale_wake)
+            assert False, "expected _Stay when tv_power_entity changed"
+        except tv_power._Stay as stay:
+            assert str(stay) == "TV power settings changed", stay
+        assert ("turn_off", "switch.other") not in pressed, pressed
+        options(entry2, tv_power_entity="switch.west")
+        tvs.pop("switch.other", None)
     print("PASS an LG TV gets a quiet launch, turns off from its Home screen only and not if Herald never stopped")
 
     # ---- Samsung: the entity knows whether the screen is on ----

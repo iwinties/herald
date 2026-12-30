@@ -18,10 +18,9 @@ final class PairingText {
     }
 
     static final class Layout {
-        final int[] window; // left, top, exclusive right, exclusive bottom (CardFrame)
         final int[] body;   // left, top, width, height in screen pixels
         final int[][] boxes = new int[6][4]; // same representation as body
-        final int badgeY, titleY, subtitleY, progressY, footerY; // relative to body
+        final int badgeY, progressY, footerY; // relative to body
         final int column;   // width of the text and digits; the QR code stands to their right
         final int[] qr;     // left, top, side, caption top relative to body, or null without a QR code
 
@@ -34,12 +33,12 @@ final class PairingText {
             qr = withQr ? new int[]{column, qrY, side, qrY + side + caption} : null;
             int[] insets = CardFrame.insets(px(sh, 16), px(sh, 4), 0);
             int[][] origins = new int[1][2];
-            window = CardFrame.place("center", sw, sh, new int[][]{{width, height}},
-                    new boolean[]{false}, 0, new int[][]{insets}, origins)[0];
+            CardFrame.place("center", sw, sh, new int[][]{{width, height}},
+                    new boolean[]{false}, 0, new int[][]{insets}, origins);
             body = new int[]{origins[0][0], origins[0][1], width, height};
             badgeY = top + px(sh, 30);
-            titleY = badgeY + px(sh, 40) + px(sh, 16);
-            subtitleY = titleY + px(sh, 45) + px(sh, 8);
+            int titleY = badgeY + px(sh, 40) + px(sh, 16);
+            int subtitleY = titleY + px(sh, 45) + px(sh, 8);
             int rowY = subtitleY + px(sh, 30) + px(sh, 24);
             int boxW = px(sh, 45), boxH = px(sh, 60);
             int gap = px(sh, 8), groupGap = px(sh, 20);

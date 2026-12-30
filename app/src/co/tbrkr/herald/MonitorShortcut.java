@@ -60,9 +60,6 @@ public final class MonitorShortcut extends AccessibilityService {
         return context.getSharedPreferences("monitor_shortcut", MODE_PRIVATE).getBoolean("hud", false);
     }
 
-    /** The preference is shared with the Herald Remote Keys add-on: RemoteShortcutHost owns the write. */
-    static void targetHud(Context context, boolean enabled) { RemoteShortcutHost.targetHud(context, enabled); }
-
     private static boolean hudReady() {
         HeraldService service = HeraldService.instance();
         return service != null && service.canOpenHud();
@@ -170,9 +167,6 @@ public final class MonitorShortcut extends AccessibilityService {
         return KeyPolicy.shortcutSupported(mode, Build.VERSION.SDK_INT, m -> service.getSystemActions().stream()
                 .anyMatch(item -> item.getId() == (m == 2 ? GLOBAL_ACTION_BACK : GLOBAL_ACTION_DPAD_CENTER)));
     }
-
-    /** The preference is shared with the Herald Remote Keys add-on: RemoteShortcutHost owns the write. */
-    static void select(Context context, int mode) { RemoteShortcutHost.select(context, mode); }
 
     static void refresh() {
         // Request threads (remote key saves, learn) hand this to the main thread, where key events run.
@@ -311,8 +305,6 @@ public final class MonitorShortcut extends AccessibilityService {
             main.postAtTime(volumeRepeat, volumeDown + ViewConfiguration.getKeyRepeatTimeout());
         } else if (event.getAction() == KeyEvent.ACTION_DOWN && key == volumeKey) {
             volumeSawRepeat = true;
-        } else if (event.getAction() == KeyEvent.ACTION_UP && key == volumeKey) {
-            stopVolumeRepeat();
         }
     }
 

@@ -120,12 +120,6 @@ final class Api {
         Http.write(out, status, Json.stringify(result));
     }
 
-    private static Map<String, Object> settingsResponse(Map<String, Object> document) {
-        Map<String, Object> response = Json.fields("ok", true);
-        response.putAll(document);
-        return response;
-    }
-
     private void putSettings(Map<String, Object> patch, OutputStream out) throws IOException {
         Map<String, Object> doc;
         int before, after, revision;
@@ -141,7 +135,7 @@ final class Api {
         }
         if (dndChanged) cards.tick();
         try {
-            Http.write(out, 200, Json.stringify(settingsResponse(doc)));
+            Http.write(out, 200, Json.stringify(withOk(doc)));
         } finally {
             if (before != after) portChange.afterReply(revision, after);
         }
@@ -303,7 +297,7 @@ final class Api {
             case "/v1/status":
                 method(req, "GET");
                 Map<String, Object> status = Json.fields("ok", true, "version", version, "api", 2,
-                        "tls_failures", backend.tlsFailures(), "id", id, "name", settings.name(), "stream", events.stream, "event_seq", events.latest(),
+                        "tls_failures", backend.tlsFailures(), "id", id, "name", settings.name(), "stream", events.stream,
                         "screen_on", backend.screenOn(), "overlay_allowed", backend.overlayAllowed(),
                         "sound_playing", backend.soundPlaying(), "quiet_seconds", 0, "settings_revision", settings.revision(),
                         "mqtt", "off", "ntfy", "off", "compat", "off");
@@ -385,24 +379,16 @@ final class Api {
                 return backend.runDiagnosticsProbe();
             }
             case "/v1/license":
-                if (req.method.equals("GET")) {
-                    Map<String, Object> out = Json.fields("ok", true);
-                    out.putAll(entitlements.status());
-                    return out;
-                }
+                if (req.method.equals("GET")) return withOk(entitlements.status());
                 if (req.method.equals("DELETE")) {
                     entitlements.clearLicense();
-                    Map<String, Object> out = Json.fields("ok", true);
-                    out.putAll(entitlements.status());
-                    return out;
+                    return withOk(entitlements.status());
                 }
                 method(req, "POST");
                 Object rawTok = body(req, in).get("token");
                 if (!(rawTok instanceof String)) throw new Failure(400, "bad token");
                 entitlements.activate((String) rawTok);
-                Map<String, Object> out = Json.fields("ok", true);
-                out.putAll(entitlements.status());
-                return out;
+                return withOk(entitlements.status());
             case "/v1/license/export":
                 method(req, "GET");
                 return Json.fields("ok", true, "token", entitlements.rawToken());
@@ -509,7 +495,7 @@ final class Api {
                 return Json.fields("ok", true);
             case "/v1/settings":
                 method(req, "GET");
-                return settingsResponse(settings.document());
+                return withOk(settings.document());
             case "/v1/looks":
                 method(req, "GET");
                 return Json.fields("ok", true, "looks", settings.looks());

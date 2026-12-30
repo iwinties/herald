@@ -1682,7 +1682,8 @@
       "tour_duplicate_camera": "Elige cada cámara una sola vez.",
       "tour_confirm": "Marca la casilla de confirmación para eliminar este recorrido de cámaras.",
       "webos_only": "Los ajustes de reproducción de cámara de webOS solo se aplican a televisores LG webOS.",
-      "invalid_mac": "Introduce la dirección MAC del televisor, por ejemplo 00:00:5E:00:53:01."
+      "invalid_mac": "Introduce la dirección MAC del televisor, por ejemplo 00:00:5E:00:53:01.",
+      "usage_stats_save_failed": "Home Assistant no ha podido guardar el ajuste de estadísticas de uso. Vuelve a intentarlo."
     }
   },
   "issues": {

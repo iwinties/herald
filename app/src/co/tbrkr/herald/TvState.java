@@ -49,16 +49,10 @@ import java.util.function.BooleanSupplier;
 final class TvState {
     private static final String TAG = HeraldService.TAG;
 
-    // Fire OS verdicts remain pending until T10; Fire TV support comes from runtime grant detection.
-    private static final boolean T01_FIRE_OS_USAGE_STATS_FAILED = false;
-    private static final boolean T01_FIRE_OS_NOTIFICATION_LISTENER_FAILED = false;
-    private static final boolean T01_FIRE_OS_BAL_FAILED = false;
-
     private static final int[] ARTWORK_QUALITIES = {80, 65, 50};
 
     private final Context ctx;
     private final EventLog events;
-    private final String edition;
     private final BooleanSupplier overlayAllowed;
     private final BooleanSupplier screenOn;
     private final PackageManager pm;
@@ -71,7 +65,6 @@ final class TvState {
     private final boolean isFireTv;
     private final boolean usageStatsSupported;
     private final boolean notificationListenerSupported;
-    private final boolean appLaunchSupported;
 
     private final HandlerThread thread;
     private final Handler handler;
@@ -101,7 +94,6 @@ final class TvState {
             BooleanSupplier overlayAllowed, BooleanSupplier screenOn) {
         this.ctx = ctx.getApplicationContext();
         this.events = events;
-        this.edition = edition;
         this.overlayAllowed = overlayAllowed;
         this.screenOn = screenOn;
         this.pm = this.ctx.getPackageManager();
@@ -114,9 +106,8 @@ final class TvState {
         this.isFireTv = pm.hasSystemFeature("amazon.hardware.fire_tv")
                 || "Amazon".equalsIgnoreCase(Build.MANUFACTURER);
         boolean stateDeclared = !isPlay && hasNotificationListenerDeclared(this.ctx);
-        this.usageStatsSupported = stateDeclared && !(isFireTv && T01_FIRE_OS_USAGE_STATS_FAILED);
-        this.notificationListenerSupported = stateDeclared && !(isFireTv && T01_FIRE_OS_NOTIFICATION_LISTENER_FAILED);
-        this.appLaunchSupported = !(isFireTv && T01_FIRE_OS_BAL_FAILED);
+        this.usageStatsSupported = stateDeclared;
+        this.notificationListenerSupported = stateDeclared;
 
         if (usageStatsSupported || notificationListenerSupported) {
             this.thread = new HandlerThread("herald-tv-state");
@@ -236,7 +227,7 @@ final class TvState {
     }
 
     private boolean watchNextAllowed() {
-        return usageStatsSupported && !isFireTv && Build.VERSION.SDK_INT >= 26
+        return usageStatsSupported && !isFireTv
                 && ctx.checkSelfPermission("android.permission.READ_TV_LISTINGS") == PackageManager.PERMISSION_GRANTED;
     }
 
@@ -668,7 +659,7 @@ final class TvState {
         Map<String, Object> out = accessStatus();
         Map<String, Object> appSnap = Boolean.TRUE.equals(out.get("usage_stats_allowed")) ? copyMap(currentApp) : null;
         Map<String, Object> mediaSnap = Boolean.TRUE.equals(out.get("notification_listener_connected")) ? copyMap(currentMedia) : null;
-        out.put("app_launch_supported", appLaunchSupported);
+        out.put("app_launch_supported", true);
         out.put("volume_fixed", audio != null && audio.isVolumeFixed());
         int volume = 0, volumeMax = 0;
         boolean silenced = false;
@@ -676,7 +667,7 @@ final class TvState {
             try {
                 int vol = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
                 int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-                boolean muted = Build.VERSION.SDK_INT >= 23 && audio.isStreamMute(AudioManager.STREAM_MUSIC);
+                boolean muted = audio.isStreamMute(AudioManager.STREAM_MUSIC);
                 out.putAll(TvControl.musicVolumeStatus(vol, max, muted));
                 volume = vol;
                 volumeMax = max;
@@ -759,7 +750,6 @@ final class TvState {
     }
 
     Map<String, Object> launch(TvControl.LaunchRequest req) {
-        if (!appLaunchSupported) throw new Api.Failure(409, "not available");
         if (Build.VERSION.SDK_INT >= 29 && !overlayAllowed.getAsBoolean()) {
             throw new Api.Failure(409, "overlay not allowed");
         }

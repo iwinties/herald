@@ -603,7 +603,7 @@ function gunzipBounded(gzipBuffer, maxOutputLength, memberName) {
 }
 
 function parseDebianControl(text) {
-  const control = {};
+  const control = Object.create(null);
   const lines = text.replace(/\r\n/g, "\n").split("\n");
   let currentKey = null;
 
@@ -626,6 +626,9 @@ function parseDebianControl(text) {
     const val = line.slice(colonIdx + 1).trim();
     if (!/^[A-Za-z0-9-]+$/.test(key)) {
       throw createInspectorError("IPK_CONTROL_INVALID", `Invalid control field name "${key}"`);
+    }
+    if (Object.hasOwn(control, key)) {
+      throw createInspectorError("IPK_CONTROL_INVALID", `Duplicate control field "${key}"`);
     }
     control[key] = val;
     currentKey = key;

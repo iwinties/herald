@@ -45,7 +45,7 @@ public final class ShellReceiver extends BroadcastReceiver {
                     ttl = -1;
                 }
             }
-            boolean armed = HeraldService.armBootstrap(context, hash, nonce, ttl, client);
+            boolean armed = HeraldService.armBootstrap(hash, nonce, ttl, client);
             setResultCode(armed ? android.app.Activity.RESULT_OK : android.app.Activity.RESULT_CANCELED);
         }
     }

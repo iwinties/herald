@@ -13,7 +13,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Semaphore;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -218,10 +217,6 @@ final class AwayInbox implements CardBoard.Away {
         boolean hold;            // only for "unlink": saved for crash recovery, not sent until abort/restart
         boolean persisted;       // true once written to disk (allows emergency abort unlink even if later save fails)
         long sentGen;
-
-        PendingControl(String type, String link, String secretHash, String replaces) {
-            this(type, link, secretHash, replaces, false);
-        }
 
         PendingControl(String type, String link, String secretHash, String replaces, boolean hold) {
             this.type = type;
@@ -483,7 +478,7 @@ final class AwayInbox implements CardBoard.Away {
         boolean putAside = false;
         boolean off;
         synchronized (board) {
-            LoadResult lr = loadFromJson(raw, true);
+            LoadResult lr = loadFromJson(raw);
             storeUnknown = false;
             if (!lr.ok) {
                 resetAllLocked();
@@ -763,10 +758,6 @@ final class AwayInbox implements CardBoard.Away {
     }
 
     private void saveBestEffort() { persistIfDirty(); }
-
-    private void saveOrThrow() {
-        if (!persistIfDirty()) throw new Api.Failure(500, "away store failed");
-    }
 
     private static final class FrameToSend {
         final String json;
@@ -1120,7 +1111,6 @@ final class AwayInbox implements CardBoard.Away {
     }
 
     void setBox(String box, Long paidThroughFromServer) {
-        boolean changed = false;
         synchronized (board) {
             if (!AwaySeal.validBox(this.boxId, box)) return;
             this.box = box;
@@ -1130,9 +1120,8 @@ final class AwayInbox implements CardBoard.Away {
             hasState = true;
             stateVersion++;
             updateActiveOrStoredLocked();
-            changed = true;
         }
-        if (changed) saveBestEffort();
+        saveBestEffort();
     }
 
     void clearBoxForRecreate() {
@@ -1270,7 +1259,7 @@ final class AwayInbox implements CardBoard.Away {
             if (link != null) {
                 removeLinkLocked(link, true);
             } else {
-                queueUnlinkLocked(linkId);
+                queueUnlinkLocked(linkId, false);
             }
             changed = stateVersion != before;
         }
@@ -1540,7 +1529,7 @@ final class AwayInbox implements CardBoard.Away {
      */
     private void commitOrUndoLocked(String nextJson, long nextVersion, boolean priorHasState,
                                     long priorVersion, long addedBeforeSave, List<PendingControl> written,
-                                    Runnable undoOwnFieldsLocked, Runnable onSavedLocked) {
+                                    Runnable undoOwnFieldsLocked) {
         long writtenBytes;
         try {
             writtenBytes = saveMeasured(nextJson);
@@ -1579,7 +1568,6 @@ final class AwayInbox implements CardBoard.Away {
             lastStoreBytes = writtenBytes;
             unsavedAddedBytes = Math.max(0L, unsavedAddedBytes - addedBeforeSave);
             for (PendingControl c : written) c.persisted = true;
-            if (onSavedLocked != null) onSavedLocked.run();
             if (stateVersion == nextVersion) {
                 if (nextVersion > savedVersion) savedVersion = nextVersion;
                 storeMaybeDirty = false;
@@ -1680,9 +1668,8 @@ final class AwayInbox implements CardBoard.Away {
                 }
                 pendingPass = prevPendingPass;
                 passSentGen = prevPassSentGen;
-            }, null);
+            });
         }
-        ensureWorker();
         wakeWorker();
         sender.onPassAccepted();
         sender.wakeLink();
@@ -1766,7 +1753,7 @@ final class AwayInbox implements CardBoard.Away {
                         serverEndedPlan = prevServerEnded;
                         nextDailyCheckSec = prevNextDailyCheck;
                     }
-                }, null);
+                });
             } else {
                 // D3 / E1: serialize target-off JSON WITHOUT mutating live links/entries before store.save
                 // succeeds, and capture stateVersion so concurrent mutations during save are never counted as saved.
@@ -1862,7 +1849,6 @@ final class AwayInbox implements CardBoard.Away {
             }
         }
         if (needWake) {
-            ensureWorker();
             wakeWorker();
             sender.wakeLink();
         }
@@ -1874,7 +1860,6 @@ final class AwayInbox implements CardBoard.Away {
      * Runs on the inbox worker thread (never inside Settings). Returns true if state was ended.
      */
     boolean onServerChangedIfDifferent(String desiredServer) {
-        boolean changed;
         synchronized (board) {
             boolean hadSomething = hasState || enabled || plan != null || pass != null || box != null || boxId != null;
             if (!hadSomething) return false;
@@ -1922,13 +1907,10 @@ final class AwayInbox implements CardBoard.Away {
             hasState = true;
             stateVersion++;
             updateActiveOrStoredLocked();
-            changed = true;
         }
-        if (changed) {
-            saveBestEffort();
-            wakeWorker();
-        }
-        return changed;
+        saveBestEffort();
+        wakeWorker();
+        return true;
     }
 
     void deleteLinkForOwner(String ownerId) {
@@ -2015,7 +1997,7 @@ final class AwayInbox implements CardBoard.Away {
             commitOrUndoLocked(nextJson, nextVersion, priorHasState, priorVersion, addedBeforeSave, written, () -> {
                 controls.remove(linkCtrl);
                 controls.remove(heldUnlinkCtrl);
-            }, null);
+            });
             return prep;
         }
     }
@@ -2130,11 +2112,11 @@ final class AwayInbox implements CardBoard.Away {
                             if ("waiting".equals(e.state) || "shown".equals(e.state)) cardsToDrop.add(e.cardId);
                         }
                         controls.removeIf(c -> "link".equals(c.type) && oldNow.id.equals(c.link));
-                        PendingControl oldCtrl = queueUnlinkReturningLocked(oldNow.id);
+                        PendingControl oldCtrl = queueUnlinkLocked(oldNow.id, true);
                         if (oldCtrl != null && oldNow == oldAtSnap && oldUnlinkWritten[0]) {
                             oldCtrl.persisted = true;
                         }
-                        pendingReplacementUnlink = oldNow.id;
+                        if (oldCtrl != null) pendingReplacementUnlink = oldNow.id;
                     }
                     links.add(newLink);
                     hasState = true;
@@ -2187,8 +2169,7 @@ final class AwayInbox implements CardBoard.Away {
         boolean removedCtrl = controls.removeIf(c -> "link".equals(c.type) && newLinkId.equals(c.link));
         boolean sameBox = expectedBox == null || expectedBox.equals(box);
         if (enabled && !pendingOff && box != null && sameBox) {
-            activateHeldUnlinkLocked(newLinkId);
-            pendingReplacementUnlink = newLinkId;
+            if (activateHeldUnlinkLocked(newLinkId)) pendingReplacementUnlink = newLinkId;
             stateVersion++;
             updateActiveOrStoredLocked();
             return true;
@@ -2510,20 +2491,20 @@ final class AwayInbox implements CardBoard.Away {
             if ("waiting".equals(e.state) || "shown".equals(e.state)) board.dropAway(e.cardId, true);
         }
         controls.removeIf(c -> "link".equals(c.type) && link.id.equals(c.link));
-        if (queueUnlink) queueUnlinkLocked(link.id);
+        if (queueUnlink) queueUnlinkLocked(link.id, false);
         stateVersion++;
     }
 
-    private void activateHeldUnlinkLocked(String linkId) {
-        if (!AwaySeal.validLinkId(linkId)) return;
+    private boolean activateHeldUnlinkLocked(String linkId) {
+        if (!AwaySeal.validLinkId(linkId)) return false;
         for (PendingControl c : controls) {
             if ("unlink".equals(c.type) && linkId.equals(c.link)) {
                 c.hold = false;
                 c.sentGen = 0;
-                return;
+                return true;
             }
         }
-        queueUnlinkLocked(linkId);
+        return queueUnlinkLocked(linkId, true) != null;
     }
 
     private boolean hasActiveUnlinkLocked(String linkId) {
@@ -2533,11 +2514,11 @@ final class AwayInbox implements CardBoard.Away {
         return false;
     }
 
-    private void queueUnlinkLocked(String linkId) {
-        queueUnlinkReturningLocked(linkId);
-    }
-
-    private PendingControl queueUnlinkReturningLocked(String linkId) {
+    /**
+     * {@code overLimit}: a join that replaces or gives up a link is waited for, one at a time. Its unlink is queued
+     * even at the limit, because the next join waits for the server's answer to it.
+     */
+    private PendingControl queueUnlinkLocked(String linkId, boolean overLimit) {
         if (!AwaySeal.validLinkId(linkId)) return null;
         int activeUnlinks = 0;
         for (PendingControl c : controls) {
@@ -2554,7 +2535,7 @@ final class AwayInbox implements CardBoard.Away {
                 if (!c.hold) activeUnlinks++;
             }
         }
-        if (activeUnlinks >= MAX_PENDING_UNLINKS) return null;
+        if (activeUnlinks >= MAX_PENDING_UNLINKS && !overLimit) return null;
         PendingControl added = new PendingControl("unlink", linkId, null, null, false);
         controls.add(added);
         hasState = true;
@@ -2773,7 +2754,6 @@ final class AwayInbox implements CardBoard.Away {
     private String toCommitLinkJsonLocked(PreparedLink prep, PhoneLink newLink, PhoneLink oldAtSnap,
                                           List<PendingControl> writtenControls, boolean[] oldUnlinkWrittenOut) {
         List<Map<String, Object>> ctrlList = new ArrayList<>(controls.size() + 1);
-        int activeUnlinks = 0;
         boolean oldUnlinkExists = false;
         for (PendingControl c : controls) {
             if (prep.linkId.equals(c.link)
@@ -2788,7 +2768,6 @@ final class AwayInbox implements CardBoard.Away {
                 hold = false;
                 oldUnlinkExists = true;
             }
-            if ("unlink".equals(c.type) && !hold) activeUnlinks++;
             Map<String, Object> row = Json.fields("t", c.type, "link", c.link);
             if (c.secretHash != null) row.put("secret_hash", c.secretHash);
             if (c.replaces != null) row.put("replaces", c.replaces);
@@ -2797,12 +2776,8 @@ final class AwayInbox implements CardBoard.Away {
             writtenControls.add(c);
         }
         if (oldAtSnap != null && AwaySeal.validLinkId(oldAtSnap.id)) {
-            if (oldUnlinkExists) {
-                oldUnlinkWrittenOut[0] = true;
-            } else if (activeUnlinks < MAX_PENDING_UNLINKS) {
-                ctrlList.add(Json.fields("t", "unlink", "link", oldAtSnap.id));
-                oldUnlinkWrittenOut[0] = true;
-            }
+            if (!oldUnlinkExists) ctrlList.add(Json.fields("t", "unlink", "link", oldAtSnap.id));
+            oldUnlinkWrittenOut[0] = true;
         }
         List<PhoneLink> nextLinks = new ArrayList<>(links.size() + 1);
         for (PhoneLink l : links) {
@@ -2902,7 +2877,7 @@ final class AwayInbox implements CardBoard.Away {
     }
 
     @SuppressWarnings("unchecked")
-    private LoadResult loadFromJson(String raw, boolean startup) {
+    private LoadResult loadFromJson(String raw) {
         final Map<String, Object> doc;
         try {
             doc = Json.parse(raw);
@@ -2987,31 +2962,25 @@ final class AwayInbox implements CardBoard.Away {
                     String link = reqString(c.get("link"));
                     boolean hold = Boolean.TRUE.equals(c.get("hold"));
                     if ("link".equals(type)) {
-                        if (startup) {
-                            // B10: any in-flight link on restart never answered the phone; drop link control.
-                            dropped = true;
-                            continue;
-                        }
-                        PendingControl loaded = new PendingControl(type, link, optString(c.get("secret_hash")), optString(c.get("replaces")), false);
-                        loaded.persisted = true;
-                        controls.add(loaded);
+                        // B10: any in-flight link on restart never answered the phone; drop link control.
+                        dropped = true;
+                        continue;
                     } else if ("unlink".equals(type)) {
                         if (!AwaySeal.validLinkId(link)) { dropped = true; continue; }
-                        boolean effectiveHold = startup ? false : hold;
-                        if (startup && hold) dropped = true; // activate crash-recovery unlink on restart
+                        if (hold) dropped = true; // activate crash-recovery unlink on restart
                         boolean dup = false;
                         for (PendingControl existing : controls) {
                             if ("unlink".equals(existing.type) && link.equals(existing.link)) {
-                                if (!effectiveHold) existing.hold = false;
-                                existing.persisted = true;
                                 dup = true;
                                 break;
                             }
                         }
                         if (dup) { dropped = true; continue; }
-                        if (!effectiveHold && activeUnlinks >= MAX_PENDING_UNLINKS) { dropped = true; continue; }
-                        if (!effectiveHold) activeUnlinks++;
-                        PendingControl loaded = new PendingControl(type, link, null, null, effectiveHold);
+                        // One more than the limit: the last join's unlink may have been queued over it.
+                        if (activeUnlinks > MAX_PENDING_UNLINKS) { dropped = true; continue; }
+                        // The next join waits for that one, as before the restart: its own unlink would not fit.
+                        if (++activeUnlinks > MAX_PENDING_UNLINKS) pendingReplacementUnlink = link;
+                        PendingControl loaded = new PendingControl(type, link, null, null, false);
                         loaded.persisted = true;
                         controls.add(loaded);
                     } else {
@@ -3032,7 +3001,7 @@ final class AwayInbox implements CardBoard.Away {
                     String lid = reqString(l.get("id"));
                     String keyB64 = reqString(l.get("key"));
                     String sh = reqString(l.get("secret_hash"));
-                    if (startup && !AwaySeal.validLinkId(lid)) { dropped = true; continue; }
+                    if (!AwaySeal.validLinkId(lid)) { dropped = true; continue; }
                     PhoneLink pl = new PhoneLink(lid, optString(l.get("owner")), keyB64, sh);
                     if (pl.key.length != 32) { dropped = true; continue; }
                     pl.top = reqLong(l.get("top"));
@@ -3095,11 +3064,6 @@ final class AwayInbox implements CardBoard.Away {
     private static String reqString(Object v) {
         if (v instanceof String) return (String) v;
         throw new IllegalArgumentException("string");
-    }
-
-    private static long optLong(Object v) {
-        if (v == null) return 0;
-        return reqLong(v);
     }
 
     private static long reqLong(Object v) {

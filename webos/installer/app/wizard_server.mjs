@@ -996,9 +996,6 @@ export class WebWizardServer {
         let expectedSha256 = querySha.present ? querySha.value : null;
         const hasBodySha = Object.hasOwn(body, "sha256") || Object.hasOwn(body, "expectedSha256");
         if (hasBodySha) {
-          if (Object.hasOwn(body, "sha256") && Object.hasOwn(body, "expectedSha256")) {
-            throw createHttpError(400, "INVALID_SHA256", "Duplicate sha256 keys in request body");
-          }
           if (querySha.present) {
             throw createHttpError(400, "INVALID_SHA256", "Duplicate sha256 across query and JSON body");
           }
@@ -1096,9 +1093,6 @@ export class WebWizardServer {
         }
         if (!filePart || filePart.data.length === 0) {
           throw createHttpError(400, "INVALID_MULTIPART", "Missing .ipk file upload part");
-        }
-        if (filePart.data.length > MAX_UPLOAD_BYTES) {
-          throw createHttpError(413, "PAYLOAD_TOO_LARGE", `Uploaded .ipk exceeds ${MAX_UPLOAD_BYTES} bytes`);
         }
 
         uploadTempDir = fs.mkdtempSync(path.join(os.tmpdir(), "herald-wizard-upload-"));
@@ -1278,7 +1272,7 @@ export class WebWizardServer {
         }
         this._sendJson(res, 200, {
           ok: true,
-          version: "0.1.10",
+          version: "0.1.11",
           mode: this.ingress ? "ingress" : "standalone",
           ingress: this.ingress,
           defaultRepo: this.workflow.defaultRepo,

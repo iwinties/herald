@@ -5,35 +5,19 @@ import base64
 import json
 import os
 from pathlib import Path
-import socket
 import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fake_herald
+from tizen_receiver_e2e import (
+    _control, _free_port, check_card_and_hud, check_diagnostics_download, check_info_and_tv_code,
+)
 
 # Valid 1x1 transparent RGBA PNG (67 bytes).
 PNG_1X1 = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg=="
 )
-
-
-def _free_port():
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-def _control(port, command):
-    with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
-        sock.sendall((command + "\n").encode("utf-8"))
-        data = b""
-        while not data.endswith(b"\n"):
-            chunk = sock.recv(4096)
-            if not chunk:
-                break
-            data += chunk
-        return json.loads(data.decode("utf-8"))
 
 
 async def _check_push_playback(box, ready, peer):
@@ -128,7 +112,6 @@ async def _run_e2e(ready_path):
     port = int(ready["port"])
     control_port = int(ready["control_port"])
     cert_sha256 = ready["cert_sha256"]
-    device_id = ready["id"]
 
     ha_port = _free_port()
     with tempfile.TemporaryDirectory() as tmp:
@@ -145,34 +128,10 @@ async def _run_e2e(ready_path):
                 is_tizen_edition,
             )
 
-            # 1. Verify /v1/info without pin (including Phase 2 companion_v1) and wrong cert pin rejection.
-            probe = HeraldClient(hass, host, port)
-            info = await probe.request("GET", "info")
-            assert info["edition"] == "webos", info
-            assert info["api"] == 2, info
-            assert info["id"] == device_id, info
-            assert info["cert_sha256"] == cert_sha256, info
+            # 1-2. Verify /v1/info (including Phase 2 companion_v1), wrong cert pin rejection and a
+            #      TV-started pairing code over real HTTPS.
+            info = await check_info_and_tv_code(hass, ready, "webos")
             assert info["companion_v1"] is True, info
-
-            wrong_pin = ("0" if cert_sha256[0] != "0" else "1") + cert_sha256[1:]
-            bad_client = HeraldClient(hass, host, port, pin=wrong_pin)
-            try:
-                await bad_client.request("GET", "info")
-            except ApiError as exc:
-                assert exc.error == "certificate changed", exc.error
-            else:
-                raise AssertionError("Expected certificate pin mismatch rejection")
-
-            # 2. Verify TV-started pairing code over real HTTPS.
-            tv_pair = _control(control_port, "TV_PAIR")
-            assert tv_pair.get("ok") is True and len(tv_pair.get("code", "")) == 6, tv_pair
-            tv_client = HeraldClient(hass, host, port, pin=cert_sha256)
-            tv_finish = await tv_client.request(
-                "POST", "pair/finish", {"client": "TV Code Test", "code": tv_pair["code"]}
-            )
-            assert tv_finish.get("ok") is True and tv_finish.get("token"), tv_finish
-            tv_client.token = tv_finish["token"]
-            await tv_client.request("DELETE", "clients/self")
 
             # 3a. A code started in the TV's Settings pairs through Home Assistant's own step.
             tv_pair = _control(control_port, "TV_PAIR")
@@ -447,59 +406,10 @@ async def _run_e2e(ready_path):
             await box.async_refresh()
             assert hass.states.get(mp_entity_id).state == "on"
 
-            # 5. Post a card with a kept button, press it via control socket, receive card.shown
-            #    then card.button via /v1/events, and verify single-use POST /v1/buttons/confirm.
-            before_seq = int((await box.client.request("GET", "status"))["event_seq"])
-            card_resp = await box.client.request(
-                "POST",
-                "cards",
-                {
-                    "id": "e2e_doorbell",
-                    "title": "Front Door",
-                    "message": "Visitor at the front door",
-                    "category": "doorbell",
-                    "buttons": [
-                        {"id": "coming", "label": "Coming", "action": "event", "keep": True},
-                        {"id": "dismiss", "label": "Dismiss", "action": "dismiss"},
-                    ],
-                },
-            )
-            assert card_resp.get("state") == "showing", card_resp
-
-            press_res = _control(control_port, "PRESS e2e_doorbell 0")
-            assert press_res.get("ok") is True and press_res.get("kept") is True, press_res
-
-            ev_batch = await box.client.request("GET", "events", after=before_seq, wait=2)
-            events = ev_batch.get("events", [])
-            ev_types = [e.get("type") for e in events]
-            assert "card.shown" in ev_types and "card.button" in ev_types, ev_batch
-            assert ev_types.index("card.shown") < ev_types.index("card.button"), ev_batch
-            btn_events = [e for e in events if e.get("type") == "card.button"]
-            assert len(btn_events) == 1, ev_batch
-            receipt = btn_events[0].get("receipt")
-            assert isinstance(receipt, str) and receipt.startswith("h_") and len(receipt) == 34, btn_events
-
-            confirm_once = await box.client.request("POST", "buttons/confirm", {"receipt": receipt})
-            assert confirm_once.get("applied") is True, confirm_once
-            confirm_replay = await box.client.request("POST", "buttons/confirm", {"receipt": receipt})
-            assert confirm_replay.get("applied") is False, confirm_replay
-
-            # Dismiss card cleanly via BACK control command and verify dismissal.
-            back_res = _control(control_port, "BACK")
-            assert back_res.get("ok") is True, back_res
-            status_after_back = await box.client.request("GET", "status")
-            assert status_after_back.get("cards_visible") == 0, status_after_back
-
-            # 6. Verify chips + HUD endpoints.
-            await box.client.request(
-                "PUT", "chips", {"chips": [{"id": "temp", "text": "72 F", "priority": "normal"}]}
-            )
-            chips_doc = await box.client.request("GET", "chips")
-            assert len(chips_doc.get("chips", [])) == 1, chips_doc
-            hud_on = await box.client.request("PUT", "hud", {"open": True})
-            assert hud_on.get("open") is True, hud_on
-            hud_off = await box.client.request("PUT", "hud", {"open": False})
-            assert hud_off.get("open") is False, hud_off
+            # 5-6. Post a card with a kept button, press it via control socket, receive card.shown
+            #      then card.button via /v1/events, verify single-use POST /v1/buttons/confirm, then
+            #      chips + HUD endpoints.
+            await check_card_and_hud(box, control_port, check_card_shown=True)
 
             # 7. Verify image upload + metadata GET, and clip upload + /v1/announce + /v1/stop.
             img_put = await box.client.request("PUT", "images/e2e_img", PNG_1X1)
@@ -536,21 +446,7 @@ async def _run_e2e(ready_path):
             assert probe_body.get("checks", {}).get("ui_connected") is False, raw_probe
             assert probe_body.get("checks", {}).get("webrtc_offer") == "skipped", raw_probe
 
-            dl_diag = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
-            assert dl_diag.get("receiver_diagnostics_meta") == {"source": "live"}, dl_diag
-            rec_diag = dl_diag.get("receiver_diagnostics") or {}
-            assert rec_diag.get("schema") == "herald_diag_v1", rec_diag
-            assert rec_diag.get("platform", {}).get("edition") == "webos", rec_diag
-            assert (rec_diag.get("last_probe") or {}).get("ok") is True, rec_diag
-            dl_blob = json.dumps(dl_diag)
-            assert cert_sha256 not in dl_blob and entry.data["token"] not in dl_blob
-
-            collected_no_probe = await fake_herald.action(
-                hass, "collect_diagnostics", device_id=[box.device_id], run_probe=False
-            )
-            c0 = collected_no_probe[box.device_id]
-            assert c0["ok"] is True and "probe_status" not in c0 and "probe" not in c0, c0
-            assert c0["diagnostics"]["receiver_diagnostics"]["schema"] == "herald_diag_v1", c0
+            await check_diagnostics_download(hass, box, entry, "webos", cert_sha256)
 
             collected_probe = await fake_herald.action(
                 hass, "collect_diagnostics", device_id=[box.device_id], run_probe=True

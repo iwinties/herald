@@ -42,16 +42,12 @@ final class TourEditor {
     private final List<Row> rows = new ArrayList<>();
     private String page = "home";
     private String notice = "";
-    private int seenRevision = -1;
     private Map<String, Object> draft;
     private boolean draftIsNew;
     private int draftRevision;
 
     TourEditor(CardBoard board) {
         this.board = board;
-        synchronized (board) {
-            seenRevision = currentRevision();
-        }
     }
 
     String page() { return page; }
@@ -72,10 +68,6 @@ final class TourEditor {
                 return false;
             }
         }
-    }
-
-    private int currentRevision() {
-        return ((Number) board.tours().state(false).get("revision")).intValue();
     }
 
     String status() {
@@ -130,17 +122,6 @@ final class TourEditor {
         rows.add(new Row(key, label, value, run));
     }
 
-    private void syncRevisionOutsideDraft() {
-        int rev = currentRevision();
-        if (seenRevision != rev) {
-            seenRevision = rev;
-            if (!"edit".equals(page) && !"home".equals(page)) {
-                String id = page.startsWith("tour:") ? page.substring(5) : "";
-                if (findTour(id) == null) page = "home";
-            }
-        }
-    }
-
     private CameraTours.Tour findTour(String id) {
         for (CameraTours.Tour t : board.tours().catalog()) if (t.id.equals(id)) return t;
         return null;
@@ -175,7 +156,6 @@ final class TourEditor {
                     } catch (Api.Failure error) {
                         if (error.status == 409 && "revision conflict".equals(error.getMessage())) {
                             notice = "Tours changed elsewhere. Review and try again.";
-                            seenRevision = currentRevision();
                             draft = null;
                             page = "home";
                         } else {
@@ -199,7 +179,6 @@ final class TourEditor {
                 add("back", "Back", "Close", v -> {});
                 return new ArrayList<>(rows);
             }
-            syncRevisionOutsideDraft();
             CameraTours tours = board.tours();
             boolean paid = tours.paid();
             if ("home".equals(page)) {
@@ -265,9 +244,6 @@ final class TourEditor {
         } else if (tours.count() == 0 && cams.isEmpty()) {
             add("nocams", "No saved cameras", "Add cameras under Pairing & clients", v -> {});
         }
-        if (rows.isEmpty()) {
-            add("back", "Close", "Back", v -> {});
-        }
     }
 
     private void buildDetail(CameraTours.Tour tour, boolean paid) {
@@ -294,26 +270,25 @@ final class TourEditor {
         draft = Json.fields("id", "tour_" + n, "name", "Tour " + n, "mode", "rotate",
                 "feeds", initialFeeds, "interval", 15, "preload", "next", "start", "minimized");
         draftIsNew = true;
-        draftRevision = currentRevision();
+        draftRevision = board.tours().revision();
         page = "edit";
     }
 
     private void openEditDraft(CameraTours.Tour tour) {
         draft = Json.parse(Json.stringify(tour.toMap()));
         draftIsNew = false;
-        draftRevision = currentRevision();
+        draftRevision = board.tours().revision();
         page = "edit";
     }
 
     private void deleteTour(String id) {
         CameraTours tours = board.tours();
-        int rev = currentRevision();
+        int rev = board.tours().revision();
         List<Map<String, Object>> next = new ArrayList<>();
         for (CameraTours.Tour t : tours.catalog()) {
             if (!t.id.equals(id)) next.add(t.toMap());
         }
         tours.put(Json.fields("revision", rev, "items", next), board);
-        seenRevision = currentRevision();
         page = "home";
         notice = "Tour deleted";
     }
@@ -418,7 +393,6 @@ final class TourEditor {
         }
         if (!replaced) next.add(new LinkedHashMap<>(draft));
         tours.put(Json.fields("revision", draftRevision, "items", next), board);
-        seenRevision = currentRevision();
         draft = null;
         page = "tour:" + draftId;
         notice = "Tour saved";

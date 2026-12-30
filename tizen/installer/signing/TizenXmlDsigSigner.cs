@@ -116,6 +116,51 @@ public static class TizenCanonicalizer
             regularAttributes.Add((attrNs, attr.LocalName, attrPrefix, attrQName, attr.Value));
         }
 
+        Dictionary<string, string> nextRendered = WriteStartTag(
+            sb, elementPrefix, elementQName, regularAttributes, presentXmlLocalNames,
+            inScope, parentRendered, exclusive, c14n11, apexInheritedXmlAttrs);
+
+        foreach (XmlNode child in element.ChildNodes)
+        {
+            switch (child.NodeType)
+            {
+                case XmlNodeType.Element:
+                    WriteDomElement(sb, (XmlElement)child, inScope, nextRendered, exclusive, c14n11, apexInheritedXmlAttrs: null);
+                    break;
+                case XmlNodeType.Text:
+                case XmlNodeType.SignificantWhitespace:
+                case XmlNodeType.Whitespace:
+                case XmlNodeType.CDATA:
+                    AppendEscapedText(sb, child.Value ?? string.Empty);
+                    break;
+                case XmlNodeType.ProcessingInstruction:
+                    var pi = (XmlProcessingInstruction)child;
+                    AppendProcessingInstruction(sb, pi.Target, pi.Data);
+                    break;
+                case XmlNodeType.Comment:
+                    break;
+            }
+        }
+
+        sb.Append("</").Append(elementQName).Append('>');
+    }
+
+    /// <summary>
+    /// Writes one start tag with its namespaces and attributes in canonical order.
+    /// Returns the namespaces now rendered for the element's children.
+    /// </summary>
+    private static Dictionary<string, string> WriteStartTag(
+        StringBuilder sb,
+        string elementPrefix,
+        string elementQName,
+        List<(string NamespaceUri, string LocalName, string Prefix, string QName, string Value)> regularAttributes,
+        HashSet<string> presentXmlLocalNames,
+        Dictionary<string, string> inScope,
+        Dictionary<string, string> parentRendered,
+        bool exclusive,
+        bool c14n11,
+        Dictionary<string, string>? apexInheritedXmlAttrs)
+    {
         // Per W3C C14N 1.0 / 1.1, apex elements in inclusive canonicalization inherit ancestor xml:* attributes.
         // In C14N 1.1 §2.4, an ancestor xml:base is joined with any explicit xml:base on the apex element.
         if (!exclusive && apexInheritedXmlAttrs is not null)
@@ -246,36 +291,18 @@ public static class TizenCanonicalizer
         }
 
         sb.Append('>');
+        return nextRendered;
+    }
 
-        foreach (XmlNode child in element.ChildNodes)
+    private static void AppendProcessingInstruction(StringBuilder sb, string target, string? data)
+    {
+        sb.Append("<?").Append(target);
+        if (!string.IsNullOrEmpty(data))
         {
-            switch (child.NodeType)
-            {
-                case XmlNodeType.Element:
-                    WriteDomElement(sb, (XmlElement)child, inScope, nextRendered, exclusive, c14n11, apexInheritedXmlAttrs: null);
-                    break;
-                case XmlNodeType.Text:
-                case XmlNodeType.SignificantWhitespace:
-                case XmlNodeType.Whitespace:
-                case XmlNodeType.CDATA:
-                    AppendEscapedText(sb, child.Value ?? string.Empty);
-                    break;
-                case XmlNodeType.ProcessingInstruction:
-                    var pi = (XmlProcessingInstruction)child;
-                    sb.Append("<?").Append(pi.Target);
-                    if (!string.IsNullOrEmpty(pi.Data))
-                    {
-                        sb.Append(' ');
-                        sb.Append(pi.Data.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n'));
-                    }
-                    sb.Append("?>");
-                    break;
-                case XmlNodeType.Comment:
-                    break;
-            }
+            sb.Append(' ');
+            sb.Append(data.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n'));
         }
-
-        sb.Append("</").Append(elementQName).Append('>');
+        sb.Append("?>");
     }
 
     private static bool IsDomNamespaceDeclaration(XmlAttribute attr) =>
@@ -307,25 +334,34 @@ public static class TizenCanonicalizer
             if (!string.Equals(attr.NamespaceURI, XmlNamespaceUri, StringComparison.Ordinal))
                 continue;
 
-            if (c14n11)
+            InheritXmlAttribute(attr.LocalName, attr.Value, inheritedXmlAttrs, c14n11);
+        }
+    }
+
+    private static void InheritXmlAttribute(
+        string localName,
+        string value,
+        Dictionary<string, string> inheritedXmlAttrs,
+        bool c14n11)
+    {
+        if (c14n11)
+        {
+            // C14N 1.1 inherits xml:lang, xml:space, and xml:base (NOT xml:id).
+            if (localName is "lang" or "space")
             {
-                // C14N 1.1 inherits xml:lang, xml:space, and xml:base (NOT xml:id).
-                if (attr.LocalName is "lang" or "space")
-                {
-                    inheritedXmlAttrs[attr.LocalName] = attr.Value;
-                }
-                else if (attr.LocalName == "base")
-                {
-                    inheritedXmlAttrs["base"] = JoinXmlBase(
-                        inheritedXmlAttrs.TryGetValue("base", out string? prior) ? prior : null,
-                        attr.Value);
-                }
+                inheritedXmlAttrs[localName] = value;
             }
-            else
+            else if (localName == "base")
             {
-                // C14N 1.0 inherits all xml:* attributes from ancestors.
-                inheritedXmlAttrs[attr.LocalName] = attr.Value;
+                inheritedXmlAttrs["base"] = JoinXmlBase(
+                    inheritedXmlAttrs.TryGetValue("base", out string? prior) ? prior : null,
+                    value);
             }
+        }
+        else
+        {
+            // C14N 1.0 inherits all xml:* attributes from ancestors.
+            inheritedXmlAttrs[localName] = value;
         }
     }
 
@@ -576,19 +612,7 @@ public static class TizenCanonicalizer
                     if (attr.Name.Namespace != XNamespace.Xml)
                         continue;
 
-                    if (c14n11)
-                    {
-                        if (attr.Name.LocalName is "lang" or "space")
-                            inheritedXmlAttrs[attr.Name.LocalName] = attr.Value;
-                        else if (attr.Name.LocalName == "base")
-                            inheritedXmlAttrs["base"] = JoinXmlBase(
-                                inheritedXmlAttrs.TryGetValue("base", out string? prior) ? prior : null,
-                                attr.Value);
-                    }
-                    else
-                    {
-                        inheritedXmlAttrs[attr.Name.LocalName] = attr.Value;
-                    }
+                    InheritXmlAttribute(attr.Name.LocalName, attr.Value, inheritedXmlAttrs, c14n11);
                 }
             }
         }
@@ -646,134 +670,9 @@ public static class TizenCanonicalizer
             regularAttributes.Add((attrNs, attr.Name.LocalName, attrPrefix, attrQName, attr.Value));
         }
 
-        if (!exclusive && apexInheritedXmlAttrs is not null)
-        {
-            foreach (KeyValuePair<string, string> kv in apexInheritedXmlAttrs)
-            {
-                if (!presentXmlLocalNames.Contains(kv.Key))
-                {
-                    if (!(c14n11 && string.Equals(kv.Key, "base", StringComparison.Ordinal) && kv.Value.Length == 0))
-                    {
-                        regularAttributes.Add((XmlNamespaceUri, kv.Key, "xml", "xml:" + kv.Key, kv.Value));
-                    }
-                }
-                else if (c14n11 && string.Equals(kv.Key, "base", StringComparison.Ordinal))
-                {
-                    for (int i = 0; i < regularAttributes.Count; i++)
-                    {
-                        var cur = regularAttributes[i];
-                        if (string.Equals(cur.NamespaceUri, XmlNamespaceUri, StringComparison.Ordinal) &&
-                            string.Equals(cur.LocalName, "base", StringComparison.Ordinal))
-                        {
-                            string joinedBase = JoinXmlBase(kv.Value, cur.Value);
-                            if (joinedBase.Length == 0)
-                            {
-                                regularAttributes.RemoveAt(i);
-                            }
-                            else
-                            {
-                                regularAttributes[i] = (
-                                    cur.NamespaceUri,
-                                    cur.LocalName,
-                                    cur.Prefix,
-                                    cur.QName,
-                                    joinedBase);
-                            }
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-
-        var nextRendered = new Dictionary<string, string>(parentRendered, StringComparer.Ordinal);
-        var namespacesToEmit = new List<(string Prefix, string Uri)>();
-
-        if (!exclusive)
-        {
-            foreach (KeyValuePair<string, string> kv in inScope)
-            {
-                if (kv.Key == "xml")
-                    continue;
-
-                parentRendered.TryGetValue(kv.Key, out string? renderedUri);
-                if (kv.Key.Length == 0)
-                {
-                    if (!string.Equals(renderedUri ?? string.Empty, kv.Value, StringComparison.Ordinal))
-                    {
-                        namespacesToEmit.Add((string.Empty, kv.Value));
-                        nextRendered[string.Empty] = kv.Value;
-                    }
-                }
-                else if (kv.Value.Length > 0 && !string.Equals(renderedUri, kv.Value, StringComparison.Ordinal))
-                {
-                    namespacesToEmit.Add((kv.Key, kv.Value));
-                    nextRendered[kv.Key] = kv.Value;
-                }
-            }
-        }
-        else
-        {
-            var visiblyUtilized = new HashSet<string>(StringComparer.Ordinal) { elementPrefix };
-            foreach (var attr in regularAttributes)
-            {
-                if (attr.Prefix.Length > 0 && attr.Prefix != "xml")
-                    visiblyUtilized.Add(attr.Prefix);
-            }
-
-            foreach (string prefix in visiblyUtilized)
-            {
-                if (prefix == "xml")
-                    continue;
-
-                string uri = inScope.TryGetValue(prefix, out string? boundUri) ? boundUri : string.Empty;
-                parentRendered.TryGetValue(prefix, out string? renderedUri);
-
-                if (prefix.Length == 0)
-                {
-                    if (!string.Equals(renderedUri ?? string.Empty, uri, StringComparison.Ordinal))
-                    {
-                        namespacesToEmit.Add((string.Empty, uri));
-                        nextRendered[string.Empty] = uri;
-                    }
-                }
-                else if (uri.Length > 0 && !string.Equals(renderedUri, uri, StringComparison.Ordinal))
-                {
-                    namespacesToEmit.Add((prefix, uri));
-                    nextRendered[prefix] = uri;
-                }
-            }
-        }
-
-        namespacesToEmit.Sort((a, b) => string.CompareOrdinal(a.Prefix, b.Prefix));
-        regularAttributes.Sort((a, b) =>
-        {
-            int nsCmp = string.CompareOrdinal(a.NamespaceUri, b.NamespaceUri);
-            return nsCmp != 0 ? nsCmp : string.CompareOrdinal(a.LocalName, b.LocalName);
-        });
-
-        sb.Append('<').Append(elementQName);
-
-        foreach (var (prefix, uri) in namespacesToEmit)
-        {
-            sb.Append(' ');
-            if (prefix.Length == 0)
-                sb.Append("xmlns=\"");
-            else
-                sb.Append("xmlns:").Append(prefix).Append("=\"");
-
-            AppendEscapedAttributeValue(sb, uri);
-            sb.Append('"');
-        }
-
-        foreach (var attr in regularAttributes)
-        {
-            sb.Append(' ').Append(attr.QName).Append("=\"");
-            AppendEscapedAttributeValue(sb, attr.Value);
-            sb.Append('"');
-        }
-
-        sb.Append('>');
+        Dictionary<string, string> nextRendered = WriteStartTag(
+            sb, elementPrefix, elementQName, regularAttributes, presentXmlLocalNames,
+            inScope, parentRendered, exclusive, c14n11, apexInheritedXmlAttrs);
 
         foreach (XNode node in element.Nodes())
         {
@@ -786,13 +685,7 @@ public static class TizenCanonicalizer
                     AppendEscapedText(sb, textNode.Value);
                     break;
                 case XProcessingInstruction pi:
-                    sb.Append("<?").Append(pi.Target);
-                    if (!string.IsNullOrEmpty(pi.Data))
-                    {
-                        sb.Append(' ');
-                        sb.Append(pi.Data.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n'));
-                    }
-                    sb.Append("?>");
+                    AppendProcessingInstruction(sb, pi.Target, pi.Data);
                     break;
                 case XComment:
                     break;

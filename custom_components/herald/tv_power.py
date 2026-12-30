@@ -241,6 +241,8 @@ def read_power(text):
 
 @asynccontextmanager
 async def _adb(box):
+    if not adb_allowed(box):
+        raise _Stay("ADB was turned off")
     options = box.entry.options or {}
     target = adb_updater.adb_target_from_entry(box.entry)
     key_kwargs = {"require_pub": False} if target.mode == adb_updater.ADB_MODE_WIRELESS else {}
@@ -248,6 +250,8 @@ async def _adb(box):
         box.hass, options.get("adb_key_path") or None, create=False, **key_kwargs
     )
     async with adb_remote.paused(box):
+        if not adb_allowed(box):
+            raise _Stay("ADB was turned off")
         dev = await adb_updater._connect_adb(
             box.hass,
             target.host,
@@ -280,6 +284,7 @@ class Wake:
     ended: bool = False
     app: str | None = None
     app_seq: int = 0
+    entity_id: str | None = None
 
 
 class _Stay(Exception):
@@ -322,6 +327,17 @@ class TvPower:
         self._turn += 1
         self._drop("another Herald action used this TV")
 
+    def options_updated(self):
+        """Cancel a pending turn-off if power target or ADB permission changed."""
+        wake = self._wake
+        if wake is None:
+            return
+        if _data(self.box).get("edition") in ("tizen", "webos"):
+            if linked_entity(self.box.hass, self.box.entry) != wake.entity_id:
+                self._drop("TV power settings changed")
+        elif not adb_allowed(self.box):
+            self._drop("ADB was turned off")
+
     async def async_ready(self):
         """Turn the TV on when it is off. None when it was on already."""
         turn = self._turn
@@ -360,6 +376,7 @@ class TvPower:
             if wakes_itself(box) and wake.seen_off:
                 return wake
         linked = linked_entity(hass, box.entry)
+        wake.entity_id = linked
         launched = None
         deadline = time.monotonic() + WAIT
         while True:
@@ -621,7 +638,10 @@ class TvPower:
             raise _Stay("another app was opened")
         if data.get("edition") == "webos":
             # LG does not say what plays. Only its Home screen is sure to play nothing.
-            linked = _state(self.box.hass, linked_entity(self.box.hass, self.box.entry))
+            linked_id = linked_entity(self.box.hass, self.box.entry)
+            if not linked_id or linked_id != wake.entity_id:
+                raise _Stay("TV power settings changed")
+            linked = _state(self.box.hass, linked_id)
             if app != LG_HOME or linked in ("playing", "paused", "buffering"):
                 raise _Stay("an app is open")
         elif tv.get("notification_listener_connected") is not True:
@@ -631,15 +651,21 @@ class TvPower:
     async def _turn_off_unused(self, wake):
         if _data(self.box).get("edition") in ("tizen", "webos"):
             linked = linked_entity(self.box.hass, self.box.entry)
+            if not linked or linked != wake.entity_id:
+                raise _Stay("TV power settings changed")
             if not _supports(self.box.hass, linked, "turn_off") or not await self._command(linked, "turn_off"):
                 raise _Stay("its TV entity did not turn it off")
             return
+        if not adb_allowed(self.box):
+            raise _Stay("ADB was turned off")
         try:
             async with asyncio.timeout(ADB_LIMIT), _adb(self.box) as dev:
                 before = time.monotonic()
                 text = await dev.shell("dumpsys power", read_timeout_s=10.0)
                 after = time.monotonic()
                 self._check_unused(wake, read_power(text), before, after)
+                if not adb_allowed(self.box):
+                    raise _Stay("ADB was turned off")
                 await dev.shell(SLEEP_COMMAND, read_timeout_s=10.0)
         except _Stay:
             raise

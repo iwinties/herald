@@ -59,10 +59,7 @@ final class PlayVerify {
     }
 
     static String message(Outcome outcome) {
-        if (outcome == null) {
-            return "Can't reach herald.tbrkr.co. Herald will retry. Select Restore purchase to try now.";
-        }
-        switch (outcome) {
+        switch (outcome == null ? Outcome.RETRY : outcome) {
             case PENDING:
                 return "Payment pending. Herald Pro unlocks when Google Play confirms it.";
             case REFUNDED:

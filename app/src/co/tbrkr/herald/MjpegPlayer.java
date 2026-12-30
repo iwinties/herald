@@ -186,7 +186,6 @@ final class MjpegPlayer {
         byte[] buf = new byte[32768];
         Throwable lastError = null;
         boolean httpStatusError = false;
-        boolean ended = false;
         Thread decoder = null;
         for (int attempt = 0; attempt < 2 && !stopped; attempt++) {
             try {
@@ -220,11 +219,9 @@ final class MjpegPlayer {
                         }
                     }
                 }
-                ended = true;
                 lastError = null;
             } catch (IOException | RuntimeException err) {
                 lastError = err;
-                ended = false;
                 if (!stopped) Log.w("Herald", "mjpeg " + id + ": " + err.getMessage());
             } finally {
                 if (conn != null) {
@@ -236,7 +233,7 @@ final class MjpegPlayer {
                 newest.drain(); // the last frame comes before a reconnect or a failure
             }
         }
-        if (!stopped) failOnMain(lastError, httpStatusError, ended);
+        if (!stopped) failOnMain(lastError, httpStatusError);
     }
 
     /** Lets release() close a connection that is being opened. A player released before that never connects. */
@@ -264,7 +261,6 @@ final class MjpegPlayer {
         int consecutiveFailures = 0;
         Throwable lastError = null;
         boolean httpStatusError = false;
-        boolean decodeEmpty = false;
         while (!stopped) {
             long started = SystemClock.elapsedRealtime();
             try {
@@ -281,15 +277,12 @@ final class MjpegPlayer {
                 if (bytes != null && bytes.length > 0 && presentBytes(bytes, true)) {
                     consecutiveFailures = 0;
                     httpStatusError = false;
-                    decodeEmpty = false;
                 } else {
                     consecutiveFailures++;
-                    decodeEmpty = true;
                     lastError = null;
                 }
             } catch (IOException | RuntimeException err) {
                 consecutiveFailures++;
-                decodeEmpty = false;
                 lastError = err;
                 if (!stopped) Log.w("Herald", "snapshot " + id + ": " + err.getMessage());
             } finally {
@@ -300,7 +293,7 @@ final class MjpegPlayer {
                 conn = null;
             }
             if (consecutiveFailures >= MAX_STILL_FAILURES) {
-                if (!stopped) failOnMain(lastError, httpStatusError, decodeEmpty);
+                if (!stopped) failOnMain(lastError, httpStatusError);
                 return;
             }
             long wait = Math.max(50, SNAPSHOT_POLL_MS - (SystemClock.elapsedRealtime() - started));
@@ -345,14 +338,12 @@ final class MjpegPlayer {
         return true;
     }
 
-    private void failOnMain(Throwable err, boolean httpStatusError, boolean noPictureOrEnded) {
+    private void failOnMain(Throwable err, boolean httpStatusError) {
         main.post(() -> {
             if (stopped || !state.owns(generation)) return;
             PlaybackFailure why;
-            if (noPictureOrEnded && err == null) {
+            if (err == null) {
                 why = firstReported ? PlaybackFailure.UNKNOWN : PlaybackFailure.NO_PICTURE;
-            } else if (err == null) {
-                why = PlaybackFailure.UNKNOWN;
             } else {
                 int code = httpStatusError ? PlaybackFailure.IO_BAD_HTTP_STATUS
                         : PlaybackFailure.IO_NETWORK_CONNECTION_FAILED;

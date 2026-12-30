@@ -105,6 +105,7 @@ async def _options_updated(hass, entry):
     if entry.unique_id == SPEAKERS:
         return
     box = entry.runtime_data
+    box.power.options_updated()
     box.link_device()
     box.async_update_listeners()
     remote_actions.push_labels(box)

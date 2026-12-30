@@ -82,10 +82,6 @@ public final class HeraldService {
 
     String parkedMonitorKey() { return parkedKey; }
 
-    CardSpec parkedMonitor() { return null; }
-
-    boolean focusParkedMonitor(CardSpec expected) { return false; }
-
     boolean focusParkedMonitorById(String id) {
         if (id == null || !id.equals(parkedKey)) return false;
         focused.add(id);

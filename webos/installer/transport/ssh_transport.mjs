@@ -642,13 +642,40 @@ function mapInstallFailureCode(diagText) {
   return SSH_ERROR_CODES.INSTALL_FAILED;
 }
 
+const LUNA_INSTALL = Object.freeze({
+  action: "install",
+  doneState: "installed",
+  doneStatusValue: 30,
+  doneMessage: "Package installed",
+  keepsLastState: true,
+  failureCode: (diagText, event) =>
+    event.details?.errorCode === -5 && event.details.reason === "FAILED_IPKG_INSTALL"
+      ? SSH_ERROR_CODES.INSUFFICIENT_STORAGE
+      : mapInstallFailureCode(diagText),
+  incompleteCode: mapInstallFailureCode,
+});
+
+const LUNA_REMOVE = Object.freeze({
+  action: "remove",
+  doneState: "removed",
+  doneStatusValue: 31,
+  doneMessage: "Package removed",
+  keepsLastState: false,
+  failureCode: (diagText) =>
+    /permission denied|access denied|denied method call|devmode/i.test(diagText)
+      ? SSH_ERROR_CODES.DEVMODE_PERMISSION_DENIED
+      : SSH_ERROR_CODES.REMOVE_FAILED,
+  incompleteCode: () => SSH_ERROR_CODES.REMOVE_FAILED,
+});
+
 /**
- * Classify streaming Luna `dev/install` JSON events and SSH stderr/exitCode.
+ * Classify streaming Luna `dev/install` or `dev/remove` JSON events and SSH stderr/exitCode.
  * Fails closed whenever no terminal success message was observed.
  *
+ * @param {typeof LUNA_INSTALL} op
  * @param {Array<Record<string, any>>} events
- * @param {string} [stderr]
- * @param {number|null} [exitCode]
+ * @param {string} stderr
+ * @param {number|null} exitCode
  * @returns {{
  *   ok: boolean,
  *   terminal: boolean,
@@ -658,8 +685,10 @@ function mapInstallFailureCode(diagText) {
  *   event: Record<string, any>|null
  * }}
  */
-export function classifyLunaInstallOutput(events = [], stderr = "", exitCode = null) {
+function classifyLunaOutput(op, events, stderr, exitCode) {
   const list = Array.isArray(events) ? events : [];
+  const stateOf = (ev, fallback) =>
+    ev?.details && typeof ev.details.state === "string" ? ev.details.state : fallback;
   let failureEvent = null;
   let successEvent = null;
 
@@ -667,32 +696,24 @@ export function classifyLunaInstallOutput(events = [], stderr = "", exitCode = n
     if (!ev || typeof ev !== "object") {
       continue;
     }
-    if (isLunaFailureEvent(ev, "install")) {
+    if (isLunaFailureEvent(ev, op.action)) {
       failureEvent = ev;
       break;
     }
-    const stateLower =
-      ev.details && typeof ev.details.state === "string"
-        ? ev.details.state.trim().toLowerCase()
-        : "";
-    if (stateLower === "installed" || stateLower.startsWith("success") || ev.statusValue === 30) {
+    const stateLower = stateOf(ev, "").trim().toLowerCase();
+    if (stateLower === op.doneState || stateLower.startsWith("success") || ev.statusValue === op.doneStatusValue) {
       successEvent = ev;
     }
   }
 
   if (failureEvent) {
     const diagText = extractEventDiagnostics(failureEvent, stderr);
-    const code = failureEvent.details?.errorCode === -5 && failureEvent.details.reason === "FAILED_IPKG_INSTALL"
-      ? SSH_ERROR_CODES.INSUFFICIENT_STORAGE : mapInstallFailureCode(diagText);
     return {
       ok: false,
       terminal: true,
-      state:
-        failureEvent.details && typeof failureEvent.details.state === "string"
-          ? failureEvent.details.state
-          : "install failed",
-      code,
-      message: diagText || "webOS dev/install reported failure",
+      state: stateOf(failureEvent, `${op.action} failed`),
+      code: op.failureCode(diagText, failureEvent),
+      message: diagText || `webOS dev/${op.action} reported failure`,
       event: failureEvent,
     };
   }
@@ -701,126 +722,40 @@ export function classifyLunaInstallOutput(events = [], stderr = "", exitCode = n
     return {
       ok: true,
       terminal: true,
-      state:
-        successEvent.details && typeof successEvent.details.state === "string"
-          ? successEvent.details.state
-          : "installed",
+      state: stateOf(successEvent, op.doneState),
       code: null,
-      message: "Package installed",
+      message: op.doneMessage,
       event: successEvent,
     };
   }
 
+  const lastEvent = list[list.length - 1] ?? null;
+  const incomplete = {
+    ok: false,
+    terminal: false,
+    state: op.keepsLastState ? stateOf(lastEvent, "incomplete") : "incomplete",
+    event: lastEvent,
+  };
   const sshFailure = classifySshStderr(stderr);
-  const lastEvent = list.length > 0 ? list[list.length - 1] : null;
-  const lastState =
-    lastEvent?.details && typeof lastEvent.details.state === "string"
-      ? lastEvent.details.state
-      : "incomplete";
-
   if (sshFailure) {
-    return {
-      ok: false,
-      terminal: false,
-      state: lastState,
-      code: sshFailure.code,
-      message: sshFailure.message,
-      event: lastEvent,
-    };
+    return { ...incomplete, code: sshFailure.code, message: sshFailure.message };
   }
 
   const diagText = extractEventDiagnostics(lastEvent, stderr);
-  const fallbackCode = diagText
-    ? mapInstallFailureCode(diagText)
-    : SSH_ERROR_CODES.INSTALL_FAILED;
-  const baseMessage = `webOS dev/install ended without a terminal installed event (exit code ${String(exitCode)})`;
-
+  const baseMessage = `webOS dev/${op.action} ended without a terminal ${op.doneState} event (exit code ${String(exitCode)})`;
   return {
-    ok: false,
-    terminal: false,
-    state: lastState,
-    code: fallbackCode,
+    ...incomplete,
+    code: op.incompleteCode(diagText),
     message: diagText ? `${baseMessage}: ${diagText}` : baseMessage,
-    event: lastEvent,
   };
 }
 
+export function classifyLunaInstallOutput(events = [], stderr = "", exitCode = null) {
+  return classifyLunaOutput(LUNA_INSTALL, events, stderr, exitCode);
+}
+
 export function classifyLunaRemoveOutput(events = [], stderr = "", exitCode = null) {
-  const list = Array.isArray(events) ? events : [];
-  let failureEvent = null;
-  let successEvent = null;
-
-  for (const ev of list) {
-    if (!ev || typeof ev !== "object") {
-      continue;
-    }
-    if (isLunaFailureEvent(ev, "remove")) {
-      failureEvent = ev;
-      break;
-    }
-    const stateLower =
-      ev.details && typeof ev.details.state === "string"
-        ? ev.details.state.trim().toLowerCase()
-        : "";
-    if (stateLower === "removed" || stateLower.startsWith("success") || ev.statusValue === 31) {
-      successEvent = ev;
-    }
-  }
-
-  if (failureEvent) {
-    const diagText = extractEventDiagnostics(failureEvent, stderr);
-    const code = /permission denied|access denied|denied method call|devmode/i.test(diagText)
-      ? SSH_ERROR_CODES.DEVMODE_PERMISSION_DENIED
-      : SSH_ERROR_CODES.REMOVE_FAILED;
-    return {
-      ok: false,
-      terminal: true,
-      state:
-        failureEvent.details && typeof failureEvent.details.state === "string"
-          ? failureEvent.details.state
-          : "remove failed",
-      code,
-      message: diagText || "webOS dev/remove reported failure",
-      event: failureEvent,
-    };
-  }
-
-  if (successEvent) {
-    return {
-      ok: true,
-      terminal: true,
-      state:
-        successEvent.details && typeof successEvent.details.state === "string"
-          ? successEvent.details.state
-          : "removed",
-      code: null,
-      message: "Package removed",
-      event: successEvent,
-    };
-  }
-
-  const sshFailure = classifySshStderr(stderr);
-  if (sshFailure) {
-    return {
-      ok: false,
-      terminal: false,
-      state: "incomplete",
-      code: sshFailure.code,
-      message: sshFailure.message,
-      event: list.length > 0 ? list[list.length - 1] : null,
-    };
-  }
-
-  const diagText = extractEventDiagnostics(list[list.length - 1] || null, stderr);
-  const baseMessage = `webOS dev/remove ended without a terminal removed event (exit code ${String(exitCode)})`;
-  return {
-    ok: false,
-    terminal: false,
-    state: "incomplete",
-    code: SSH_ERROR_CODES.REMOVE_FAILED,
-    message: diagText ? `${baseMessage}: ${diagText}` : baseMessage,
-    event: list.length > 0 ? list[list.length - 1] : null,
-  };
+  return classifyLunaOutput(LUNA_REMOVE, events, stderr, exitCode);
 }
 
 export class WebosSshTransport {

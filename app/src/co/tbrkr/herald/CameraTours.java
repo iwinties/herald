@@ -248,14 +248,6 @@ final class CameraTours {
         return true;
     }
 
-    private boolean sameCatalog(List<Tour> next) {
-        if (next.size() != items.size()) return false;
-        for (int i = 0; i < next.size(); i++) {
-            if (!next.get(i).same(items.get(i))) return false;
-        }
-        return true;
-    }
-
     Map<String, Object> put(Map<String, Object> doc, CardBoard board) {
         if (doc == null) throw bad();
         closed(doc, "revision items");
@@ -278,7 +270,7 @@ final class CameraTours {
                 }
             }
         }
-        if (sameCatalog(next)) return state(board.guest());
+        if (pureDeleteOrSame && next.size() == items.size()) return state(board.guest());
         if (revision == Integer.MAX_VALUE) throw conflict();
         List<Map<String, Object>> serialized = new ArrayList<>(next.size());
         for (Tour t : next) serialized.add(t.toMap());
@@ -322,14 +314,14 @@ final class CameraTours {
                 if (hasMonitor) {
                     startDynamic(id, (Map<String, Object>) doc.get("monitor"), actor, board);
                 } else {
-                    startSaved(id, actor, localTv, board);
+                    startSaved(id, actor, board);
                 }
                 return state(board.guest());
             case "test":
                 startTest(id, actor, board);
                 return state(board.guest());
             case "pause":
-                if (activeId.isEmpty() || !activeId.equals(id)) throw new Api.Failure(409, "tour inactive");
+                if (!activeId.equals(id)) throw new Api.Failure(409, "tour inactive");
                 checkOperate(actor, localTv);
                 access.requirePro("named camera tours");
                 if (!"running".equals(state)) throw new Api.Failure(409, "tour inactive");
@@ -339,7 +331,7 @@ final class CameraTours {
                 board.tourStateChanged();
                 return state(false);
             case "resume":
-                if (activeId.isEmpty() || !activeId.equals(id)) throw new Api.Failure(409, "tour inactive");
+                if (!activeId.equals(id)) throw new Api.Failure(409, "tour inactive");
                 checkOperate(actor, localTv);
                 access.requirePro("named camera tours");
                 if (!"paused".equals(state)) throw new Api.Failure(409, "tour inactive");
@@ -350,7 +342,7 @@ final class CameraTours {
                 return state(false);
             case "previous":
             case "next": {
-                if (activeId.isEmpty() || !activeId.equals(id)) throw new Api.Failure(409, "tour inactive");
+                if (!activeId.equals(id)) throw new Api.Failure(409, "tour inactive");
                 checkOperate(actor, localTv);
                 if (!"manual".equals(state)) access.requirePro("named camera tours");
                 int dir = "next".equals(action) ? 1 : -1;
@@ -359,7 +351,6 @@ final class CameraTours {
                 return state(false);
             }
             case "stop":
-                if (activeId.isEmpty()) throw new Api.Failure(409, "tour inactive");
                 if (!activeId.equals(id)) throw new Api.Failure(409, "tour inactive");
                 checkOperate(actor, localTv);
                 stopActive(board, "stopped");
@@ -374,8 +365,7 @@ final class CameraTours {
         if (dynamic && !owner.equals(actor)) throw new Api.Failure(409, "tour conflict");
     }
 
-    private void startSaved(String id, String actor, boolean localTv, CardBoard board) {
-        Tour tour = find(id);
+    private List<Map<String, Object>> prepareSavedStreams(Tour tour, CardBoard board) {
         if (tour == null) throw new Api.Failure(404, "unknown tour");
         access.requirePro("named camera tours");
         if (!board.screenIsOn()) throw new Api.Failure(409, "screen off");
@@ -387,6 +377,12 @@ final class CameraTours {
             if (p == null) throw new Api.Failure(409, "camera missing");
             streamDocs.add(p.tourStream());
         }
+        return streamDocs;
+    }
+
+    private void startSaved(String id, String actor, CardBoard board) {
+        Tour tour = find(id);
+        List<Map<String, Object>> streamDocs = prepareSavedStreams(tour, board);
         if (!activeId.isEmpty() && dynamic) {
             throw new Api.Failure(409, "tour conflict");
         }
@@ -397,7 +393,7 @@ final class CameraTours {
         MonitorSpec raw = new MonitorSpec(req, settings);
         setOwner(raw, actor);
         MonitorSpec tourSpec = raw.asTour(id, false, cardId);
-        board.checkTourSlot(activeCardId, false);
+        board.checkTourSlot(activeCardId);
         board.installTourMonitor(activeCardId, tourSpec);
         activeId = tour.id;
         activeLabel = tour.name;
@@ -435,7 +431,7 @@ final class CameraTours {
         }
         String cardId = allocateCardId("tour", id, board);
         MonitorSpec tourSpec = raw.asTour(id, false, cardId);
-        board.checkTourSlot(activeCardId, false);
+        board.checkTourSlot(activeCardId);
         board.installTourMonitor(activeCardId, tourSpec);
         String label = raw.wallTitle != null ? raw.wallTitle
                 : (raw.rawSources.isEmpty() ? id : raw.rawSources.get(0).title);
@@ -457,17 +453,7 @@ final class CameraTours {
 
     private void startTest(String id, String actor, CardBoard board) {
         Tour tour = find(id);
-        if (tour == null) throw new Api.Failure(404, "unknown tour");
-        access.requirePro("named camera tours");
-        if (!board.screenIsOn()) throw new Api.Failure(409, "screen off");
-        if (!board.overlayAllowed()) throw new Api.Failure(409, "overlay not allowed");
-        CameraProfiles store = profileStore();
-        List<Map<String, Object>> streamDocs = new ArrayList<>(tour.feeds.size());
-        for (String key : tour.feeds) {
-            CameraProfiles.Profile p = store.find(key);
-            if (p == null) throw new Api.Failure(409, "camera missing");
-            streamDocs.add(p.tourStream());
-        }
+        List<Map<String, Object>> streamDocs = prepareSavedStreams(tour, board);
         String cardId = allocateCardId("tour_test", id, board);
         Map<String, Object> req = Json.fields("id", cardId, "title", tour.name + " · Test", "mode", tour.mode,
                 "streams", streamDocs, "interval", tour.interval, "preload", "on_demand", "start", tour.start);
@@ -475,7 +461,7 @@ final class CameraTours {
         MonitorSpec raw = new MonitorSpec(req, settings);
         setOwner(raw, actor);
         MonitorSpec testSpec = raw.asTour(id, true, cardId);
-        board.checkTourSlot(testCardId, true);
+        board.checkTourSlot(testCardId);
         board.installTourMonitor(testCardId, testSpec);
         testCardId = cardId;
         testTourId = id;

@@ -208,17 +208,35 @@ final class UsageReporter {
 
     synchronized boolean setEnabled(boolean on, Snapshot snap, long nowSec) {
         if (enabled == on) return true;
+        boolean prevEnabled = enabled;
+        List<String> prevUsed = new ArrayList<>(usedFeatures);
+        List<String> prevReported = new ArrayList<>(reportedFeatures);
         enabled = on;
         if (!on) {
             usedFeatures.clear();
             reportedFeatures.clear();
-            return save();
+            if (!save()) {
+                enabled = prevEnabled;
+                usedFeatures.addAll(prevUsed);
+                reportedFeatures.addAll(prevReported);
+                return false;
+            }
+            return true;
         }
-        if (!save()) return false;
+        if (!save()) {
+            enabled = prevEnabled;
+            return false;
+        }
         if (snap != null && validTime(nowSec) && !setupSent) {
+            boolean prevSetupSent = setupSent;
+            String prevLastVersion = lastVersion;
             setupSent = true;
             lastVersion = snap.version;
-            if (save()) emit("setup_complete", snap, Collections.emptyList());
+            if (save()) sender.send(buildPayload("setup_complete", snap, Collections.emptyList()));
+            else {
+                setupSent = prevSetupSent;
+                lastVersion = prevLastVersion;
+            }
         }
         return true;
     }
@@ -315,10 +333,6 @@ final class UsageReporter {
             if (!reportedFeatures.contains(f)) out.add(f);
         }
         return out;
-    }
-
-    private void emit(String event, Snapshot snap, List<String> features) {
-        sender.send(buildPayload(event, snap, features));
     }
 
     static String buildPayload(String event, Snapshot snap, List<String> features) {

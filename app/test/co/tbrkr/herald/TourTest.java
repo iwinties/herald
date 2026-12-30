@@ -2,12 +2,9 @@ package co.tbrkr.herald;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.PriorityQueue;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static co.tbrkr.herald.Json.fields;
@@ -100,14 +97,12 @@ final class TourTest {
     private static final class MemoryStore implements FreePolicy.Store {
         String data;
         boolean failWrite;
-        int writes;
 
         @Override public String read() { return data; }
 
         @Override public void commit(String marker) throws IOException {
             if (failWrite) throw new IOException("disk full");
             data = marker;
-            writes++;
         }
     }
 
@@ -183,30 +178,21 @@ final class TourTest {
         error(r.call(r.admin, "PUT", "/v1/tours", fields("revision", 0, "items", List.of(), "extra", 1)), 400, "bad tour");
         error(r.call(r.admin, "PUT", "/v1/tours", fields("revision", 0.5, "items", List.of())), 400, "bad tour");
         error(r.call(r.admin, "PUT", "/v1/tours", fields("revision", true, "items", List.of())), 400, "bad tour");
-        error(r.call(r.admin, "PUT", "/v1/tours", fields("revision", 0, "items", List.of(
-                tourDoc("t1", "Bad <script>", "rotate", List.of("front"), 15, "next", null, "minimized")))), 400, "bad tour");
-        error(r.call(r.admin, "PUT", "/v1/tours", fields("revision", 0, "items", List.of(
-                tourDoc("t1", "rtsp://leak", "rotate", List.of("front"), 15, "next", null, "minimized")))), 400, "bad tour");
-        error(r.call(r.admin, "PUT", "/v1/tours", fields("revision", 0, "items", List.of(
-                tourDoc("t1", "user@host", "rotate", List.of("front"), 15, "next", null, "minimized")))), 400, "bad tour");
-        error(r.call(r.admin, "PUT", "/v1/tours", fields("revision", 0, "items", List.of(
-                tourDoc("t1", "A".repeat(41), "rotate", List.of("front"), 15, "next", null, "minimized")))), 400, "bad tour");
-        error(r.call(r.admin, "PUT", "/v1/tours", fields("revision", 0, "items", List.of(
-                tourDoc("t1", "Single", "single", List.of("front"), 15, "next", null, "minimized")))), 400, "bad tour");
-        error(r.call(r.admin, "PUT", "/v1/tours", fields("revision", 0, "items", List.of(
-                tourDoc("t1", "Dup feed", "rotate", List.of("front", "front"), 15, "next", null, "minimized")))), 400, "bad tour");
-        error(r.call(r.admin, "PUT", "/v1/tours", fields("revision", 0, "items", List.of(
-                tourDoc("t1", "Short", "rotate", List.of("front"), 4, "next", null, "minimized")))), 400, "bad tour");
-        error(r.call(r.admin, "PUT", "/v1/tours", fields("revision", 0, "items", List.of(
-                tourDoc("t1", "Long", "rotate", List.of("front"), 601, "next", null, "minimized")))), 400, "bad tour");
-        error(r.call(r.admin, "PUT", "/v1/tours", fields("revision", 0, "items", List.of(
-                tourDoc("t1", "RotateMax", "rotate", List.of("front"), 15, "next", 4, "minimized")))), 400, "bad tour");
-        error(r.call(r.admin, "PUT", "/v1/tours", fields("revision", 0, "items", List.of(
-                tourDoc("t1", "WallPreload", "wall", List.of("front"), 15, "next", 4, "minimized")))), 400, "bad tour");
-        error(r.call(r.admin, "PUT", "/v1/tours", fields("revision", 0, "items", List.of(
-                tourDoc("t1", "WallMax10", "wall", List.of("front"), 15, "on_demand", 10, "minimized")))), 400, "bad tour");
-        error(r.call(r.admin, "PUT", "/v1/tours", fields("revision", 0, "items", List.of(
-                tourDoc("t1", "BadStart", "rotate", List.of("front"), 15, "next", null, "fullscreen")))), 400, "bad tour");
+        for (Map<String, Object> bad : List.of(
+                tourDoc("t1", "Bad <script>", "rotate", List.of("front"), 15, "next", null, "minimized"),
+                tourDoc("t1", "rtsp://leak", "rotate", List.of("front"), 15, "next", null, "minimized"),
+                tourDoc("t1", "user@host", "rotate", List.of("front"), 15, "next", null, "minimized"),
+                tourDoc("t1", "A".repeat(41), "rotate", List.of("front"), 15, "next", null, "minimized"),
+                tourDoc("t1", "Single", "single", List.of("front"), 15, "next", null, "minimized"),
+                tourDoc("t1", "Dup feed", "rotate", List.of("front", "front"), 15, "next", null, "minimized"),
+                tourDoc("t1", "Short", "rotate", List.of("front"), 4, "next", null, "minimized"),
+                tourDoc("t1", "Long", "rotate", List.of("front"), 601, "next", null, "minimized"),
+                tourDoc("t1", "RotateMax", "rotate", List.of("front"), 15, "next", 4, "minimized"),
+                tourDoc("t1", "WallPreload", "wall", List.of("front"), 15, "next", 4, "minimized"),
+                tourDoc("t1", "WallMax10", "wall", List.of("front"), 15, "on_demand", 10, "minimized"),
+                tourDoc("t1", "BadStart", "rotate", List.of("front"), 15, "next", null, "fullscreen"))) {
+            error(r.call(r.admin, "PUT", "/v1/tours", fields("revision", 0, "items", List.of(bad))), 400, "bad tour");
+        }
         // Duplicate tour IDs rejected.
         error(r.call(r.admin, "PUT", "/v1/tours", fields("revision", 0, "items", List.of(
                 tourDoc("dup", "One", "rotate", List.of("front"), 15, "next", null, "minimized"),
@@ -704,7 +690,7 @@ final class TourTest {
             eq("pro_expired", manual.f.cards.tours().state(false).get("reason"), "expiry on manual request");
         }
 
-        // 3. Historical rotation request on Existing Free continues to work including after restart!
+        // 3. Historical rotation request on Existing Free continues to work.
         Rig existingFree = new Rig(false, FreePolicy.EXISTING, null);
         ok(existingFree.call(existingFree.admin, "POST", "/v1/monitors", fields("id", "legacy_rot", "mode", "rotate",
                 "interval", 15, "preload", "all", "streams", fiveUrls)));
@@ -848,7 +834,7 @@ final class TourTest {
 
         FakeTimer timer = new FakeTimer();
         List<FakePlayer> created = new ArrayList<>();
-        WarmPool.Factory<FakePlayer> factory = new WarmPool.Factory<FakePlayer>() {
+        class BaseFactory implements WarmPool.Factory<FakePlayer> {
             @Override public FakePlayer create(int index, CardSpec stream, long token) {
                 FakePlayer p = new FakePlayer(index, token, (String) stream.video.get("url"));
                 created.add(p);
@@ -857,7 +843,8 @@ final class TourTest {
             @Override public void unwatch(FakePlayer player) { player.unwatched = true; }
             @Override public void mute(FakePlayer player) { player.muted = true; }
             @Override public void release(FakePlayer player) { player.released = true; player.releaseCalls++; }
-        };
+        }
+        BaseFactory factory = new BaseFactory();
 
         // 1. Foreground-first, one spare at a time, bounded budget (3), muted-only, real spare handoff.
         WarmPool<FakePlayer> pool = new WarmPool<>(allMon, factory, timer, 3);
@@ -895,11 +882,11 @@ final class TourTest {
         eq(3, created.size(), "bounded budget caps spares at 3");
         eq(3, pool.stats().activeSpares, "3 active spares");
 
-        // Visible selection takes the EXACT real spare for index 1 with matching watermark!
+        // Visible selection takes the exact spare for index 1, with its stream URL.
         pool.select(1, 1);
         WarmPool.Take<FakePlayer> taken = pool.take(1);
         check(taken != null && taken.player == spare1 && taken.wasReady, "visible handoff reused exact ready spare");
-        eq(BASE_CAM + "wm-1", taken.player.watermark, "watermarked frame came from real spare");
+        eq(BASE_CAM + "wm-1", taken.player.watermark, "handed-off spare plays the index 1 stream");
         check(spare1.unwatched && !spare1.released, "taken spare unwatched, not released");
         eq(1L, pool.stats().hitCount, "hit recorded");
         eq(1L, pool.stats().readyHitCount, "ready hit recorded");
@@ -914,12 +901,8 @@ final class TourTest {
         // Parking previous live player (index 0) enforces mute & budget, and parked errors drop cleanly!
         FakePlayer prevLive = new FakePlayer(0, 999, BASE_CAM + "wm-0");
         AtomicLong parkedToken = new AtomicLong();
-        WarmPool.Factory<FakePlayer> parkedFactory = new WarmPool.Factory<FakePlayer>() {
-            @Override public FakePlayer create(int index, CardSpec stream, long token) { return factory.create(index, stream, token); }
+        WarmPool.Factory<FakePlayer> parkedFactory = new BaseFactory() {
             @Override public void watchParked(FakePlayer player, int index, long token) { parkedToken.set(token); }
-            @Override public void unwatch(FakePlayer player) { factory.unwatch(player); }
-            @Override public void mute(FakePlayer player) { factory.mute(player); }
-            @Override public void release(FakePlayer player) { factory.release(player); }
         };
         WarmPool<FakePlayer> parkedPool = new WarmPool<>(allMon, parkedFactory, timer, 2);
         parkedPool.select(1, 1);
@@ -939,12 +922,8 @@ final class TourTest {
 
         // Synchronous onReady inside Factory.start() registers cleanly without race!
         WarmPool<FakePlayer>[] syncRef = new WarmPool[1];
-        WarmPool.Factory<FakePlayer> syncFactory = new WarmPool.Factory<FakePlayer>() {
-            @Override public FakePlayer create(int index, CardSpec stream, long token) { return factory.create(index, stream, token); }
+        WarmPool.Factory<FakePlayer> syncFactory = new BaseFactory() {
             @Override public void start(FakePlayer player, int index, long token) { syncRef[0].onReady(token); }
-            @Override public void unwatch(FakePlayer player) { factory.unwatch(player); }
-            @Override public void mute(FakePlayer player) { factory.mute(player); }
-            @Override public void release(FakePlayer player) { factory.release(player); }
         };
         syncRef[0] = new WarmPool<>(allMon, syncFactory, timer, 1);
         syncRef[0].select(0, 1);
@@ -1030,7 +1009,7 @@ final class TourTest {
         eq(wallBase, created.size(), "wall never warms spares");
         wallPool.close();
 
-        pass("WarmPool foreground-first, bounded budget, muted spares, real watermarked handoff, pressure shed, stale callbacks and cleanup");
+        pass("WarmPool foreground-first, bounded budget, muted spares, exact spare handoff, pressure shed, stale callbacks and cleanup");
     }
 
     private static void editorAndHudControls() throws IOException {

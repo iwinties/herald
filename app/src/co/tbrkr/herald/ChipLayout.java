@@ -35,6 +35,8 @@ final class ChipLayout {
                 if (!(row.get("style") instanceof Map)) continue;
                 Map<?, ?> style = (Map<?, ?>) row.get("style");
                 if (!LookMotif.sharesPanelPalette(row, style)) continue;
+                // The first control can have a local fill and omit the shared motif.
+                if (!options.containsKey("motif")) options.put("motif", style.get("motif"));
                 for (String key : new String[]{"background", "opacity", "chip_focus_background", "chip_focus_text_color",
                         "chip_focus_border_color"}) {
                     if (style.containsKey(key)) options.put(key, style.get(key));

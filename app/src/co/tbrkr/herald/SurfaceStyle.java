@@ -51,7 +51,7 @@ final class SurfaceStyle {
      * upward so text remains legible over bright content without overriding fully transparent (0%) cards.
      */
     static int effectiveOpacity(int opacityPct, String blur, boolean crossWindowBlur) {
-        if (opacityPct <= 0 || "none".equals(blur) || crossWindowBlur) return opacityPct;
+        if (opacityPct <= 0 || opacityPct >= 95 || "none".equals(blur) || crossWindowBlur) return opacityPct;
         int boost = "strong".equals(blur) ? 8 : 5;
         return Math.min(95, opacityPct + boost);
     }
@@ -295,7 +295,6 @@ final class SurfaceStyle {
         return quickControlTileColors(lit, unavailable, onColorHex, tintRgb, 255, themedLook, lookStyle);
     }
 
-    /** As above; tintAlpha is the chip colour's alpha. Every colour keeps its own alpha (255 for #RRGGBB). */
     // Test the actual foreground over its state fill, including foreground
     // opacity. Keep a readable custom color, otherwise use the stronger pole.
     static int stateInk(int fillArgb, int preferredArgb) {
@@ -307,6 +306,7 @@ final class SurfaceStyle {
                 ? 0xffffffff : 0xff000000;
     }
 
+    /** As above; tintAlpha is the chip colour's alpha. Every colour keeps its own alpha (255 for #RRGGBB). */
     static int[] quickControlTileColors(boolean lit, boolean unavailable, String onColorHex, int tintRgb, int tintAlpha,
             boolean themedLook, java.util.Map<String, Object> lookStyle) {
         int[] pair = tilePalette(lit, unavailable, onColorHex, tintRgb, tintAlpha, themedLook, lookStyle);
@@ -439,17 +439,11 @@ final class SurfaceStyle {
      * resolved Look's chip_shape and corner tokens while keeping text legible inside multi-line tiles.
      */
     static float cardTileCornerRadius(String chipShape, String corner, int h, boolean quickControl, boolean themedLook) {
-        if (quickControl) {
-            if (!themedLook) return .012f * h;
-            if ("rectangle".equals(chipShape) || "none".equals(corner)) return 0f;
-            if ("small".equals(corner)) return .007f * h;
-            if ("pill".equals(chipShape)) return .022f * h;
-            return .012f * h;
-        }
+        if (quickControl && !themedLook) return .012f * h;
         if ("rectangle".equals(chipShape) || "none".equals(corner)) return 0f;
         if ("small".equals(corner)) return .007f * h;
-        if ("pill".equals(chipShape)) return .026f * h;
-        return .015f * h;
+        if ("pill".equals(chipShape)) return (quickControl ? .022f : .026f) * h;
+        return (quickControl ? .012f : .015f) * h;
     }
 
     private static int clamp(int v) { return Math.max(0, Math.min(255, v)); }

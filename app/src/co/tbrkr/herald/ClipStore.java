@@ -77,13 +77,9 @@ final class ClipStore {
     int count() {
         int n = 0;
         for (File f : list()) {
-            if (isClip(f.getName())) n++;
+            if (validKey(f.getName())) n++;
         }
         return n;
-    }
-
-    private static boolean isClip(String name) {
-        return !name.contains(TMP) && validKey(name);
     }
 
     private File[] list() {

@@ -5,13 +5,7 @@ from homeassistant.exceptions import HomeAssistantError
 
 from . import pages
 from .client import ApiError
-from .coordinator import BoxEntity
-
-
-def _has_speaker(box):
-    data = box.data
-    outputs = data.get("outputs") if isinstance(data, dict) else None
-    return isinstance(outputs, (list, tuple)) and "speaker" in outputs
+from .coordinator import BoxEntity, has_speaker as _has_speaker
 
 
 class HeraldScreenDimNumber(BoxEntity, NumberEntity):

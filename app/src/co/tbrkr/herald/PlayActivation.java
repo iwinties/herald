@@ -51,6 +51,17 @@ final class PlayActivation {
         });
     }
 
+    /** The first paid purchase, else a pending one, else null. */
+    static PlayStore.Owned pick(List<PlayStore.Owned> owned) {
+        PlayStore.Owned pending = null;
+        if (owned != null) for (PlayStore.Owned o : owned) {
+            if (o == null) continue;
+            if (!o.pending) return o;
+            pending = o;
+        }
+        return pending;
+    }
+
     static void reconcile(Context ctx, Entitlements ent, Consumer<PlayVerify.Outcome> done, Runnable confirmedFree) {
         if (!Entitlements.isPlayBuild() || ent == null || ent.isPro() || ent.isDeactivated()) {
             return;
@@ -67,24 +78,13 @@ final class PlayActivation {
             }
 
             @Override public void onOwned(List<PlayStore.Owned> owned, boolean fromPurchaseFlow) {
-                PlayStore.Owned target = null;
-                boolean hasPending = false;
-                if (owned != null) {
-                    for (PlayStore.Owned o : owned) {
-                        if (o == null) continue;
-                        if (!o.pending) {
-                            target = o;
-                            break;
-                        }
-                        hasPending = true;
-                    }
-                }
-                if (target != null) {
+                PlayStore.Owned target = pick(owned);
+                if (target != null && !target.pending) {
                     handle(ctx, ent, store, target, outcome -> {
                         if (done != null) done.accept(outcome);
                         store.stop();
                     });
-                } else if (hasPending) {
+                } else if (target != null) {
                     if (done != null) done.accept(PlayVerify.Outcome.PENDING);
                     store.stop();
                 } else {

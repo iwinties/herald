@@ -177,11 +177,13 @@ def _parse_report(report: str) -> tuple[dict[str, Source], int]:
         title = _clean_title(name[1])
         if not title:
             continue
-        if "keyboard" in title.casefold():
+        has_dpad = {"KEY_UP", "KEY_DOWN", "KEY_LEFT", "KEY_RIGHT"} <= labels
+        # Multi-collection BLE remotes (e.g. "Google TV Remote Keyboard") get a Linux HID
+        # "Keyboard" suffix even with no letter keys; keep rejecting non-D-pad keyboard nodes.
+        if "keyboard" in title.casefold() and not has_dpad:
             skipped_keyboard += 1
             continue
         identity = hashlib.sha256("\n".join([title, *sorted(labels)]).encode()).hexdigest()
-        has_dpad = {"KEY_UP", "KEY_DOWN", "KEY_LEFT", "KEY_RIGHT"} <= labels
         result[node] = Source(title, identity, labels & KEYS, has_dpad=has_dpad)
         if len(result) > MAX_SOURCES:
             return {}, 0
@@ -519,8 +521,6 @@ async def detect_button(
                 except TimeoutError:
                     raise AdbRemoteDetectError("no_adb_button") from None
                 raise AdbRemoteDetectError("no_adb_button")
-        except (AdbRemoteDetectError, adb_updater.AdbUpdateError):
-            raise
         except OSError:
             raise AdbRemoteDetectError("adb_connect_failed") from None
         except ValueError:

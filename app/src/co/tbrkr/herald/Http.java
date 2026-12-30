@@ -103,27 +103,20 @@ final class Http {
 
     /** Writes the whole response in one write and flushes. */
     static void write(OutputStream out, int code, String json) throws IOException {
-        byte[] body = json.getBytes(StandardCharsets.UTF_8);
-        String head = "HTTP/1.1 " + code + " " + reason(code) + "\r\n"
-                + "Content-Type: application/json\r\n"
-                + "Content-Length: " + body.length + "\r\n"
-                + "Connection: close\r\n"
-                + "\r\n";
-        byte[] h = head.getBytes(StandardCharsets.ISO_8859_1);
-        byte[] all = new byte[h.length + body.length];
-        System.arraycopy(h, 0, all, 0, h.length);
-        System.arraycopy(body, 0, all, h.length, body.length);
-        out.write(all);
-        out.flush();
+        writeResponse(out, code, "application/json", json.getBytes(StandardCharsets.UTF_8), false);
     }
 
     /** Writes a binary response with Cache-Control: no-store in one flushed write. */
     static void writeBytes(OutputStream out, int code, String contentType, byte[] body) throws IOException {
-        byte[] bytes = body == null ? new byte[0] : body;
+        writeResponse(out, code, contentType, body == null ? new byte[0] : body, true);
+    }
+
+    private static void writeResponse(OutputStream out, int code, String contentType, byte[] bytes, boolean noStore)
+            throws IOException {
         String head = "HTTP/1.1 " + code + " " + reason(code) + "\r\n"
                 + "Content-Type: " + contentType + "\r\n"
                 + "Content-Length: " + bytes.length + "\r\n"
-                + "Cache-Control: no-store\r\n"
+                + (noStore ? "Cache-Control: no-store\r\n" : "")
                 + "Connection: close\r\n"
                 + "\r\n";
         byte[] h = head.getBytes(StandardCharsets.ISO_8859_1);

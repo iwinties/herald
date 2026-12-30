@@ -403,7 +403,6 @@ async def exercise(hass, tv, other, root, restart):
     assert state(clock["switch"]) == "on" and KEY not in everything and "example.com" not in everything
 
     tv.calls.clear()
-    before = set(entities().values())
     flow = await step("pages_remove", {"page": "1"})
     assert flow["type"] == "create_entry", flow
     await until(lambda: page_calls() == ["-1"])

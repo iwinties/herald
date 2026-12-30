@@ -620,7 +620,7 @@ final class CameraDiscovery {
             Thread.currentThread().interrupt();
             throw new Api.Failure(503, "scan stopped");
         } finally {
-            scan.finish();
+            synchronized (scan) { scan.over = true; }
             scan.pool.shutdownNow();
             scanning.set(false);
         }

@@ -14,8 +14,8 @@ import java.util.Set;
 /**
  * Single source of truth for Herald Free vs. Pro feature entitlements.
  *
- * <p>Combines offline ECDSA P-256 household licenses (activated via QR phone checkout or Home Assistant)
- * with a clean hook for Google Play Billing ({@link #setPlayPro(boolean)}) when Play Store builds ship.
+ * <p>Combines offline ECDSA P-256 household licenses (activated via QR phone checkout,
+ * Home Assistant, or Google Play activation) with live Google Play Billing ownership ({@link #setPlayPro(boolean)}).
  */
 final class Entitlements {
     /**
@@ -103,7 +103,7 @@ final class Entitlements {
      * own signed token from Herald's service, so Play ownership without that token doesn't answer this.
      */
     synchronized boolean isCompanionPro() {
-        return isPro() && claim != null && claim.isActive(System.currentTimeMillis() / 1000L) && claim.hasCompanionPro();
+        return claim != null && claim.isActive(System.currentTimeMillis() / 1000L) && claim.hasCompanionPro();
     }
 
     synchronized void setPlayPro(boolean owned) {

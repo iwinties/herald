@@ -6,6 +6,8 @@ See who’s at the door without pausing your show. Send “Dinner’s ready” f
 
 [![Four Herald overlays on one TV (showing Herald Pro features): a package alert, a live porch camera, home energy readings and Quick Controls with a brightness slider.](docs/images/hero-showcase.webp)](docs/EXAMPLES.md)
 
+**[Unreleased](CHANGELOG.md#unreleased)** · [Ten new Pro Looks](docs/STYLES.md#illustrated-looks) pair illustrated cards with matching Quick Controls. Try a **Matcha** tea-leaf panel for your lights or a **Speedway** card for a garage alert.
+
 ## Get started
 
 Choose the device you watch on. If you use a streaming stick, install Herald on the stick.
@@ -49,9 +51,11 @@ Try “Dinner’s ready” with **On my way** as a reply. Select it with the TV 
 
 [![Open Herald in Home Assistant Marketplace or HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=iwinties&repository=herald&category=integration) [![Add Herald to Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=herald)
 
-### What’s new in 0.15.1
+### What’s new in 0.15.2
 
-Android TV and Fire TV now expose **Sound** (`None` / `Chime` / custom clip), **Sound volume** and **Video sound** right inside **Categories**, so cards arriving over the TvOverlay listener or native actions can chime without pausing playback. The TvOverlay listener (`0.15.1`, Samsung `0.6.4`, LG `0.5.2`) also accepts `ha-tvoverlay_ui`'s empty `POST /notify {}` connection check and numeric-string chip expirations such as `"3600"`. [0.15.1 notes](CHANGELOG.md#0151)
+Ten new built-in illustrated Pro Looks (`Postcard`, `Deep Sea`, `Nocturne`, `Monument`, `Matcha`, `Signal Box`, `Lilac Press`, `Speedway`, `Rosewater`, `Ink Wash`) with matching Quick Controls layouts arrive across Android TV / Fire TV (`0.15.2`), Samsung (`0.6.5`), LG (`0.5.3`) and Design Studio, alongside clearer card contrast over video, Google TV replacement-remote detection (`#24`), Samsung installer `0.1.7`, LG installer `0.1.11`, and [Herald Anywhere](docs/ANYWHERE.md) with Companion `1.2.0`. [0.15.2 notes](CHANGELOG.md#0152)
+
+Since 0.15.1, Android TV and Fire TV expose **Sound** (`None` / `Chime` / custom clip), **Sound volume** and **Video sound** right inside **Categories**, and the TvOverlay listener accepts `ha-tvoverlay_ui`'s empty `POST /notify {}` connection check and numeric-string chip expirations. [0.15.1 notes](CHANGELOG.md#0151)
 
 Since 0.14.1, on LG, a camera no longer turns the programme behind it black: Herald decodes the video itself on webOS 23 and later. In Home Assistant, a TV that turns off can no longer freeze it through remote buttons over ADB. [0.14.1 notes](CHANGELOG.md#0141)
 
@@ -119,7 +123,7 @@ Keep your current edition when updating. Downloader codes: **`7352769`** (Standa
 | [Viewing modes](docs/HOME_ASSISTANT.md#viewing-modes) | Ordinary alerts, Quiet Hours and DND | Cinema, Gaming, Guest, Night, safe zones, grouped alerts and pause delivery |
 | Remote keys | 1 shortcut to HUD or monitor | Up to 16 keys (press, hold, double press) that run Quick Controls tiles, Home Assistant and Herald actions or automations |
 | TV in Home Assistant | Local `media_player`, app list, per-TV audio entities | App launch, deep links, playback and volume control, [pinned web pages](docs/HOME_ASSISTANT.md#pinned-web-pages) |
-| [All 74 Looks](https://herald.tbrkr.co/#looks) | 10 built-in Looks, 3 saved custom Looks, Google Fonts | 32 custom slots, 64 Pro Looks ([30 sculpted](docs/STYLES.md#sculpted-looks), effects, patterns, stripes, blur, dashboards, Metrics) |
+| [All 84 Looks](https://herald.tbrkr.co/#looks) | 10 built-in Looks, 3 saved custom Looks, Google Fonts | 32 custom slots, 74 Pro Looks ([40 sculpted](docs/STYLES.md#sculpted-looks), effects, patterns, stripes, blur, dashboards, Metrics) |
 | [Typography](docs/STYLES.md#individual-typography) | Shared font, weight and size | Per-role title, message, button and chip typography |
 | Design Studio | Unlimited previews/YAML; 1 HA import + 1 phone import per TV (24 h edit window) | Unlimited imports and theme sharing |
 
@@ -131,7 +135,7 @@ Companion allows two replies on a new Free TV. Expanding a phone photo doesn’t
 
 | I want to… | Start here |
 |---|---|
-| Set up a TV | [Install or update](docs/SETUP.md) · [Pair a phone](docs/COMPANION.md) · [Move from another app](docs/MIGRATION.md) · [Watch a guide](https://herald.tbrkr.co/videos) |
+| Set up a TV | [Install or update](docs/SETUP.md) · [Pair a phone](docs/COMPANION.md) · [Herald Anywhere](docs/ANYWHERE.md) · [Move from another app](docs/MIGRATION.md) · [Watch a guide](https://herald.tbrkr.co/videos) |
 | Automate with Home Assistant | [Integration settings](docs/HOME_ASSISTANT.md#what-the-integration-provides) · [Automations](examples/home-assistant.md) · [Actions](docs/HA_ACTIONS.md) · [REST commands](examples/ha-rest-command.yaml) |
 | Customize my TV | [Quick Controls](docs/QUICK_CONTROLS.md) · [Announcements and voices](docs/VOICE.md) · [Design Studio](https://herald.tbrkr.co/editor?mode=direct&ref=github) |
 | Use another service | [Standalone](docs/STANDALONE.md) · [Google & Apple Home](docs/GOOGLE_APPLE_HOME.md) · [ntfy](docs/NTFY.md) · [MQTT](docs/MQTT.md) · [Other hubs](docs/WITHOUT_HOME_ASSISTANT.md) |

@@ -143,7 +143,7 @@ class Tours:
             old = collection(entry.options)
             if type(revision) is not int or revision != old["revision"]:
                 raise TourError("tour_conflict")
-            book = validate({"v": 1, "revision": revision + 1, "items": deepcopy(items)})
+            book = validate({"v": 1, "revision": revision + 1, "items": items})
             new = book["items"]
             unchanged = _removed_only(old["items"], new)
             try:

@@ -18,7 +18,9 @@ final class LookFields {
         if ("auto".equals(value)) return value;
         if (!(value instanceof String)) return Settings.integer(value, field, 20, 100);
         String text = (String) value;
-        if (!text.matches("[1-9][0-9]{2,3}px") || px(text) < MIN_PX || px(text) > REFERENCE) throw new Settings.Invalid(field);
+        if (!text.matches("[1-9][0-9]{2,3}px")) throw new Settings.Invalid(field);
+        int valuePx = px(text);
+        if (valuePx < MIN_PX || valuePx > REFERENCE) throw new Settings.Invalid(field);
         return text;
     }
 

@@ -1,6 +1,6 @@
 package co.tbrkr.herald;
 
-import android.content.SharedPreferences;
+import android.content.Context;
 import android.os.Handler;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
@@ -13,7 +13,6 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
@@ -136,37 +135,7 @@ public final class MqttLinkTest {
         }
     }
 
-    private static final class Prefs implements SharedPreferences {
-        private final Map<String, String> stored = new HashMap<>();
-
-        public boolean getBoolean(String key, boolean fallback) { return fallback; }
-
-        public int getInt(String key, int fallback) { return fallback; }
-
-        public String getString(String key, String fallback) { return stored.getOrDefault(key, fallback); }
-
-        public Editor edit() {
-            return new Editor() {
-                public Editor putBoolean(String key, boolean value) { return this; }
-
-                public Editor putInt(String key, int value) { return this; }
-
-                public Editor putString(String key, String value) {
-                    stored.put(key, value);
-                    return this;
-                }
-
-                public Editor remove(String key) {
-                    stored.remove(key);
-                    return this;
-                }
-
-                public void apply() {}
-
-                public boolean commit() { return true; }
-            };
-        }
-    }
+    private static int nextPrefs;
 
     private static final class Tv {
         final Broker broker = new Broker();
@@ -177,7 +146,7 @@ public final class MqttLinkTest {
         Tv(boolean enabled, boolean refuse) throws IOException {
             Handler.resetForTest();
             broker.refuse = refuse;
-            link = new MqttLink(service, new Prefs(), events, ID, config(enabled, "herald"));
+            link = new MqttLink(service, new Context().getSharedPreferences("mqtt-" + ++nextPrefs, 0), events, ID, config(enabled, "herald"));
             Handler.runDue();
         }
 

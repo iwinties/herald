@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import json
+import logging
 from pathlib import Path
 import re
 import time
@@ -23,6 +24,9 @@ from homeassistant.helpers.storage import Store
 from . import pro
 from .const import DOMAIN
 
+_LOGGER = logging.getLogger(__name__)
+
+_STORE_KEY = "herald.usage_stats"
 DAY = 86400
 _MIN_TIME = 1704067200
 _MAX_TIME = 4102444800
@@ -109,11 +113,17 @@ async def _default_post(hass: Any, payload: dict[str, Any]) -> None:
 class UsageTracker:
     def __init__(self, hass: Any, *, store: Any = None, sender: Any = None, clock: Any = None) -> None:
         self.hass = hass
-        self.store = store if store is not None else Store(hass, 1, "herald.usage_stats")
+        self.store = store if store is not None else Store(hass, 1, _STORE_KEY)
+        # Reads what is really saved, not what this session last asked the store to keep.
+        self._reopen = (lambda: store) if store is not None else (lambda: Store(hass, 1, _STORE_KEY))
         self._sender = sender if sender is not None else (lambda payload: _default_post(hass, payload))
         self._clock = clock if clock is not None else (lambda: int(time.time()))
         self._lock = asyncio.Lock()
         self._loaded = False
+        self._persisted_enabled: bool | None = None
+        # The last choice may not be saved, so nothing is reported until the user opts in again.
+        self._held_off = False
+        self._generation = 0
         self._state: dict[str, Any] = self._empty_state()
 
     @staticmethod
@@ -136,12 +146,15 @@ class UsageTracker:
     async def _ensure_loaded(self) -> None:
         if self._loaded:
             return
-        self._loaded = True
         try:
             raw = await self.store.async_load()
         except Exception:  # noqa: BLE001
-            raw = None
+            _LOGGER.warning("Failed to load Herald usage statistics store", exc_info=True)
+            self._persisted_enabled = None
+            return
+        self._loaded = True
         if not isinstance(raw, dict):
+            self._persisted_enabled = False
             return
         st = self._empty_state()
         st["enabled"] = raw.get("enabled") is True
@@ -160,18 +173,38 @@ class UsageTracker:
             if isinstance(vals, list):
                 st[key] = sorted({str(x) for x in vals if isinstance(x, str) and x in ALLOWED_FEATURES})
         self._state = st
+        self._persisted_enabled = st["enabled"]
+        if self._held_off:
+            st.update(enabled=False, used_features=[], reported_features=[])
 
     async def _save(self) -> bool:
         try:
             await self.store.async_save(self._state)
             return True
         except Exception:  # noqa: BLE001
+            _LOGGER.warning("Failed to save Herald usage statistics store", exc_info=True)
             return False
+
+    async def _save_choice(self) -> bool:
+        """Save an explicit choice and read it back: Home Assistant's Store only logs a failed write."""
+        if not await self._save():
+            return False
+        try:
+            return await self._reopen().async_load() == self._state
+        except Exception:  # noqa: BLE001
+            _LOGGER.warning("Failed to read back the Herald usage statistics store", exc_info=True)
+            return False
+
+    async def _send_batch(self, to_send: list[dict[str, Any]], generation: int) -> None:
+        for payload in to_send:
+            if not self._state["enabled"] or self._generation != generation:
+                return
+            await self._sender(payload)
 
     async def async_is_enabled(self) -> bool:
         async with self._lock:
             await self._ensure_loaded()
-            return self._state["enabled"] is True
+            return self._loaded and self._state["enabled"] is True
 
     async def _snapshot(self) -> dict[str, Any]:
         boxes = (self.hass.data.get(DOMAIN) or {}).get("boxes") or {}
@@ -221,34 +254,59 @@ class UsageTracker:
         return [f for f in self._state["used_features"] if f not in rep]
 
     async def async_set_enabled(self, enabled: bool) -> bool:
+        enabled = bool(enabled)
         to_send: list[dict[str, Any]] = []
+        generation = 0
         async with self._lock:
             await self._ensure_loaded()
-            if self._state["enabled"] is enabled:
+            if self._loaded and self._state["enabled"] is enabled and self._persisted_enabled is enabled:
                 return True
-            self._state["enabled"] = bool(enabled)
             if not enabled:
+                self._generation += 1
+                self._held_off = True
+                self._state["enabled"] = False
                 self._state["used_features"] = []
                 self._state["reported_features"] = []
-                return await self._save()
-            if not await self._save():
+                if await self._save_choice():
+                    self._loaded = True
+                    self._persisted_enabled = False
+                    self._held_off = False
+                    return True
+                self._persisted_enabled = None
                 return False
+            prev_state = dict(self._state)
+            self._state["enabled"] = True
+            if not await self._save_choice():
+                self._state = prev_state
+                # It may have been saved after all, so the next opt-out has to write.
+                self._persisted_enabled = None
+                self._held_off = True
+                return False
+            self._loaded = True
+            self._persisted_enabled = True
+            self._held_off = False
+            self._generation += 1
+            generation = self._generation
             now = int(self._clock())
             if _valid_time(now) and not self._state["setup_sent"]:
                 snap = await self._snapshot()
+                prev_version = self._state["last_version"]
                 self._state["setup_sent"] = True
                 self._state["last_version"] = snap["version"]
                 if await self._save():
                     to_send.append(self.build_payload("setup_complete", snap))
-        for payload in to_send:
-            await self._sender(payload)
+                else:
+                    self._state["setup_sent"] = False
+                    self._state["last_version"] = prev_version
+        await self._send_batch(to_send, generation)
         return True
 
     async def async_record_setup(self) -> None:
         to_send: list[dict[str, Any]] = []
+        generation = 0
         async with self._lock:
             await self._ensure_loaded()
-            if not self._state["enabled"]:
+            if not self._loaded or not self._state["enabled"]:
                 return
             now = int(self._clock())
             if not _valid_time(now):
@@ -266,14 +324,15 @@ class UsageTracker:
                 to_send.append(self.build_payload("version_updated", snap))
             if not dirty or not await self._save():
                 to_send = []
-        for payload in to_send:
-            await self._sender(payload)
+            generation = self._generation
+        await self._send_batch(to_send, generation)
 
     async def async_record_activity(self, feature: str | None = None) -> None:
         to_send: list[dict[str, Any]] = []
+        generation = 0
         async with self._lock:
             await self._ensure_loaded()
-            if not self._state["enabled"]:
+            if not self._loaded or not self._state["enabled"]:
                 return
             now = int(self._clock())
             if not _valid_time(now):
@@ -320,8 +379,8 @@ class UsageTracker:
                 to_send.append(self.build_payload("active_week", snap, delta))
             if not dirty or not await self._save():
                 to_send = []
-        for payload in to_send:
-            await self._sender(payload)
+            generation = self._generation
+        await self._send_batch(to_send, generation)
 
 
 def tracker(hass: Any) -> UsageTracker:

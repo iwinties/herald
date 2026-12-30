@@ -1,6 +1,6 @@
 # Herald TV Companion
 
-Send a message, share a photo or show a camera on your TV. Your phone connects directly to Herald. Home Assistant is optional.
+Send a message, share a photo or show a camera on your TV. Your phone connects directly to Herald at home, with optional [Herald Anywhere](ANYWHERE.md) when you are away. Home Assistant is optional.
 
 [Get the iPhone or iPad app](https://apps.apple.com/app/id6847168187) · [Get the Android phone app](https://play.google.com/store/apps/details?id=co.tbrkr.herald.companion)
 
@@ -26,7 +26,7 @@ If the TV has a new address, open it under **TVs** and choose **Change address**
 <details>
 <summary>Which TV versions work with Companion?</summary>
 
-Basic pairing on Android TV, Google TV and Fire TV needs Herald `0.9.0` or later. For the latest controls, use `0.15.1` on those devices, `0.6.4` on Samsung Tizen (Preview) or the `0.5.2` Overlay package on LG webOS (Preview).
+Basic pairing on Android TV, Google TV and Fire TV needs Herald `0.9.0` or later. For the latest controls, use `0.15.2` on those devices, `0.6.5` on Samsung Tizen (Preview) or the `0.5.3` Overlay package on LG webOS (Preview).
 
 All three versions support photos, voice notes and shared cameras. Bluetooth alerts from an iPhone require Android 12 or later with Bluetooth LE advertising.
 
@@ -37,12 +37,15 @@ All three versions support photos, voice notes and shared cameras. Bluetooth ale
 - **Free** covers one TV, delivery status and the current reply.
 - **TV Pro** lets a Manager switch viewing modes, saved Quick Controls panels and camera tours on the TV.
 - **Herald Complete** adds the reply inbox, multi-TV sending, [fuller phone alerts](#forward-phone-alerts) and advanced mobile editing. One plan covers everyone at home: every phone you pair with a TV that has your plan gets Herald Complete. Your role still controls what you can do on each TV.
+- **[Herald Anywhere](ANYWHERE.md)** is optional and included with the monthly and yearly plan while the plan is active (not with Lifetime, Supporter or TV Pro). It lets phones paired to a covered Android TV, Google TV or Fire TV send sealed text messages and get replies while away, without a VPN.
 
 TV Pro purchases before January 1, 2027 (00:00 UTC) include Complete. Supporter always includes it. Pair the eligible TV or restore the purchase through the store where you bought it. Check your recipients before sending a saved draft.
 
-[Send from away](#send-from-away-and-check-replies) · [TV shortcuts](#switch-modes-panels-and-camera-tours) · [Share a camera](#share-a-camera-on-the-tv) · [Phone alerts](#forward-phone-alerts) · [Phone permissions](#what-a-phone-can-do) · [Troubleshooting](#troubleshooting) · [API](#local-api)
+[Send from away](#send-from-away-and-check-replies) · [Herald Anywhere](ANYWHERE.md) · [TV shortcuts](#switch-modes-panels-and-camera-tours) · [Share a camera](#share-a-camera-on-the-tv) · [Phone alerts](#forward-phone-alerts) · [Phone permissions](#what-a-phone-can-do) · [Troubleshooting](#troubleshooting) · [API](#local-api)
 
 ## Send from away and check replies
+
+### Option 1: Private VPN (Free)
 
 1. Pair at home. **Sender** is enough for messages and replies. Leave the receiver online.
 2. Connect the phone to your private network. For Tailscale on both devices, use the TV’s Tailscale IPv4 address. With a subnet router or a home VPN, use the TV’s reachable private LAN IPv4 address. Allow your phone to reach that TV’s HTTPS port, usually 7979. A VPN used only for internet browsing won’t provide a route home. Never forward this port to the internet.
@@ -51,7 +54,27 @@ TV Pro purchases before January 1, 2027 (00:00 UTC) include Complete. Supporter 
 
 This address applies to the whole pairing, including Manager controls and phone automations. Herald does not install a VPN (Android requires an active VPN for the alternate address; iOS uses system routing).
 
-**Send** tracks delivery while the app is open (**Shown** means Herald attached the card; checks pause in the background, with no push or offline queue).
+Without Herald Anywhere, **Send** tracks delivery while the app is open (**Shown** means the TV put the card on the screen, not that someone saw it; checks pause in the background, with no push or offline queue).
+
+### Option 2: Herald Anywhere
+
+**[Herald Anywhere](ANYWHERE.md)** is an optional service for sending text cards and getting replies while away, with no VPN and no account. Nothing leaves your home network unless you turn it on, and then messages and replies travel sealed so our server cannot read them. It is included with the monthly and yearly plan while the plan is active, and works on Android TV, Google TV, Fire TV, Samsung and LG (both in Preview).
+
+Turn it on once at home with your existing pairing: a phone with an active monthly or yearly plan hands over a pass, a **Manager** enables Herald Anywhere for that TV, and each paired phone turns it on for itself. At home, your phone still talks straight to the TV. Away from home, replies arrive as notifications even when the app is closed.
+
+- **Waiting** means the TV has the message and it is not on the screen yet (for example, the screen is off or a viewing mode is holding cards back).
+- **Shown** means the TV put the card on the screen, not that someone saw it.
+- **Expired** means the waiting time ran out before the card was put on the screen.
+- **Not confirmed** means the TV never confirmed the message. That does not guarantee the card was not shown, so check before sending again.
+
+**Limits:**
+
+- **Message:** text cards only (up to 2 KB before sealing, 4 KB sealed). Photos, cameras, voice notes, announcements and TV controls stay at home or over your private VPN.
+- **Waiting:** up to 20 messages per TV and 10 per phone on the server, and up to 20 cards waiting on the TV for its screen. Waiting time is 4 hours by default, up to 24 hours.
+- **Answers:** the newest answer per message is kept until 1 day after the message ends or last changes.
+- **Sending and devices:** up to 30 messages an hour and 200 a day per phone, 500 a day per TV; up to 5 TVs per plan and 8 phones per TV.
+
+[Full Herald Anywhere guide](ANYWHERE.md) · [Privacy details](PRIVACY.md#herald-anywhere)
 
 **How many answers can I offer?** New Free TVs accept two; TVs updated in place from Original Free, or with Pro or Complete, accept four. Multi-TV sends use the smallest limit among selected TVs (**Everyone** collects each TV’s answer; **First answer** keeps the first reply observed and clears the rest).
 

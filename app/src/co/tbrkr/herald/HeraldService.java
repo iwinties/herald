@@ -80,7 +80,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class HeraldService extends Service implements Backend {
     static final String TAG = "Herald";
-    static final String VERSION = "0.15.1";
+    static final String VERSION = "0.15.2";
     /** Name prefix of a voice note's temporary file in getCacheDir(). */
     static final String VOICE_PREFIX = "voice-";
     static final int RATE = 22050;
@@ -184,9 +184,7 @@ public class HeraldService extends Service implements Backend {
     private final Set<String> failedTtsEngines = new LinkedHashSet<>(); // guarded by engineLock
     private String ttsEnginePackage;   // guarded by engineLock
     private TextToSpeech tts;          // guarded by engineLock
-    private int engineGeneration;      // guarded by engineLock
-    private long engineStarted;        // guarded by engineLock
-    private boolean enginePending;     // guarded by engineLock
+    private final EngineStart engineStart = new EngineStart();
     private volatile boolean ttsReady;
     private volatile String last = "none";
     private volatile boolean running;
@@ -541,7 +539,7 @@ public class HeraldService extends Service implements Backend {
         return false;
     }
 
-    static boolean armBootstrap(Context context, String hashHex, String nonceHex, int ttlSeconds, String boundClient) {
+    static boolean armBootstrap(String hashHex, String nonceHex, int ttlSeconds, String boundClient) {
         HeraldService svc = instance;
         if (svc == null || !svc.running) return false;
         Auth current = svc.auth;
@@ -875,7 +873,7 @@ public class HeraldService extends Service implements Backend {
             Log.w(TAG, "previous run ended: " + pendingStop.get("reason") + ", restarted by " + startCause);
             pendingStop = null;
         }
-        if (i != null && STOP.equals(i.getAction()) && !receiving(this)) {
+        if (stopping && !receiving(this)) {
             prefs.edit().putBoolean("receiving", false).commit();
             Watchdog.cancel(this);
             stopForeground(STOP_FOREGROUND_REMOVE);
@@ -913,12 +911,15 @@ public class HeraldService extends Service implements Backend {
             listenerLock.notifyAll();
         }
         if (overlay != null) {
-            stop();
-            overlay.close();
+            try { stop(); } catch (RuntimeException e) { Log.w(TAG, "stop failed during destroy", e); }
+            try { overlay.close(); } catch (RuntimeException e) { Log.w(TAG, "overlay close failed during destroy", e); }
         }
         if (worker != null) worker.interrupt();
         synchronized (engineLock) {
-            if (tts != null) tts.shutdown();
+            engineStart.close(); // A renewal still posted on the main thread must not start another engine.
+            if (tts != null) {
+                try { tts.shutdown(); } catch (RuntimeException e) { Log.w(TAG, "speech engine shutdown failed", e); }
+            }
             tts = null;
             ttsEnginePackage = null;
             ttsReady = false;
@@ -1131,7 +1132,7 @@ public class HeraldService extends Service implements Backend {
      * The stored keys and the revision they were saved under, replaced together so a reader never pairs a
      * list with another revision (the add-on's learned triggers echo the revision; PLAN-20261215-remote-keys-addon).
      */
-    static final class RemoteKeySet {
+    static final class RemoteKeySet implements ShortcutSwap.Seen {
         final int revision;
         final List<RemoteKeys.Mapping> keys, freeKeys;
         final RemoteKeys.KeyIndex index;
@@ -1142,6 +1143,10 @@ public class HeraldService extends Service implements Backend {
             freeKeys = java.util.Collections.unmodifiableList(RemoteKeys.active(this.keys, false));
             index = new RemoteKeys.KeyIndex(this.keys);
         }
+
+        @Override public int revision() { return revision; }
+
+        @Override public List<RemoteKeys.Mapping> keys() { return keys; }
     }
 
     private volatile RemoteKeySet remoteKeySet = new RemoteKeySet(0, new ArrayList<>());
@@ -1198,15 +1203,13 @@ public class HeraldService extends Service implements Backend {
         return e != null && e.isPro() ? set.keys : set.freeKeys;
     }
 
-    Map<String, Object> remoteKeysDocument() {
+    @Override public Map<String, Object> remoteKeys() {
         synchronized (remoteKeyLock) {
             RemoteKeySet set = remoteKeySet;
             return Json.fields("revision", set.revision, "keys", RemoteKeys.toJson(set.keys),
                     "learning", RemoteShortcutHost.learning(this), "pro_required", RemoteKeys.needsPro(set.keys));
         }
     }
-
-    @Override public Map<String, Object> remoteKeys() { return remoteKeysDocument(); }
 
     /** Serialize API writes with the TV toggle, key handling and bridge generations. */
     @Override public void pauseRemoteKeys(boolean paused) {
@@ -1225,29 +1228,16 @@ public class HeraldService extends Service implements Backend {
     }
 
     @Override public Map<String, Object> putRemoteKeys(Map<String, Object> body) {
-        for (String key : body.keySet())
-            if (!key.equals("revision") && !key.equals("keys")) throw new RemoteKeys.Invalid(key);
-        Object rawRevision = body.get("revision");
-        if (!(rawRevision instanceof Number)) throw new RemoteKeys.Invalid("revision");
-        double asked = ((Number) rawRevision).doubleValue();
-        if (asked != Math.floor(asked)) throw new RemoteKeys.Invalid("revision");
-        if (!body.containsKey("keys")) throw new RemoteKeys.Invalid("keys");
-        List<RemoteKeys.Mapping> next = RemoteKeys.parse(body.get("keys"));
-        boolean pro;
+        ShortcutSwap.PutRequest req = ShortcutSwap.parsePut(body);
+        boolean classicOff;
         synchronized (remoteKeyLock) {
             int revision = remoteKeySet.revision;
-            if (asked != revision) throw new Api.Failure(409, "revision changed");
-            List<RemoteKeys.Mapping> old = remoteKeySet.keys;
-            pro = entitlements.isPro();
-            // A list stored under Pro stays editable after a downgrade as long as it does not grow.
-            if (RemoteKeys.needsPro(next) && !pro && !(RemoteKeys.needsPro(old) && next.size() <= old.size()))
-                entitlements.requirePro("remote key triggers");
-            saveRemoteKeys(next, revision + 1);
+            classicOff = ShortcutSwap.put(req, revision, remoteKeySet.keys, entitlements,
+                    () -> saveRemoteKeys(req.keys, revision + 1), mode -> RemoteShortcutHost.storeMode(this, mode));
         }
-        // One free shortcut: a learned hud or monitor key replaces the classic Hold mode.
-        if (!pro && hasShortcutAction(next)) RemoteShortcutHost.select(this, 0);
+        if (classicOff) RemoteShortcutHost.refresh(this);
         RemoteShortcutHost.keysChanged(this);
-        return remoteKeysDocument();
+        return remoteKeys();
     }
 
     /**
@@ -1279,11 +1269,6 @@ public class HeraldService extends Service implements Backend {
         if (!saved) throw new Api.Failure(500, "store failed");
         remoteKeySet = new RemoteKeySet(revision, keys);
         events.add("remote_keys.changed", Json.fields("revision", revision));
-    }
-
-    private static boolean hasShortcutAction(List<RemoteKeys.Mapping> keys) {
-        for (RemoteKeys.Mapping m : keys) if (m.has("hud") || m.has("monitor")) return true;
-        return false;
     }
 
     @Override public Map<String, Object> learnRemoteKey(int timeoutSeconds) {
@@ -1463,7 +1448,7 @@ public class HeraldService extends Service implements Backend {
         interruptShowcase();
         String fingerprint = certSha256();
         String uri = role == Auth.Role.ADMIN ? null : PairingUri.offer(lanHost(), listenerPort, fingerprint, role, code);
-        return pairingWindow.showCode(client, code, advertisedName, seconds, fingerprint, role, uri);
+        return pairingWindow.show(client, code, advertisedName, seconds, fingerprint, role, uri);
     }
 
     /** This TV's IPv4 address on Wi-Fi or Ethernet, or null. A phone can't reach a VPN address. */
@@ -1592,7 +1577,7 @@ public class HeraldService extends Service implements Backend {
     @Override public void stop() {
         List<Job> stopped;
         synchronized (overlay.cards) {
-            synchronized (enqueue) { stopped = cancelJobs(); }
+            synchronized (enqueue) { stopped = cancelJobs(j -> true); }
         }
         for (Job j : stopped) {
             endJobCard(j, "stopped");
@@ -1601,10 +1586,6 @@ public class HeraldService extends Service implements Backend {
     }
 
     // Caller holds board then enqueue, serializing cancellation with a display attempt.
-    private List<Job> cancelJobs() {
-        return cancelJobs(j -> true);
-    }
-
     private List<Job> cancelJobs(java.util.function.Predicate<Job> shouldCancel) {
         List<Job> stopped = new ArrayList<>();
         List<Job> pending = queue.stopWhere(shouldCancel, j -> {
@@ -1613,7 +1594,11 @@ public class HeraldService extends Service implements Backend {
             j.end.countDown();
             if (j.clipEnd != null) j.clipEnd.countDown();
             if (j.fetch != null) j.fetch.cancel(true);
-            if (j.speech != null) synchronized (engineLock) { if (tts != null) tts.stop(); }
+            if (j.speech != null) synchronized (engineLock) {
+                if (tts != null) {
+                    try { tts.stop(); } catch (RuntimeException e) { Log.w(TAG, "speech engine stop failed", e); }
+                }
+            }
             stopped.add(j);
         });
         for (Job j : pending) {
@@ -1730,9 +1715,7 @@ public class HeraldService extends Service implements Backend {
                 }
             }
             ttsReady = false;
-            enginePending = true;
-            engineStarted = SystemClock.elapsedRealtime();
-            final int generation = ++engineGeneration;
+            final int generation = engineStart.begin(SystemClock.elapsedRealtime());
             String effectiveDefault;
             if (configuredDefault != null) {
                 effectiveDefault = configuredDefault;
@@ -1761,8 +1744,7 @@ public class HeraldService extends Service implements Backend {
     private void engineInit(int generation, int status) {
         String pkg;
         synchronized (engineLock) {
-            if (generation != engineGeneration) return;
-            enginePending = false;
+            if (!engineStart.finished(generation)) return;
             ttsReady = status == TextToSpeech.SUCCESS;
             if (ttsEnginePackage == null) ttsEnginePackage = defaultEngineOf(tts);
             pkg = ttsEnginePackage;
@@ -1771,14 +1753,9 @@ public class HeraldService extends Service implements Backend {
         if (status != TextToSpeech.SUCCESS && pkg != null) noteTtsFailure(pkg);
     }
 
-    /** Any thread: a new engine instance, unless the current one is still starting. */
+    /** Any thread: a new engine instance, unless the current one is still starting or the service has stopped. */
     private void renewEngine() {
-        main.post(() -> {
-            synchronized (engineLock) {
-                if (enginePending && SystemClock.elapsedRealtime() - engineStarted < ENGINE_START_MS) return;
-            }
-            newEngine();
-        });
+        engineStart.renew(main::post, SystemClock::elapsedRealtime, ENGINE_START_MS, this::newEngine);
     }
 
     private void synthesized(String id, String error) {
@@ -1804,18 +1781,18 @@ public class HeraldService extends Service implements Backend {
             try {
                 wake.acquire(WAKE_MS);
                 synchronized (enqueue) {
-                    if (stopped(j)) continue;
+                    if (j.cancelled) continue;
                     events.add("announce.started", Json.fields("job", j.id));
                 }
                 File file = prepare(j);
                 synchronized (enqueue) {
-                    if (stopped(j)) continue;
+                    if (j.cancelled) continue;
                     requestIds.state(j.spec.requestId, j.id, "playing");
                     ownJobAudio(true);
                     focus = j.spec.focus(this::requestAudioFocus);
                 }
                 wakeSpeaker(j);
-                if (!stopped(j)) played = run(j, file);
+                if (!j.cancelled) played = run(j, file);
             } catch (IOException | RuntimeException e) {
                 last = j.spec.failure("playback");
             } finally {
@@ -1825,10 +1802,10 @@ public class HeraldService extends Service implements Backend {
                     catch (RuntimeException e) { Log.w(TAG, "audio focus release failed"); }
                 }
                 synchronized (overlay.cards) {
-                    String outcome = stopped(j) ? "stopped" : played ? "played" : "error";
+                    String outcome = j.cancelled ? "stopped" : played ? "played" : "error";
                     if (j.spoken != null) endJobCard(j, outcome);
                     synchronized (enqueue) {
-                        if (stopped(j)) last = j.spec.failure("stopped");
+                        if (j.cancelled) last = j.spec.failure("stopped");
                         discard(j);
                         report(j, outcome);
                         queue.finished();
@@ -1864,8 +1841,6 @@ public class HeraldService extends Service implements Backend {
                 + (j.spec.chime ? " chime " + j.chimeMs : "") + " voice " + j.voiceMs + " end " + j.elapsed());
     }
 
-    private boolean stopped(Job j) { return j.cancelled; }
-
     private void discard(Job j) {
         synthesizing.remove(j.id);
         if (j.speech != null) j.speech.delete();
@@ -1876,7 +1851,7 @@ public class HeraldService extends Service implements Backend {
         if (j.spec.clip != null) return clips.file(j.spec.clip);
         if (j.recording != null) {
             byte[] data = j.spec.url == null ? j.spec.audio : fetch(j);
-            if (stopped(j)) throw new IOException();
+            if (j.cancelled) throw new IOException();
             try (FileOutputStream out = new FileOutputStream(j.recording)) { out.write(data); }
             return j.recording;
         }
@@ -1884,7 +1859,7 @@ public class HeraldService extends Service implements Backend {
         boolean synthStartFailed = false;
         String failedEngine = null;
         synchronized (enqueue) {
-            if (stopped(j)) throw new IOException();
+            if (j.cancelled) throw new IOException();
             speechDir.mkdirs();
             synthesizing.put(j.id, j);
             synchronized (engineLock) {
@@ -1910,7 +1885,7 @@ public class HeraldService extends Service implements Backend {
             throw new IOException();
         }
         if (!await(j.synthesized, SYNTH_TIMEOUT_MS) || j.error != null || j.speech.length() == 0) {
-            boolean cancelled = stopped(j);
+            boolean cancelled = j.cancelled;
             synchronized (engineLock) {
                 if (tts != null) {
                     if (!cancelled) failedEngine = activeTtsEngineLocked();
@@ -1948,7 +1923,7 @@ public class HeraldService extends Service implements Backend {
             } finally { c.disconnect(); }
         });
         synchronized (enqueue) {
-            if (stopped(j) || !fetchSlot.tryAcquire()) throw new IOException();
+            if (j.cancelled || !fetchSlot.tryAcquire()) throw new IOException();
             j.fetch = task;
             new Thread(() -> {
                 try { task.run(); } finally { fetchSlot.release(); }
@@ -1971,7 +1946,7 @@ public class HeraldService extends Service implements Backend {
                     return false;
                 }
             }
-            if (stopped(j)) return false;
+            if (j.cancelled) return false;
             if (j.spec.chimeKey != null) {
                 if (!playChimeClip(j, name)) return false;
             } else if (j.spec.chime) {
@@ -1983,7 +1958,7 @@ public class HeraldService extends Service implements Backend {
                 }
             }
             if (voice != null) return playFile(j, voice, true, name);
-            if (stopped(j)) return false;
+            if (j.cancelled) return false;
             last = "played chime";
             return true;
         } catch (IOException | RuntimeException failure) {
@@ -2011,7 +1986,7 @@ public class HeraldService extends Service implements Backend {
     }
 
     private boolean canStart(Job j, String name) {
-        if (stopped(j)) return false;
+        if (j.cancelled) return false;
         if (SystemClock.elapsedRealtime() < j.playbackDeadline) return true;
         last = j.spec.failure("timeout " + name);
         return false;
@@ -2039,13 +2014,7 @@ public class HeraldService extends Service implements Backend {
         AudioTrack t = null;
         try {
             short[] silence = new short[RATE / 4];
-            t = new ChimeTrack(CHIME,
-                    new AudioFormat.Builder()
-                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                            .setSampleRate(RATE)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                            .build(),
-                    silence.length * 2);
+            t = chimeTrack(silence.length);
             if (t.write(silence, 0, silence.length) != silence.length) {
                 throw new IllegalStateException("silence write failed");
             }
@@ -2058,19 +2027,23 @@ public class HeraldService extends Service implements Backend {
         } finally {
             if (t != null) t.release();
         }
-        if (!stopped(j)) await(j.end, 150);
+        if (!j.cancelled) await(j.end, 150);
+    }
+
+    private static AudioTrack chimeTrack(int samples) {
+        return new ChimeTrack(CHIME,
+                new AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(RATE)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build(),
+                samples * 2);
     }
 
     private AudioTrack startChime(Job j, String name) {
         AudioTrack t = null;
         try {
-            t = new ChimeTrack(CHIME,
-                    new AudioFormat.Builder()
-                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                            .setSampleRate(RATE)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                            .build(),
-                    chimePcm.length * 2);
+            t = chimeTrack(chimePcm.length);
             if (t.write(chimePcm, 0, chimePcm.length) != chimePcm.length) {
                 throw new IllegalStateException("chime write failed");
             }
@@ -2149,7 +2122,7 @@ public class HeraldService extends Service implements Backend {
             if (showCard && j.spec.chime) showVoiceCard(j, file);
             else if (voice && j.spec.card != null && !showCard) holdVoiceCard(j);
             boolean complete = await(file.ended, Math.max(0L, j.playbackDeadline - SystemClock.elapsedRealtime()));
-            if (stopped(j)) last = j.spec.failure("stopped");
+            if (j.cancelled) last = j.spec.failure("stopped");
             else if (!complete) last = j.spec.failure("timeout " + name);
             else if (file.failed) last = j.spec.failure("play " + name);
             else {
@@ -2164,7 +2137,7 @@ public class HeraldService extends Service implements Backend {
 
     private void showVoiceCard(Job j, PreparedFile file) {
         synchronized (overlay.cards) {
-            if (stopped(j)) return;
+            if (j.cancelled) return;
             try {
                 int length = file.player.getDuration();
                 if (j.spoken != null) j.spoken.show(overlay.cards, length);
@@ -2178,7 +2151,7 @@ public class HeraldService extends Service implements Backend {
 
     private void holdVoiceCard(Job j) {
         synchronized (overlay.cards) {
-            if (stopped(j)) return;
+            if (j.cancelled) return;
             CardSpec card = j.spoken != null ? j.spoken.owned : j.spec.card;
             j.audioHoldOrder = overlay.cards.holdAudio(card, CardBoard.MAX_AUDIO_HOLD_MS);
         }
@@ -2207,7 +2180,7 @@ public class HeraldService extends Service implements Backend {
 
     private void listen() {
         try {
-            tlsIdentity = AndroidTls.identity(this, deviceId);
+            tlsIdentity = AndroidTls.identity(deviceId);
         } catch (java.security.GeneralSecurityException | IOException | RuntimeException e) {
             tlsUnavailable = true;
             Log.w(TAG, "TLS identity unavailable");
@@ -2344,8 +2317,7 @@ public class HeraldService extends Service implements Backend {
         if (c == null) return;
         try {
             c.close();
-        } catch (IOException e) {
-            // closing anyway
+        } catch (IOException ignored) {
         }
     }
 }

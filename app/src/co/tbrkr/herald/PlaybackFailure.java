@@ -82,7 +82,7 @@ final class PlaybackFailure {
     }
 
     /** A WebRTC page failure: "connection failed", "connection disconnected", "whep 404", "remote <code>" or a script error. */
-    static PlaybackFailure web(String message, String whepUrl) {
+    static PlaybackFailure web(String message) {
         String m = message == null ? "" : message.trim();
         if (m.startsWith("remote ")) return new PlaybackFailure("relay", "Home Assistant could not open the camera");
         if (m.equals("connection disconnected")) return new PlaybackFailure("webrtc", "WebRTC connection lost");

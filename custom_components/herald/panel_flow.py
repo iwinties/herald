@@ -426,7 +426,6 @@ class PanelOptionsMixin:
             return await self._show_panels_free(current)
         text = await self._panel_text()
         items = current["items"]
-        active = current["active"]
         menu: list[str] = []
         if not current["linked"]:
             menu.append("panels_connect")
@@ -438,7 +437,7 @@ class PanelOptionsMixin:
                 menu.append("panels_duplicate")
         if items:
             menu.append("panels_rename")
-        if len(items) > 1 and any(item["id"] != active for item in items):
+        if len(items) > 1:
             menu.append("panels_delete")
         if items:
             menu.append("panels_link_modes")
@@ -457,14 +456,20 @@ class PanelOptionsMixin:
             },
         )
 
-    async def async_step_panels_save_as(self, user_input=None):
+    async def _panel_step_context(self, user_input):
         manager, gate_error, early = await self._panel_guard(user_input)
         if early is not None:
-            return early
+            return None, None, None, None, early
         try:
             snapshot, revision = self._load_panel_draft(manager, user_input)
         except HomeAssistantError as exc:
-            return self._show_panels_unavailable(panel_error_key(exc))
+            return None, None, None, None, self._show_panels_unavailable(panel_error_key(exc))
+        return manager, gate_error, snapshot, revision, None
+
+    async def async_step_panels_save_as(self, user_input=None):
+        manager, gate_error, snapshot, revision, early = await self._panel_step_context(user_input)
+        if early is not None:
+            return early
         errors: dict[str, str] = {}
         if user_input is not None:
             if gate_error:
@@ -525,13 +530,9 @@ class PanelOptionsMixin:
         )
 
     async def async_step_panels_duplicate(self, user_input=None):
-        manager, gate_error, early = await self._panel_guard(user_input)
+        manager, gate_error, snapshot, revision, early = await self._panel_step_context(user_input)
         if early is not None:
             return early
-        try:
-            snapshot, revision = self._load_panel_draft(manager, user_input)
-        except HomeAssistantError as exc:
-            return self._show_panels_unavailable(panel_error_key(exc))
         if not snapshot["items"] and user_input is None:
             return await self.async_step_quick_controls_panels(summary=snapshot)
         errors: dict[str, str] = {}
@@ -617,13 +618,9 @@ class PanelOptionsMixin:
         )
 
     async def async_step_panels_rename(self, user_input=None):
-        manager, gate_error, early = await self._panel_guard(user_input)
+        manager, gate_error, snapshot, revision, early = await self._panel_step_context(user_input)
         if early is not None:
             return early
-        try:
-            snapshot, revision = self._load_panel_draft(manager, user_input)
-        except HomeAssistantError as exc:
-            return self._show_panels_unavailable(panel_error_key(exc))
         if not snapshot["items"] and user_input is None:
             return await self.async_step_quick_controls_panels(summary=snapshot)
         errors: dict[str, str] = {}
@@ -693,13 +690,9 @@ class PanelOptionsMixin:
         )
 
     async def async_step_panels_delete(self, user_input=None):
-        manager, gate_error, early = await self._panel_guard(user_input)
+        manager, gate_error, snapshot, revision, early = await self._panel_step_context(user_input)
         if early is not None:
             return early
-        try:
-            snapshot, revision = self._load_panel_draft(manager, user_input)
-        except HomeAssistantError as exc:
-            return self._show_panels_unavailable(panel_error_key(exc))
         deletable = [
             item for item in snapshot["items"] if item["id"] != snapshot["active"]
         ]
@@ -713,7 +706,7 @@ class PanelOptionsMixin:
                 panel_id = str(user_input.get("panel_id") or "").strip()
                 if not valid_panel_id(panel_id):
                     errors["panel_id"] = "panel_invalid"
-                elif panel_id == snapshot["active"] or len(snapshot["items"]) <= 1:
+                elif panel_id == snapshot["active"]:
                     errors["base"] = "panel_conflict"
                 if not errors:
                     try:
@@ -768,13 +761,9 @@ class PanelOptionsMixin:
         )
 
     async def async_step_panels_choose(self, user_input=None):
-        manager, gate_error, early = await self._panel_guard(user_input)
+        manager, gate_error, snapshot, revision, early = await self._panel_step_context(user_input)
         if early is not None:
             return early
-        try:
-            snapshot, revision = self._load_panel_draft(manager, user_input)
-        except HomeAssistantError as exc:
-            return self._show_panels_unavailable(panel_error_key(exc))
         if not snapshot["items"] and user_input is None:
             return await self.async_step_quick_controls_panels(summary=snapshot)
         errors: dict[str, str] = {}
@@ -846,13 +835,9 @@ class PanelOptionsMixin:
         )
 
     async def async_step_panels_link_modes(self, user_input=None):
-        manager, gate_error, early = await self._panel_guard(user_input)
+        manager, gate_error, snapshot, revision, early = await self._panel_step_context(user_input)
         if early is not None:
             return early
-        try:
-            snapshot, revision = self._load_panel_draft(manager, user_input)
-        except HomeAssistantError as exc:
-            return self._show_panels_unavailable(panel_error_key(exc))
         if not snapshot["items"] and user_input is None:
             return await self.async_step_quick_controls_panels(summary=snapshot)
         errors: dict[str, str] = {}
@@ -943,13 +928,9 @@ class PanelOptionsMixin:
         )
 
     async def async_step_panels_connect(self, user_input=None):
-        manager, gate_error, early = await self._panel_guard(user_input)
+        manager, gate_error, snapshot, revision, early = await self._panel_step_context(user_input)
         if early is not None:
             return early
-        try:
-            snapshot, revision = self._load_panel_draft(manager, user_input)
-        except HomeAssistantError as exc:
-            return self._show_panels_unavailable(panel_error_key(exc))
         errors: dict[str, str] = {}
         if user_input is not None:
             if gate_error:

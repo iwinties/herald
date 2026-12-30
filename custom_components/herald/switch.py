@@ -8,7 +8,15 @@ from .client import ApiError
 from .coordinator import BoxEntity
 
 
-class HeraldDisplaySwitch(BoxEntity, SwitchEntity):
+class _SettableSwitch(BoxEntity, SwitchEntity):
+    async def async_turn_on(self, **kwargs):
+        await self._set(True)
+
+    async def async_turn_off(self, **kwargs):
+        await self._set(False)
+
+
+class HeraldDisplaySwitch(_SettableSwitch):
     _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(self, box, key, setting_key, name, icon):
@@ -35,14 +43,8 @@ class HeraldDisplaySwitch(BoxEntity, SwitchEntity):
         except ApiError as exc:
             raise HomeAssistantError(exc.error) from None
 
-    async def async_turn_on(self, **kwargs):
-        await self._set(True)
 
-    async def async_turn_off(self, **kwargs):
-        await self._set(False)
-
-
-class HeraldHudSwitch(BoxEntity, SwitchEntity):
+class HeraldHudSwitch(_SettableSwitch):
     def __init__(self, box):
         super().__init__(box, "hud")
         self._attr_name = "HUD"
@@ -66,12 +68,6 @@ class HeraldHudSwitch(BoxEntity, SwitchEntity):
         except ApiError as exc:
             raise HomeAssistantError(exc.error) from None
 
-    async def async_turn_on(self, **kwargs):
-        await self._set(True)
-
-    async def async_turn_off(self, **kwargs):
-        await self._set(False)
-
 
 def _paused(box):
     data = box.data or {}
@@ -83,7 +79,7 @@ def _paused(box):
     return None
 
 
-class RemotePauseSwitch(BoxEntity, SwitchEntity):
+class RemotePauseSwitch(_SettableSwitch):
     """Suspend remote shortcuts without disabling Android Accessibility."""
 
     _attr_entity_category = EntityCategory.CONFIG
@@ -109,14 +105,8 @@ class RemotePauseSwitch(BoxEntity, SwitchEntity):
             raise HomeAssistantError("TV did not confirm the shortcut setting")
         await self.coordinator.async_refresh()
 
-    async def async_turn_on(self, **kwargs):
-        await self._set(True)
 
-    async def async_turn_off(self, **kwargs):
-        await self._set(False)
-
-
-class HeraldAnnouncementChimeSwitch(BoxEntity, SwitchEntity):
+class HeraldAnnouncementChimeSwitch(_SettableSwitch):
     _attr_entity_category = EntityCategory.CONFIG
     _attr_icon = "mdi:bell-ring-outline"
 
@@ -140,12 +130,6 @@ class HeraldAnnouncementChimeSwitch(BoxEntity, SwitchEntity):
             self.coordinator.async_update_listeners()
         except ApiError as exc:
             raise HomeAssistantError(exc.error) from None
-
-    async def async_turn_on(self, **kwargs):
-        await self._set(True)
-
-    async def async_turn_off(self, **kwargs):
-        await self._set(False)
 
 
 class PinnedPageSwitch(BoxEntity, SwitchEntity):

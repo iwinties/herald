@@ -347,12 +347,7 @@ def key_md5_fingerprint(pub_path: Path) -> str:
     token = raw.split()[0] if raw else ""
     if not token:
         raise AdbUpdateError("invalid_adb_key", "ADB public key file is empty")
-    try:
-        key_bytes = base64.b64decode(token, validate=True)
-    except Exception as exc:
-        raise AdbUpdateError("invalid_adb_key", "ADB public key is not valid base64") from exc
-    digest = hashlib.md5(key_bytes).hexdigest().upper()
-    return ":".join(digest[i : i + 2] for i in range(0, len(digest), 2))
+    return _key_md5_from_b64(token)
 
 
 def _get_adb_key_lock(hass) -> asyncio.Lock:
@@ -1140,8 +1135,6 @@ async def async_download_verified_apk(
                 if len(sidecar_buf) > MAX_SIDECAR_BYTES:
                     raise AdbUpdateError("download_failed", "Checksum sidecar exceeds size limit")
             expected_sha = _parse_sidecar(sidecar_buf.decode("utf-8", errors="strict"), filename)
-    except AdbUpdateError:
-        raise
     except (aiohttp.ClientError, TimeoutError, UnicodeDecodeError) as exc:
         raise AdbUpdateError("download_failed", f"Checksum download failed: {exc}") from exc
 
@@ -1172,8 +1165,6 @@ async def async_download_verified_apk(
             except Exception:
                 dest_path.unlink(missing_ok=True)
                 raise
-    except AdbUpdateError:
-        raise
     except (aiohttp.ClientError, TimeoutError, OSError) as exc:
         dest_path.unlink(missing_ok=True)
         raise AdbUpdateError("download_failed", f"APK download failed: {exc}") from exc
@@ -1455,8 +1446,10 @@ KEEP_RUNNING_COMMANDS = (
 )
 
 
-async def _keep_running(dev) -> None:
+async def _keep_running(dev, still_allowed=lambda: True) -> None:
     for command in KEEP_RUNNING_COMMANDS:
+        if not still_allowed():
+            return
         try:
             await dev.shell(command, read_timeout_s=10.0)
         except Exception as exc:
@@ -1480,7 +1473,8 @@ def _safe_adb_error(exc: Exception, mode: str, prefix: str) -> str:
     return f"{prefix} ({type(exc).__name__})"
 
 
-async def restart_receiver_over_adb(
+@asynccontextmanager
+async def _adb_shell_session(
     hass,
     host: str,
     port: int,
@@ -1490,8 +1484,7 @@ async def restart_receiver_over_adb(
     tls_port: int | None = None,
     tls_guid: str | None = None,
     device_factory=None,
-) -> str:
-    """Ask Herald to start receiving again; -f 32 (FLAG_INCLUDE_STOPPED_PACKAGES) reaches a force-stopped app."""
+):
     dev = await _connect_adb(
         hass,
         host,
@@ -1503,9 +1496,7 @@ async def restart_receiver_over_adb(
         tls_guid=tls_guid,
     )
     try:
-        await _keep_running(dev)
-        out = await dev.shell(RESTART_COMMAND, read_timeout_s=15.0)
-        return "ok" if "result=-1" in (out or "") else "refused"
+        yield dev
     except AdbUpdateError:
         raise
     except Exception as exc:
@@ -1513,6 +1504,32 @@ async def restart_receiver_over_adb(
         raise AdbUpdateError("adb_connect_failed", _safe_adb_error(exc, mode, "ADB shell failed")) from cause
     finally:
         await _close_adb(dev)
+
+
+async def restart_receiver_over_adb(
+    hass,
+    host: str,
+    port: int,
+    key_path: str,
+    *,
+    mode: str = ADB_MODE_CLASSIC,
+    tls_port: int | None = None,
+    tls_guid: str | None = None,
+    device_factory=None,
+    still_allowed=lambda: True,
+) -> str:
+    """Ask Herald to start receiving again; -f 32 (FLAG_INCLUDE_STOPPED_PACKAGES) reaches a force-stopped app.
+
+    still_allowed is asked before every command. Once it says no, nothing more is sent: "not_allowed".
+    """
+    async with _adb_shell_session(
+        hass, host, port, key_path, mode=mode, tls_port=tls_port, tls_guid=tls_guid, device_factory=device_factory
+    ) as dev:
+        await _keep_running(dev, still_allowed)
+        if not still_allowed():
+            return "not_allowed"
+        out = await dev.shell(RESTART_COMMAND, read_timeout_s=15.0)
+        return "ok" if "result=-1" in (out or "") else "refused"
 
 
 async def enable_shortcut_over_adb(
@@ -1535,17 +1552,9 @@ async def enable_shortcut_over_adb(
     if not isinstance(provider, str) or provider not in _SHORTCUT_COMPONENTS:
         raise AdbUpdateError("invalid_provider", f"Unknown remote shortcut provider: {provider!r}")
     component, short = _SHORTCUT_COMPONENTS[provider]
-    dev = await _connect_adb(
-        hass,
-        host,
-        port,
-        key_path,
-        device_factory=device_factory,
-        mode=mode,
-        tls_port=tls_port,
-        tls_guid=tls_guid,
-    )
-    try:
+    async with _adb_shell_session(
+        hass, host, port, key_path, mode=mode, tls_port=tls_port, tls_guid=tls_guid, device_factory=device_factory
+    ) as dev:
         out = await dev.shell("settings get secure enabled_accessibility_services", read_timeout_s=10.0)
         entries = [e for e in (out or "").strip().split(":") if e and e != "null"]
         others = [e for e in entries if e not in (component, short)]
@@ -1564,13 +1573,6 @@ async def enable_shortcut_over_adb(
             )
             command = f"{drop}; sleep 1; {command}"
         await dev.shell(command, read_timeout_s=15.0)
-    except AdbUpdateError:
-        raise
-    except Exception as exc:
-        cause = exc if isinstance(exc, AdbConnectionClosed) or normalize_adb_mode(mode) != ADB_MODE_WIRELESS else None
-        raise AdbUpdateError("adb_connect_failed", _safe_adb_error(exc, mode, "ADB shell failed")) from cause
-    finally:
-        await _close_adb(dev)
 
 
 OVERLAY_GRANT_COMMAND = f"appops set {_PACKAGE_ID} SYSTEM_ALERT_WINDOW allow"
@@ -1588,17 +1590,9 @@ async def grant_overlay_over_adb(
     device_factory=None,
 ) -> None:
     """Allow Herald's overlay over ADB, where Fire OS has no setting for it (overlay_missing repair)."""
-    dev = await _connect_adb(
-        hass,
-        host,
-        port,
-        key_path,
-        device_factory=device_factory,
-        mode=mode,
-        tls_port=tls_port,
-        tls_guid=tls_guid,
-    )
-    try:
+    async with _adb_shell_session(
+        hass, host, port, key_path, mode=mode, tls_port=tls_port, tls_guid=tls_guid, device_factory=device_factory
+    ) as dev:
         await dev.shell(OVERLAY_GRANT_COMMAND, read_timeout_s=10.0)
         try:
             # Write the app-op to disk now, so a power cut soon after doesn't lose it.
@@ -1608,13 +1602,6 @@ async def grant_overlay_over_adb(
         out = await dev.shell(f"appops get {_PACKAGE_ID} SYSTEM_ALERT_WINDOW", read_timeout_s=10.0)
         if "allow" not in (out or "").lower():
             raise AdbUpdateError("adb_grant_failed", "TV did not confirm SYSTEM_ALERT_WINDOW allow")
-    except AdbUpdateError:
-        raise
-    except Exception as exc:
-        cause = exc if isinstance(exc, AdbConnectionClosed) or normalize_adb_mode(mode) != ADB_MODE_WIRELESS else None
-        raise AdbUpdateError("adb_connect_failed", _safe_adb_error(exc, mode, "ADB shell failed")) from cause
-    finally:
-        await _close_adb(dev)
 
 
 USAGE_STATS_GRANT_COMMAND = f"appops set {_PACKAGE_ID} GET_USAGE_STATS allow"
@@ -1633,17 +1620,9 @@ async def grant_usage_stats_over_adb(
     device_factory=None,
 ) -> None:
     """Allow Herald's foreground app tracking over ADB (usage_stats_missing repair)."""
-    dev = await _connect_adb(
-        hass,
-        host,
-        port,
-        key_path,
-        device_factory=device_factory,
-        mode=mode,
-        tls_port=tls_port,
-        tls_guid=tls_guid,
-    )
-    try:
+    async with _adb_shell_session(
+        hass, host, port, key_path, mode=mode, tls_port=tls_port, tls_guid=tls_guid, device_factory=device_factory
+    ) as dev:
         await dev.shell(USAGE_STATS_GRANT_COMMAND, read_timeout_s=10.0)
         try:
             await dev.shell("cmd appops write-settings", read_timeout_s=10.0)
@@ -1652,13 +1631,6 @@ async def grant_usage_stats_over_adb(
         out = await dev.shell(f"appops get {_PACKAGE_ID} GET_USAGE_STATS", read_timeout_s=10.0)
         if "allow" not in (out or "").lower():
             raise AdbUpdateError("adb_grant_failed", "TV did not confirm GET_USAGE_STATS allow")
-    except AdbUpdateError:
-        raise
-    except Exception as exc:
-        cause = exc if isinstance(exc, AdbConnectionClosed) or normalize_adb_mode(mode) != ADB_MODE_WIRELESS else None
-        raise AdbUpdateError("adb_connect_failed", _safe_adb_error(exc, mode, "ADB shell failed")) from cause
-    finally:
-        await _close_adb(dev)
 
 
 def _has_media_listener(text: str | None) -> bool:
@@ -1680,17 +1652,9 @@ async def grant_media_listener_over_adb(
     device_factory=None,
 ) -> None:
     """Allow Herald's media-session listener over ADB (media_listener_missing repair)."""
-    dev = await _connect_adb(
-        hass,
-        host,
-        port,
-        key_path,
-        device_factory=device_factory,
-        mode=mode,
-        tls_port=tls_port,
-        tls_guid=tls_guid,
-    )
-    try:
+    async with _adb_shell_session(
+        hass, host, port, key_path, mode=mode, tls_port=tls_port, tls_guid=tls_guid, device_factory=device_factory
+    ) as dev:
         try:
             await dev.shell(f"cmd notification allow_listener {MEDIA_LISTENER_COMPONENT}", read_timeout_s=10.0)
         except Exception:
@@ -1722,13 +1686,6 @@ async def grant_media_listener_over_adb(
                     confirmed = False
         if not confirmed:
             raise AdbUpdateError("adb_grant_failed", "TV did not confirm TvStateNotificationListener access")
-    except AdbUpdateError:
-        raise
-    except Exception as exc:
-        cause = exc if isinstance(exc, AdbConnectionClosed) or normalize_adb_mode(mode) != ADB_MODE_WIRELESS else None
-        raise AdbUpdateError("adb_connect_failed", _safe_adb_error(exc, mode, "ADB shell failed")) from cause
-    finally:
-        await _close_adb(dev)
 
 
 async def test_adb_connection(

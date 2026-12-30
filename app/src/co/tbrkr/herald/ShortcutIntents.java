@@ -16,7 +16,7 @@ final class ShortcutIntents {
 
     /** The allowlisted action for an intent action string; null for null, blank or anything else. */
     static Action resolve(String action) {
-        if (action == null || action.trim().isEmpty()) return null;
+        if (action == null) return null;
         switch (action) {
             case ACTION_OPEN_HUD: return Action.OPEN_HUD;
             case ACTION_TOGGLE_HUD: return Action.TOGGLE_HUD;

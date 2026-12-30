@@ -72,6 +72,8 @@ async def exercise(hass, a, b, root):
     a.emit("card.button", id=key, button="call")
     await until(lambda: notices)
     assert notices == ["Call me"]
+    # The automation ignores a press while it runs, and it is still running when the notice arrives.
+    await until(lambda: hass.states.get("automation.send_message").attributes["current"] == 0)
     await press(6)
     await until(lambda: len(a.seen("POST", "cards")) == 2)
     next_key = a.seen("POST", "cards")[1]["id"]

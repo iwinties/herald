@@ -118,7 +118,7 @@ final class ChipSpec {
     private static Map<String,Object> parseButton(Object raw) {
         Map<String,Object> fields = CardSpec.object(raw, "chip");
         if (!java.util.Arrays.asList("id", "label", "keep", "step", "step_hint", "alt", "alt_hint", "confirm", "confirm_label").containsAll(fields.keySet())
-                || !CardSpec.key(fields.get("id")) || !(fields.get("label") instanceof String)
+                || !CardSpec.key(fields.get("id"))
                 || !(fields.getOrDefault("keep", false) instanceof Boolean)
                 || !(fields.getOrDefault("step", false) instanceof Boolean)
                 || !(fields.getOrDefault("alt", false) instanceof Boolean)
@@ -331,20 +331,14 @@ final class ChipSpec {
     static String formatCountdown(long remainingSeconds, String format) {
         long rem = Math.max(0L, remainingSeconds);
         long h = rem / 3600L, m = (rem % 3600L) / 60L, s = rem % 60L;
+        if (!"mmss".equals(format) && h >= 24L) return (h / 24L) + "d " + (h % 24L) + "h";
         if ("short".equals(format)) {
-            if (h >= 24L) return (h / 24L) + "d " + (h % 24L) + "h";
             if (h > 0L) return m > 0L ? h + "h " + m + "m" : h + "h";
             if (m > 0L) return m + "m";
             return s + "s";
         }
-        if ("mmss".equals(format)) {
-            return h > 0L ? String.format(java.util.Locale.ROOT, "%d:%02d:%02d", h, m, s)
-                    : String.format(java.util.Locale.ROOT, "%d:%02d", m, s);
-        }
-        // "auto" (default): crisp tabular clock countdown; switches to d/h beyond 24h.
-        if (h >= 24L) return (h / 24L) + "d " + (h % 24L) + "h";
-        if (h > 0L) return String.format(java.util.Locale.ROOT, "%d:%02d:%02d", h, m, s);
-        return String.format(java.util.Locale.ROOT, "%d:%02d", m, s);
+        return h > 0L ? String.format(java.util.Locale.ROOT, "%d:%02d:%02d", h, m, s)
+                : String.format(java.util.Locale.ROOT, "%d:%02d", m, s);
     }
 
     static String displayText(String text, Long countdownUntil, String countdownFormat, long nowEpochSec) {

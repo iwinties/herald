@@ -27,11 +27,8 @@ class Reading(BoxEntity, SensorEntity):
         return value if isinstance(value, dict) else {}
 
 
-class CurrentAppSensor(BoxEntity, SensorEntity):
-    _attr_icon = "mdi:apps"
-
-    def __init__(self, box):
-        super().__init__(box, "current_app")
+class _CapabilitySensor(BoxEntity, SensorEntity):
+    _capability: str
 
     @property
     def available(self):
@@ -39,8 +36,16 @@ class CurrentAppSensor(BoxEntity, SensorEntity):
         return (
             super().available
             and isinstance(data, dict)
-            and data.get("tv_state_v1") is True
+            and data.get(self._capability) is True
         )
+
+
+class CurrentAppSensor(_CapabilitySensor):
+    _capability = "tv_state_v1"
+    _attr_icon = "mdi:apps"
+
+    def __init__(self, box):
+        super().__init__(box, "current_app")
 
     @property
     def native_value(self):
@@ -60,20 +65,12 @@ class CurrentAppSensor(BoxEntity, SensorEntity):
         }
 
 
-class NowPlayingSensor(BoxEntity, SensorEntity):
+class NowPlayingSensor(_CapabilitySensor):
+    _capability = "tv_state_v1"
     _attr_icon = "mdi:play-circle-outline"
 
     def __init__(self, box):
         super().__init__(box, "now_playing")
-
-    @property
-    def available(self):
-        data = self.coordinator.data
-        return (
-            super().available
-            and isinstance(data, dict)
-            and data.get("tv_state_v1") is True
-        )
 
     @property
     def native_value(self):
@@ -105,22 +102,14 @@ class NowPlayingSensor(BoxEntity, SensorEntity):
         }
 
 
-class HeraldViewingModeSensor(BoxEntity, SensorEntity):
+class HeraldViewingModeSensor(_CapabilitySensor):
+    _capability = "viewing_v1"
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = list(viewing.MODES)
     _attr_icon = "mdi:eye-outline"
 
     def __init__(self, box):
         super().__init__(box, "viewing_mode", translated=True)
-
-    @property
-    def available(self):
-        data = self.coordinator.data
-        return (
-            super().available
-            and isinstance(data, dict)
-            and data.get("viewing_v1") is True
-        )
 
     @property
     def native_value(self):

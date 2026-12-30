@@ -369,10 +369,6 @@ public sealed partial class SamsungCertClient
                     "Samsung device-profile.xml response is missing required <Profile>/<Certificate> or <Signature> elements.");
             }
         }
-        catch (InvalidDataException)
-        {
-            throw;
-        }
         catch (Exception ex) when (ex is XmlException or InvalidOperationException)
         {
             throw new InvalidDataException("Samsung VD CA did not return a valid device-profile.xml document.", ex);
