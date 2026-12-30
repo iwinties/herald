@@ -3,13 +3,28 @@
 ## 0.15.1
 
 <!-- release:v0.15.1 -->
-### Category chimes in TV settings and full `ha-tvoverlay_ui` compatibility
+### Doorbells on your phones, cameras that follow you from room to room, and Wi-Fi ADB pairing
 
-- **Category sound controls on Android TV and Fire TV.** Open **Categories → General** (or any category) to set **Sound** to **Chime** (or a cached `clip:<key>`) without turning on text-to-speech, and adjust **Sound volume** and **Video sound** under **More options**. Cards arriving through the TvOverlay compatibility listener inherit these defaults and mix over playback without pausing.
-- **Full `manjotsc/ha-tvoverlay_ui` compatibility (`0.15.1`, Samsung `0.6.4`, LG `0.5.2`).** The optional TvOverlay listener now acknowledges empty `POST /notify {}` connection probes (used when adding or reconfiguring a TV in `tvoverlay_ui`) with HTTP `200` without drawing a card, and parses bare numeric-string expirations such as `"3600"` or epoch strings in `POST /notify_fixed`.
-- **TvOverlay migration docs.** Updated the [compatibility guide](https://github.com/iwinties/herald/blob/v0.15.1/docs/COMPAT.md), [migration guide](https://github.com/iwinties/herald/blob/v0.15.1/docs/MIGRATION.md#moving-from-tvoverlay) and [TvOverlay page](https://herald.tbrkr.co/tvoverlay-alternative) with `tvoverlay_ui` notes and chime setup for both compatibility and native Home Assistant actions.
+**New in 0.15.1**
 
-**Updating** · Update the TV app and Home Assistant integration to `0.15.1` in any order and restart Home Assistant. Eligible TVs with [daily auto-updates](https://github.com/iwinties/herald/blob/v0.15.1/docs/SETUP.md#automatic-tv-updates) (on by default; may briefly interrupt Herald) pick up `0.15.1` / Samsung `0.6.4` / LG `0.5.2` automatically (installers stay on `0.1.5` and `0.1.10`); Google Play updates on its own schedule.
+- **TV category chimes and full `ha-tvoverlay_ui` compatibility (Android/Fire TV `0.15.1`, Samsung `0.6.4`, LG `0.5.2`).** Open **Categories** on Android TV or Fire TV to set **Sound** to **Chime** (or a custom clip) without turning on text-to-speech, plus **Sound volume** and **Video sound** under **More options**. The optional TvOverlay compatibility listener now acknowledges empty `POST /notify {}` connection checks and numeric-string expirations from `manjotsc/ha-tvoverlay_ui`. [TvOverlay compatibility](https://github.com/iwinties/herald/blob/v0.15.1/docs/COMPAT.md)
+
+**Highlights from 0.15.0**
+
+- **Ring your phones when someone's at the door (Pro).** Turn on **One reply across TVs** in a doorbell blueprint and choose Home Assistant phones — they ring even if every TV is off, and the first reply clears the rest. [Set it up](https://github.com/iwinties/herald/blob/v0.15.1/docs/CAMERAS.md#ring-your-phones-too)
+- **Hand a live camera to another TV (Pro).** Move an open camera straight to another room from a tile, remote key, or `herald.move_camera`. [How it works](https://github.com/iwinties/herald/blob/v0.15.1/docs/CAMERAS.md#move-a-camera-to-another-tv)
+- **Pair Android 11+ TVs over Wi-Fi for ADB.** Connect with a 6-digit Wireless debugging code for updates, restarts, power-off, and remote keys — thanks [@djevrek](https://github.com/djevrek) ([#22](https://github.com/iwinties/herald/issues/22)). [Setup](https://github.com/iwinties/herald/blob/v0.15.1/docs/HOME_ASSISTANT.md#updates-and-recovery)
+- **Toggle any card with one button.** Pass `toggle: true` and an `id` to `herald.show_card` so pressing the same button opens and closes it. [Example](https://github.com/iwinties/herald/blob/v0.15.1/examples/home-assistant.md#toggle-an-image-or-info-card)
+- **Cards over a Free limit still come through.** Instead of dropping the card, Home Assistant shows what fits and adds a repair to help you tidy it up. [Limits](https://github.com/iwinties/herald/blob/v0.15.1/docs/HOME_ASSISTANT.md#over-a-free-limit)
+- **Samsung Tizen 4.0–8.x stays out of your way (`0.6.4`).** Fixed a bug where cards after pressing **Home** pulled the full Herald app back over live TV, and added silent wake recovery after standby reboots — thanks [@Hausmeister486](https://github.com/Hausmeister486) ([#23](https://github.com/iwinties/herald/issues/23)). [Recovery](https://github.com/iwinties/herald/blob/v0.15.1/docs/SETUP.md#samsung-tizen)
+
+**Fixes & polish**
+
+- **Android & Fire TV MQTT:** commands no longer drop the broker connection or miss quick follow-ups.
+- **`sensor.<tv>_last_card`:** separates card visibility and state (`showing`, `ended`, `skipped`) from media playback state.
+- **Message my TV** defaults to **Yes** and **No** on Free TVs, and Pro screens on TVs (Samsung `0.6.4`, LG `0.5.2`) match the live website price and open phone activation directly.
+
+**Updating** · Update the TV app and Home Assistant integration to `0.15.1` in any order, restart Home Assistant, and re-import any blueprint whose new options you want. Eligible TVs with [daily auto-updates](https://github.com/iwinties/herald/blob/v0.15.1/docs/SETUP.md#automatic-tv-updates) (on by default; may briefly interrupt Herald) pick up `0.15.1` / Samsung `0.6.4` / LG `0.5.2` automatically (installers stay on `0.1.5` and `0.1.10`); Google Play updates on its own schedule.
 <!-- /release -->
 
 ## 0.15.0
