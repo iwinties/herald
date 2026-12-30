@@ -51,9 +51,9 @@ Try “Dinner’s ready” with **On my way** as a reply. Select it with the TV 
 
 [![Open Herald in Home Assistant Marketplace or HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=iwinties&repository=herald&category=integration) [![Add Herald to Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=herald)
 
-### What’s new in 0.15.2
+### What’s new in 0.15.3
 
-Ten new built-in illustrated Pro Looks (`Postcard`, `Deep Sea`, `Nocturne`, `Monument`, `Matcha`, `Signal Box`, `Lilac Press`, `Speedway`, `Rosewater`, `Ink Wash`) with matching Quick Controls layouts arrive across Android TV / Fire TV (`0.15.2`), Samsung (`0.6.5`), LG (`0.5.3`) and Design Studio, alongside clearer card contrast over video, Google TV replacement-remote detection (`#24`), Samsung installer `0.1.7`, LG installer `0.1.11`, and [Herald Anywhere](docs/ANYWHERE.md) with Companion `1.2.0`. [0.15.2 notes](CHANGELOG.md#0152)
+Samsung Tizen `0.6.6` fixes a startup crash on Tizen 5.0–8.x TVs whose firmware omits the native DNS-SD library (such as 2020 QLED / Tizen 5.5 models), alongside everything from 0.15.2: ten new built-in illustrated Pro Looks (`Postcard`, `Deep Sea`, `Nocturne`, `Monument`, `Matcha`, `Signal Box`, `Lilac Press`, `Speedway`, `Rosewater`, `Ink Wash`) with matching Quick Controls layouts across Android TV / Fire TV (`0.15.3`), Samsung (`0.6.6`), LG (`0.5.3`) and Design Studio, clearer card contrast over video, Google TV replacement-remote detection (`#24`), Samsung installer `0.1.7`, LG installer `0.1.11`, and [Herald Anywhere](docs/ANYWHERE.md) with Companion `1.2.0`. [0.15.3 notes](CHANGELOG.md#0153)
 
 Since 0.15.1, Android TV and Fire TV expose **Sound** (`None` / `Chime` / custom clip), **Sound volume** and **Video sound** right inside **Categories**, and the TvOverlay listener accepts `ha-tvoverlay_ui`'s empty `POST /notify {}` connection check and numeric-string chip expirations. [0.15.1 notes](CHANGELOG.md#0151)
 

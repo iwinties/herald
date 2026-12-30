@@ -22,10 +22,15 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test:
+  select:
     # CI_RUNS_ON is a repository variable with a JSON label list. Unset, the job uses a GitHub-hosted runner.
     runs-on: ${{ vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-latest' }}
-    timeout-minutes: 60
+    timeout-minutes: 10
+    outputs:
+      apk: ${{ steps.suites.outputs.apk }}
+      ha: ${{ steps.suites.outputs.ha }}
+      browser: ${{ steps.suites.outputs.browser }}
+      lg: ${{ steps.suites.outputs.lg }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -64,32 +69,50 @@ jobs:
              answers=$(python3 pro-worker/test/suites-needed.py); then
             printf '%s\n' "$answers" | grep -x -E '(apk|ha|browser|lg)=(run|skip)' >> "$GITHUB_OUTPUT" || true
           fi
+
+  android-ha:
+    needs: select
+    if: needs.select.outputs.apk != 'skip' || needs.select.outputs.ha != 'skip'
+    runs-on: ${{ vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Build APK and run JVM and packaging checks
-        if: ${{ steps.suites.outputs.apk != 'skip' }}
+        if: ${{ needs.select.outputs.apk != 'skip' }}
         run: |
           # tools/build.sh sets no limit under rootless Docker, and the compilers then start a thread for
           # every CPU of a large machine: a build took a median 438 CPU seconds that way and 243 with six
           # CPUs (161 builds). Docker refuses more CPUs than the machine has, so a small one gets no limit.
           if [ "$(nproc)" -gt 8 ]; then export HERALD_BUILD_LIMITS='--cpus 6'; fi
           HERALD_KEYS="$RUNNER_TEMP/keys" DOCKER=docker tools/build.sh
-      # They start after the build, because tests/ha/update_adb.py checks the updater against the APKs
-      # in out/ and passes without them when they are missing. They run beside the steps below, which
-      # leave their files alone, and "Home Assistant results" waits for them. One after the other,
-      # these tests and the browser suites were 16 of the job's 20 minutes (2026-12-23).
-      - name: Start the offline Home Assistant tests on the minimum and current versions
-        if: ${{ steps.suites.outputs.ha != 'skip' }}
+      # Runs after the APK build in the same workspace because tests/ha/update_adb.py checks the
+      # updater against the APKs left in out/ (and passes without them when APK build was skipped).
+      - name: Run offline Home Assistant tests on the minimum and current versions
+        if: ${{ needs.select.outputs.ha != 'skip' }}
         run: |
-          cat >"$RUNNER_TEMP/ha.sh" <<'EOF'
           code=0
           for version in 2026.10.1 2026.12.2; do
             echo "Home Assistant $version"
             DOCKER=docker HERALD_HA_JOBS=4 HERALD_HA_VERSION="$version" tests/ha/run.sh || code=1
           done
-          echo "$code" >"$RUNNER_TEMP/ha.exit"
-          EOF
-          rm -f -- "$RUNNER_TEMP/ha.exit"
-          nohup bash "$RUNNER_TEMP/ha.sh" >"$RUNNER_TEMP/ha.log" 2>&1 </dev/null &
-          echo "$!" >"$RUNNER_TEMP/ha.pid"
+          exit "$code"
+      - name: Remove temporary signing material
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/keys"
+
+  web-tv-studio:
+    needs: select
+    runs-on: ${{ vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
       - name: Run Herald Worker and Studio tests
         if: ${{ hashFiles('pro-worker/test/worker.test.mjs') != '' }}
         run: node --test --test-concurrency=4 pro-worker/test/*.test.mjs
@@ -125,8 +148,8 @@ jobs:
         id: browsers
         shell: bash
         env:
-          LG: ${{ hashFiles('webos/receiver/tests/verify_web_cards.py') != '' && steps.suites.outputs.lg != 'skip' }}
-          STUDIO: ${{ hashFiles('pro-worker/test/*-smoke.py') != '' && steps.suites.outputs.browser != 'skip' }}
+          LG: ${{ hashFiles('webos/receiver/tests/verify_web_cards.py') != '' && needs.select.outputs.lg != 'skip' }}
+          STUDIO: ${{ hashFiles('pro-worker/test/*-smoke.py') != '' && needs.select.outputs.browser != 'skip' }}
         run: |
           if [[ $LG != true && $STUDIO != true ]]; then exit 0; fi
           export TMPDIR="$RUNNER_TEMP"
@@ -179,13 +202,21 @@ jobs:
         run: |
           [[ $VENV == "$RUNNER_TEMP"/herald-browser.???????? && ${VENV%/*} == "$RUNNER_TEMP" ]]
           rm -rf -- "$VENV"
-      - name: Home Assistant results
-        if: ${{ !cancelled() && steps.suites.outputs.ha != 'skip' }}
+
+  # Lightweight status aggregator preserving the `test` check name across parallel jobs.
+  test:
+    needs: [select, android-ha, web-tv-studio]
+    if: always()
+    runs-on: ${{ vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - name: Check upstream suite outcomes
+        env:
+          SELECT_RESULT: ${{ needs.select.result }}
+          ANDROID_HA_RESULT: ${{ needs.android-ha.result }}
+          WEB_TV_STUDIO_RESULT: ${{ needs.web-tv-studio.result }}
         run: |
-          [ -e "$RUNNER_TEMP/ha.pid" ] || { echo "The Home Assistant tests never started"; exit 1; }
-          while [ ! -e "$RUNNER_TEMP/ha.exit" ] && kill -0 "$(cat "$RUNNER_TEMP/ha.pid")" 2>/dev/null; do sleep 2; done
-          cat "$RUNNER_TEMP/ha.log"
-          [ "$(cat "$RUNNER_TEMP/ha.exit" 2>/dev/null)" = 0 ]
-      - name: Remove temporary signing material
-        if: always()
-        run: rm -rf -- "$RUNNER_TEMP/keys"
+          echo "select=$SELECT_RESULT android-ha=$ANDROID_HA_RESULT web-tv-studio=$WEB_TV_STUDIO_RESULT"
+          [[ "$SELECT_RESULT" == "success" ]]
+          [[ "$ANDROID_HA_RESULT" == "success" || "$ANDROID_HA_RESULT" == "skipped" ]]
+          [[ "$WEB_TV_STUDIO_RESULT" == "success" ]]
