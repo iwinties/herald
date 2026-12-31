@@ -90,6 +90,8 @@ The checkbox in Home Assistant **starts off for every import**. If you select it
 
 Home Assistant keeps the last 20 connection failures, recoveries and receiver restarts in memory for each TV. Downloaded diagnostics can include this history, the last reported Android screen state, elapsed times, access status and whether an app or media session was available. This troubleshooting summary leaves out app names and media titles. It stays local unless you share the download.
 
+**LG camera tests.** The TV keeps up to five recent playback attempts in memory. Diagnostics can include picture dimensions, frame counts, delays and when motion slowed down. These measurements contain no camera names, URLs or pictures. Choosing **Use this setting** stores the camera’s registry ID and playback preference in Home Assistant for this TV. You can [forget a saved setting](HOME_ASSISTANT.md#camera-playback-on-lg-webos) at any time.
+
 **Button feedback.** For a button that keeps the card open, the TV can send a random, single-use receipt to paired clients. Home Assistant can send it back to the same TV within 15 seconds to show a confirmation. It identifies one press. The receipt and your action stay off the Herald website. Your Home Assistant event listeners and automation traces can retain event details beyond those 15 seconds.
 
 ## Shared doorbell replies

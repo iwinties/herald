@@ -5,6 +5,9 @@ from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from homeassistant.components.nest.camera import NestRTSPEntity, NestWebRTCEntity
+from homeassistant.core import callback
+
 from fake_herald import action, pair, run, until
 from tizen_edition import check_edition, check_no_adb
 
@@ -15,6 +18,7 @@ def test_webos_edition():
             camera_test,
             const as herald_const,
             diagnostics,
+            push_stream,
             webos_playback,
             webrtc,
         )
@@ -183,6 +187,76 @@ def test_webos_edition():
             assert "software" in skipped_by_key and "software" not in planned, (planned, skipped_plan)
             assert "stream" in skipped_by_key and "stream" not in planned, (planned, skipped_plan)
             assert planned == ["auto", "webrtc", "push", "mjpeg", "snapshot"], planned
+
+            # Nest WebRTC returns the same bundled placeholder for every still. Other
+            # WebRTC-only cameras (including the fixture above) can provide real images.
+            device = SimpleNamespace(
+                name="fixture", type="sdm.devices.types.DOORBELL", parent_relations={},
+                traits={"sdm.devices.traits.CameraLiveStream": SimpleNamespace()},
+            )
+            nest = NestWebRTCEntity(device)
+            nest.hass = hass
+            with patch.object(camera_test, "get_camera_from_entity_id", return_value=nest), patch.object(
+                webrtc, "get_camera_from_entity_id", return_value=nest
+            ):
+                planned, skipped = await camera_test.plan_routes(hass, box, fixture_cam)
+                # good-test: the placeholder used to count as a working backup.
+                assert planned == ["auto", "webrtc"], planned
+                assert {r["route"] for r in skipped if "placeholder" in r["reason"]} == {
+                    "push", "mjpeg", "snapshot"
+                }, skipped
+                transports = webrtc.transports_of([box])
+                primary = await webrtc.resolve(hass, fixture_cam, transports=transports)
+                assert primary["webrtc"]["data_channel"] == "dataSendChannel"
+                for supported in (transports, ["webrtc", "fallback", "mjpeg", "snapshot"]):
+                    card = webrtc.add_fallback(hass, fixture_cam, primary, "auto", supported, 60, edition="webos")
+                    assert "fallback" not in card, card
+                for route in ("mjpeg", "snapshot", "push", "auto"):
+                    try:
+                        await webrtc.resolve(hass, fixture_cam, route, transports=["push", "mjpeg", "snapshot"])
+                        raise AssertionError(f"offered Nest placeholder via {route}")
+                    except ServiceValidationError:
+                        pass
+                try:
+                    await webos_playback.resolve_image_only(hass, fixture_cam, (), transports)
+                    raise AssertionError("Protect offered the Nest placeholder")
+                except webos_playback.NoImageTransportError:
+                    pass
+                before = len(east.seen("POST", "cards"))
+                with patch.dict(box.data, soft_h264=False):
+                    unavailable = await camera_test.run_playback_trial(hass, entry, fixture_cam, None, "protect", 30)
+                assert not unavailable["complete"] and "placeholder" in unavailable["outcome"], unavailable
+                assert len(east.seen("POST", "cards")) == before
+                # A TV with proven software decoding can still protect the programme.
+                with patch.dict(box.data, video_decoders=["software"], soft_h264=True):
+                    protected = await camera_test.services.prepare_card(hass, box, {
+                        "webos_playback": "protect", "style": {"duration": 30},
+                        "video": {"camera": fixture_cam, "transport": "webrtc", "muted": True},
+                    })
+                    webrtc.sent(box, protected, "refused")
+                    assert protected["video"]["decoder"] == "software"
+                    assert "webrtc" in protected["video"] and "fallback" not in protected["video"]
+
+                # A previous failure can leave adaptive recovery preferring images.
+                with (
+                    patch.object(webos_playback, "adaptive_enabled", return_value=True),
+                    patch.object(webos_playback, "ensure") as history,
+                ):
+                    history.return_value.prefers_adaptive_image.return_value = True
+                    monitor = await camera_test.services.prepare_monitor(
+                        hass, [fixture_cam], None, transports=transports, box=box,
+                    )
+                    assert "webrtc" in monitor[0], monitor
+
+            with patch.dict(box.data, soft_h264=False), patch.object(webrtc, "transports_of", return_value=["webrtc"]):
+                rejected = await camera_test.run_playback_trial(hass, entry, fixture_cam, None, "protect", 30)
+            assert not rejected["complete"] and "no compatible" in rejected["outcome"], rejected
+            assert len(east.seen("POST", "cards")) == before and box.camera_trial is None
+            assert not camera_test.trial_recommendation([unavailable, rejected])
+
+            with patch.object(webrtc, "get_camera_from_entity_id", return_value=NestRTSPEntity(device)):
+                backup = await webrtc.resolve(hass, fixture_cam, "snapshot", transports=transports)
+                assert "snapshot" in backup
 
             assert "hls" in skipped_by_key
             with patch.object(camera_test, "get_camera_from_entity_id") as get_camera:
@@ -484,6 +558,252 @@ def test_webos_edition():
             assert dict(box.camera_cards) == saved_cam_cards
             assert not hass.data[DOMAIN].get("camera_health")
             print("PASS webOS guided camera compatibility checks, sequential compare, cleanup, redaction and manual confirmation")
+
+            # The TV's first playing event, not the POST, starts a stability window.
+            from homeassistant.helpers import entity_registry as er
+            import yaml
+
+            record = er.async_get(hass).async_get(fixture_cam)
+            assert record
+            now = [10.0]
+
+            async def play_for(card_id, seq, seconds, *, backup=False, prior=None):
+                media = {"entry_id": entry.entry_id, "id": card_id}
+                card = east.seen("POST", "cards")[-1]
+                assert card["id"] == card_id
+                played = asyncio.Event()
+
+                @callback
+                def on_play(event):
+                    if event.data.get("id") == card_id and event.data.get("state") == "playing":
+                        played.set()
+
+                unsubscribe = hass.bus.async_listen("herald_event", on_play)
+                try:
+                    if prior:
+                        hass.bus.async_fire("herald_event", {**media, "type": "card.media", "kind": "video", **prior})
+                    hass.bus.async_fire("herald_event", {
+                        **media, "type": "card.media", "kind": "video", "state": "playing",
+                        "ms": 210, "diagnostic_seq": seq, "fallback": "timeout" if backup else None,
+                    })
+                    await played.wait()
+                    now[0] += seconds
+                    hass.bus.async_fire("herald_event", {**media, "type": "card.ended"})
+                    await hass.async_block_till_done()
+                finally:
+                    unsubscribe()
+                    # As on the receiver, release both the player and its unused backup.
+                    for transport in (webrtc, push_stream):
+                        transport.handle_retired(box, {"tokens": transport.bound_tokens(card)})
+
+            def overload(seq, seconds):
+                # A different camera started between the full and reduced stages.
+                reduced = seconds * 1000 - 16500
+                full = {
+                    "seq": seq, "mode": "card", "transport": "webrtc", "engine": "webcodecs",
+                    "outcome": "fallback", "failure_reason": "busy", "first_frame_ms": 210,
+                    "duration_ms": 16710, "keyframes_seq": seq + 2,
+                    "lg_video": {"level": "full", "first_busy_ms": 16500, "drawn": 150},
+                }
+                keys = {
+                    "seq": seq + 2, "mode": "card", "transport": "webrtc", "engine": "webcodecs_key",
+                    "outcome": "ended", "duration_ms": reduced,
+                    "lg_video": {"level": "keys", "previous_level": "full", "drawn": 6, "reduced_ms": reduced},
+                }
+                return [full, dict(keys, seq=seq + 1, lg_video=dict(keys["lg_video"], drawn=99)), keys]
+
+            east.flags.update(video_decoders=["hardware", "software"], soft_h264=True)
+            await box.async_refresh()
+            with patch.object(camera_test, "monotonic", side_effect=lambda: now[0]), patch.object(
+                webrtc, "resolve", side_effect=fake_resolve
+            ):
+                flow = await manager.async_init(entry.entry_id)
+                fid = flow["flow_id"]
+                await manager.async_configure(fid, {"next_step_id": "camera_test"})
+                before = len(east.seen("POST", "cards"))
+                form = await manager.async_configure(fid, {"camera": fixture_cam, "trial": "compare_modes"})
+                assert form["step_id"] == "camera_trial" and len(east.seen("POST", "cards")) == before
+                for index, (mode, decoder, seconds, placement) in enumerate([
+                    ("auto", None, 30, "origin"), ("protect", "software", 60, "card"), ("quality", "hardware", 30, "empty"),
+                ]):
+                    assert form["description_placeholders"]["mode"] == camera_test.PLAYBACK_MODES[mode]
+                    progress = await manager.async_configure(fid, {"next_action": "start", "seconds": str(seconds)})
+                    assert progress["type"] == "progress", progress
+                    await until(lambda: len(east.seen("POST", "cards")) == before + index + 1)
+                    sent = east.seen("POST", "cards")[-1]
+                    assert sent["video"].get("decoder") == decoder and sent["video"]["muted"], sent
+                    assert sent["style"]["duration"] == seconds + 12
+                    busy = await camera_test.run_playback_trial(hass, entry, fixture_cam, None, "protect", 30)
+                    assert not busy["complete"] and "already running" in busy["outcome"]
+                    seq = 600 + 3 * index
+                    east.diagnostics_attempts = overload(seq, seconds) if mode == "protect" else [{
+                        "seq": seq, "mode": "card", "transport": "webrtc", "engine": "webview",
+                        "outcome": "ended", "first_frame_ms": 210, "stages_ms": {"first_frame": 210},
+                    }]
+                    await play_for(sent["id"], seq, seconds)
+                    result = await manager.async_configure(fid)
+                    assert result["step_id"] == "camera_trial_result", result
+                    summary = result["description_placeholders"]["result"]
+                    assert f"{seconds}/{seconds} s" in summary, result
+                    if mode == "protect":
+                        assert "16.5 s" in summary and "43.5 s" in summary and "156 pictures" in summary, summary
+                    form = await manager.async_configure(fid, {
+                        "placement": placement, "continued": "yes", "smooth": "yes", "next_action": "continue"
+                    })
+                assert form["step_id"] == "camera_trial_summary", form
+                assert "Protect current playback" in form["description_placeholders"]["suggestion"], form
+                assert "Protect current playback" in box.last_camera_test and fixture_cam not in box.last_camera_test
+                form = await manager.async_configure(fid, {"next_action": "copy"})
+                snippet = form["description_placeholders"]["suggestion"].split("```yaml")[1].split("```")[0]
+                copied = yaml.safe_load(snippet)
+                hass.services.async_services_for_domain(DOMAIN)["show_card"].schema(copied["data"])
+                assert copied["action"] == "herald.show_card" and copied["data"]["device_id"] == [box.device_id]
+                assert copied["data"]["video"]["camera"] == fixture_cam and copied["data"]["webos_playback"] == "protect"
+                assert dict(entry.options) == saved_options
+                await manager.async_configure(fid, {"next_action": "save"})
+                assert webos_playback.camera_choices(entry) == {record.id: "protect"}, entry.options
+                assert webos_playback.effective_mode(box, camera_id=record.id) == "protect"
+                assert webos_playback.effective_mode(box, "quality", camera_id=record.id) == "quality"
+                assert webos_playback.effective_mode(box, camera_id="other") == "auto"
+                prepared = await camera_test.services.prepare_card(hass, box, {"video": {"camera": fixture_cam}})
+                assert prepared["video"]["decoder"] == "software"
+                webrtc.sent(box, prepared, "refused")
+                push_stream.sent(box, prepared, "refused")
+                flow = await manager.async_init(entry.entry_id)
+                await manager.async_configure(flow["flow_id"], {"next_step_id": "tv_settings"})
+                reset = await manager.async_configure(flow["flow_id"], {"next_step_id": "webos_playback"})
+                assert reset["step_id"] == "webos_playback", reset
+                await manager.async_configure(flow["flow_id"], {"webos_playback": "auto", "forget_camera": record.id})
+                assert not webos_playback.camera_choices(entry)
+
+                async def trial(mode, seconds, observed, seq, *, attempts=None, backup=False, prior=None, **fields):
+                    before = len(east.seen("POST", "cards"))
+                    task = hass.async_create_task(camera_test.run_playback_trial(
+                        hass, entry, fixture_cam, None, mode, seconds
+                    ))
+                    await until(lambda: len(east.seen("POST", "cards")) > before)
+                    east.diagnostics_attempts = attempts or [{
+                        "mode": "card", "transport": "webrtc", "engine": "webview",
+                        "seq": seq, "outcome": "ended", "first_frame_ms": 210, **fields,
+                    }]
+                    await play_for(east.seen("POST", "cards")[-1]["id"], seq, observed, backup=backup, prior=prior)
+                    return dict(await task, placement="card", continued="yes", smooth="yes")
+
+                # Never substitute a neighbouring attempt for missing evidence, even after a full window.
+                missing = await trial("auto", 60, 60, 701, attempts=[{"seq": 702, "mode": "card", "outcome": "ended"}])
+                short = await trial("quality", 60, 21, 703)
+                assert not missing["complete"] and short["observed"] == 21 and not short["complete"]
+                busy = await trial("protect", 30, 30, 704, engine="webcodecs", outcome="fallback",
+                                   failure_reason="busy", lg_video={"first_busy_ms": 16500, "drawn": 150})
+                assert "16.5 s" in camera_test.trial_summary(busy), busy
+                stale = await trial("auto", 30, 30, 707, age_s=200)
+                partial = await trial("auto", 30, 30, 708, duration_ms=9000)
+                assert not camera_test.trial_recommendation([busy, missing, short, stale, partial])
+                full, decoy, keys = overload(710, 30)
+                reduced = await trial("protect", 30, 30, 710, attempts=[full, decoy, keys])
+                assert reduced["complete"] and reduced["metrics"]["reduced_ms"] == 13500, reduced
+                assert camera_test.trial_recommendation([reduced]) is reduced
+                assert not camera_test.trial_recommendation([dict(reduced, smooth="no")])
+                active = dict(keys, outcome="playing")
+                del active["duration_ms"]
+                playing = await trial("protect", 30, 30, 710, attempts=[full, active])
+                assert camera_test.trial_recommendation([playing]) is playing, playing
+                for attempts in (
+                    [full, decoy], [dict(full, keyframes_seq=None), decoy, keys],
+                    [full, dict(keys, transport="whep")], [full, dict(keys, mode="monitor")],
+                    [full, dict(keys, age_s=200)], [full, dict(keys, duration_ms=9000)],
+                    [full, dict(keys, outcome="failed_after_frame")], [full, dict(keys, stalls=1)],
+                    [full, dict(keys, lg_video={"level": "keys", "drawn": 1})],
+                    [full, dict(keys, lg_video=dict(keys["lg_video"], drawn=0))],
+                ):
+                    invalid = await trial("protect", 30, 30, 710, attempts=attempts)
+                    assert not camera_test.trial_recommendation([invalid]), (attempts, invalid)
+
+                # A keyframe run can recover and then retreat. Keep the first startup and add
+                # only per-attempt counters, even if another camera started between stages.
+                recovery = dict(keys, outcome="fallback", recovery_seq=713)
+                resumed = dict(full, seq=713, outcome="ended", duration_ms=30000,
+                               lg_video={"level": "full", "drawn": 90, "reduced_ms": 15000})
+                del resumed["keyframes_seq"], resumed["failure_reason"]
+                chain = [full, decoy, recovery, resumed]
+                restored = await trial("protect", 60, 60, 710, attempts=chain)
+                assert camera_test.trial_recommendation([restored]) is restored, restored
+                assert restored["metrics"]["drawn"] == 246 and restored["metrics"]["reduced_ms"] == 28500
+                assert "Full motion resumed" in camera_test.trial_summary(restored)
+                instant = dict(restored, metrics={"level": "full", "reduced_ms": 0})
+                assert "Reduced motion for" not in camera_test.trial_summary(instant)
+                assert "Full motion resumed" not in camera_test.trial_summary(instant)
+                limited = dict(resumed, lg_video={"level": "limited", "drawn": 90, "reduced_ms": 30000})
+                partial_motion = await trial("protect", 60, 60, 710, attempts=[full, recovery, limited])
+                assert partial_motion["complete"] and partial_motion["metrics"]["reduced_ms"] == 43500
+                assert "Video resumed at a lower frame rate" in camera_test.trial_summary(partial_motion)
+                retreat = dict(resumed, outcome="fallback", failure_reason="busy", keyframes_seq=714, duration_ms=16500)
+                retreated = await trial("protect", 60, 60, 710, attempts=[full, recovery, retreat, dict(keys, seq=714)])
+                assert retreated["complete"] and retreated["metrics"]["drawn"] == 252, retreated
+                for broken in (chain[:-1], [full, dict(recovery, recovery_seq=710)],
+                               [full, dict(recovery, recovery_seq=709), dict(resumed, seq=709)],
+                               [full, recovery, dict(resumed, stalls=1)], [full, recovery, dict(resumed, duration_ms=1)]):
+                    rejected = await trial("protect", 60, 60, 710, attempts=broken)
+                    assert not camera_test.trial_recommendation([rejected]), rejected
+
+                # A timeout before the first picture is distinct from a backup that froze.
+                timeout = {"seq": 720, "mode": "card", "transport": "webrtc", "engine": "webview",
+                           "outcome": "fallback", "failure_reason": "timeout", "stalls": 1, "stages_ms": {"stall": 7000}}
+                image = {"seq": 721, "mode": "card", "transport": "snapshot", "engine": "snapshot",
+                         "outcome": "ended", "duration_ms": 30200, "fallback_from": "webrtc"}
+                failed = {"state": "failed", "failure": "timeout", "diagnostic_seq": 720}
+                for prior in (None, failed):
+                    recovered = await trial("protect", 30, 30, 721, attempts=[timeout, image], backup=True, prior=prior)
+                    assert recovered["recovered_on_backup"] and "Image backup" in camera_test.trial_summary(recovered)
+                    assert camera_test.trial_recommendation([recovered]) is recovered, recovered
+                frozen = await trial("protect", 30, 30, 721, attempts=[timeout, dict(image, stalls=1)], backup=True)
+                replaced = await trial("protect", 30, 30, 721, attempts=[timeout, image], backup=True,
+                                       prior={"state": "playing", "diagnostic_seq": 720})
+                assert frozen["backup_froze"] and not camera_test.trial_recommendation([frozen, replaced])
+                good = await trial("auto", 60, 60, 705, lg_video={"handoff_ms": 180})
+                assert camera_test.trial_recommendation([recovered, reduced]) is reduced
+                assert camera_test.trial_recommendation([reduced, good]) is good
+                assert "180 ms" in camera_test.trial_summary(good)
+                assert not camera_test.trial_recommendation([
+                    dict(good, continued="no"), dict(good, smooth="unknown"), dict(good, placement="unknown"),
+                    dict(good, placement="origin"), dict(good, placement="empty"), dict(good, froze=True),
+                ])
+                tie = dict(good, mode="protect")
+                assert camera_test.trial_recommendation([good, tie]) is tie
+                assert camera_test.trial_recommendation([dict(tie, image=True), good]) is good
+                assert camera_test.trial_recommendation([dict(tie, metrics={"reduced_ms": 500}), good]) is good
+                assert camera_test.trial_recommendation([dict(tie, first_ms=300), good]) is good
+
+                # Skip and retry require fresh consent. Aborting the progress page removes only its card.
+                before = len(east.seen("POST", "cards"))
+                last = box.last_camera_test
+                fid = (await manager.async_init(entry.entry_id))["flow_id"]
+                await manager.async_configure(fid, {"next_step_id": "camera_test"})
+                await manager.async_configure(fid, {"camera": fixture_cam, "trial": "compare_modes"})
+                consent = await manager.async_configure(fid, {"next_action": "skip", "seconds": "30"})
+                assert consent["description_placeholders"]["mode"] == camera_test.PLAYBACK_MODES["protect"]
+                assert len(east.seen("POST", "cards")) == before
+                await manager.async_configure(fid, {"next_action": "start", "seconds": "30"})
+                await until(lambda: len(east.seen("POST", "cards")) > before)
+                first = east.seen("POST", "cards")[-1]["id"]
+                await play_for(first, 706, 1)
+                await manager.async_configure(fid)
+                consent = await manager.async_configure(fid, {"next_action": "retry"})
+                assert consent["step_id"] == "camera_trial" and len(east.seen("POST", "cards")) == before + 1
+                await manager.async_configure(fid, {"next_action": "start", "seconds": "30"})
+                await until(lambda: len(east.seen("POST", "cards")) == before + 2)
+                retry = east.seen("POST", "cards")[-1]["id"]
+                manager.async_abort(fid)
+                await hass.async_block_till_done()
+                await until(lambda: box.camera_trial is None)
+                assert first != retry and len(east.seen("DELETE", f"cards/{retry}")) == 1
+                assert box.camera_trial is None and box.last_camera_test == last
+                assert hass.bus.async_listeners().get("herald_event", 0) == listeners_before
+            hass.config_entries.async_update_entry(entry, options=saved_options)
+            box.last_camera_test = saved_last
+            east.flags.pop("video_decoders")
+            east.flags.pop("soft_h264")
+            print("PASS LG playback comparison, confirmation, save, reset, targeted YAML and trial cancellation")
         finally:
             camera_test.COMPARE_WAIT_TIMEOUT = saved_wait
             camera_test.COMPARE_TOTAL_TIMEOUT = saved_total
@@ -563,6 +883,112 @@ def test_webos_edition():
         assert webos_playback.configured_mode(entry) == "protect"
         assert webos_playback.adaptive_enabled(entry) is True
         print("PASS webOS playback options step is distinct, webOS-only, and preserves concurrent options")
+
+        # Use the real options steps with an already measured trial. Keep changes
+        # to entry.options explicit so rejected submissions cannot look successful.
+        async def confirmed(camera=fixture_cam):
+            await opts.async_step_camera_test({"camera": camera, "trial": "quality"})
+            with patch.object(camera_test, "run_playback_trial", return_value=dict(good, mode="quality")):
+                await opts.async_step_camera_trial({"next_action": "start", "seconds": "60"})
+                await hass.async_block_till_done()
+                await opts.async_step_camera_wait()
+            form = await opts.async_step_camera_trial_result({
+                "placement": "card", "continued": "yes", "smooth": "yes", "next_action": "continue",
+            })
+            assert form["step_id"] == "camera_trial_summary", form
+            return form
+
+        def selector_options(form, field):
+            return form["data_schema"].schema[field].config["options"]
+
+        previous_options = dict(entry.options)
+        previous_context = opts.context
+        previous_last = box.last_camera_test
+        try:
+            # Legacy entries have no per-camera preferences. Revoking access after
+            # confirmation must prevent either operation, including a forged submission.
+            assert webos_playback.OPT_CAMERA_CHOICES not in previous_options
+            assert webos_playback.effective_mode(box, camera_id=record.id) == "protect"
+            opts.context = {"user_id": "viewer"}
+            for operation in ("save", "copy"):
+                form = await confirmed()
+                assert "overrides Protect" in form["description_placeholders"]["suggestion"]
+                assert operation in selector_options(form, "next_action")
+                denied = SimpleNamespace(permissions=SimpleNamespace(check_entity=lambda entity, policy: False))
+                with patch.object(type(hass.auth), "async_get_user", return_value=denied) as lookup:
+                    refusal = await opts.async_step_camera_trial_summary({"next_action": operation})
+                lookup.assert_awaited_once_with("viewer")
+                assert refusal["step_id"] == "init" and "yaml" not in str(refusal)
+                assert dict(entry.options) == previous_options
+            opts.context = previous_context
+
+            transient = "camera.temporary_lg"
+            hass.states.async_set(transient, "idle")
+            form = await confirmed(transient)
+            actions = selector_options(form, "next_action")
+            assert "save" not in actions and "copy" in actions
+            copied = await opts.async_step_camera_trial_summary({"next_action": "copy"})
+            assert transient in copied["description_placeholders"]["suggestion"]
+            refused = await opts.async_step_camera_trial_summary({"next_action": "save"})
+            assert refused["step_id"] == "init"
+            hass.states.async_remove(transient)
+
+            with patch.object(camera_test, "_active_box", return_value=box), patch.object(box, "device_id", None):
+                form = await confirmed()
+                assert "copy" not in selector_options(form, "next_action")
+                refused = await opts.async_step_camera_trial_summary({"next_action": "copy"})
+                assert refused["step_id"] == "init" and "yaml" not in str(refused)
+
+            registry = er.async_get(hass)
+            old = registry.async_get_or_create("camera", "herald_test_camera", "old_lg", suggested_object_id="lg_test")
+            hass.states.async_set(old.entity_id, "idle")
+            await confirmed(old.entity_id)
+            registry.async_remove(old.entity_id)
+            hass.states.async_remove(old.entity_id)
+            await hass.async_block_till_done()
+            new = registry.async_get_or_create("camera", "herald_test_camera", "new_lg", suggested_object_id="lg_test")
+            assert old.entity_id == new.entity_id and old.id != new.id, (old.entity_id, new.entity_id)
+            hass.states.async_set(new.entity_id, "idle")
+            refused = await opts.async_step_camera_trial_summary({"next_action": "save"})
+            assert refused["step_id"] == "camera_test" and dict(entry.options) == previous_options
+            choices = {old.id: "quality", record.id: "quality"}
+            hass.config_entries.async_update_entry(entry, options={**previous_options, "webos_camera_choices": choices})
+            assert webos_playback.effective_mode(box, camera_id=new.id) == "protect"
+            assert webos_playback.effective_mode(box, camera_id=record.id) == "quality"
+            assert webos_playback.effective_mode(west_box, camera_id=record.id) == "auto"
+            reset = await opts.async_step_webos_playback()
+            labels = {o["value"]: o["label"] for o in selector_options(reset, "forget_camera")}
+            assert "Removed camera" in labels[old.id] and old.id not in labels[old.id]
+            assert fixture_cam in labels[record.id]
+            cleared = await opts.async_step_webos_playback({"forget_camera": old.id})
+            assert cleared["data"]["webos_camera_choices"] == {record.id: "quality"}
+            registry.async_remove(new.entity_id)
+            hass.states.async_remove(new.entity_id)
+
+            full = {str(i): "protect" for i in range(webos_playback.MAX_CAMERA_CHOICES)}
+            hass.config_entries.async_update_entry(entry, options={**previous_options, "webos_camera_choices": full})
+            form = await confirmed()
+            assert "save" not in selector_options(form, "next_action")
+            assert "Clear a saved choice" in form["description_placeholders"]["suggestion"]
+            refused = await opts.async_step_camera_trial_summary({"next_action": "save"})
+            assert refused["step_id"] == "init" and webos_playback.camera_choices(entry) == full
+
+            # Another options flow can change the TV default between confirmation and save.
+            hass.config_entries.async_update_entry(entry, options={**previous_options, "webos_playback": "auto"})
+            form = await confirmed()
+            assert "overrides Protect" not in form["description_placeholders"]["suggestion"]
+            hass.config_entries.async_update_entry(entry, options={**previous_options, "offline_warnings_enabled": True})
+            warning = await opts.async_step_camera_trial_summary({"next_action": "save"})
+            assert "overrides Protect" in warning["description_placeholders"]["suggestion"]
+            assert not webos_playback.camera_choices(entry)
+            saved = await opts.async_step_camera_trial_summary({"next_action": "save"})
+            assert saved["data"]["webos_camera_choices"] == {record.id: "quality"}
+            assert saved["data"]["offline_warnings_enabled"] is True
+        finally:
+            opts.context = previous_context
+            box.last_camera_test = previous_last
+            hass.config_entries.async_update_entry(entry, options=previous_options)
+        print("PASS LG playback choice permissions, TV and registry isolation, capacity, override warning and removal")
 
         # 11. Playback modes (auto, protect, quality), older receivers, unsupported transports,
         #     explicit deterministic choices, and per-action overrides (even without foreground permission).
@@ -1207,6 +1633,17 @@ def test_webos_edition():
                 east.emit("card.ended", id=cid, reason="expired")
                 await wait_ended(cid)
             assert box.webos_playback.active_count() == 1
+            # Forget all camera settings without resetting live adaptive recovery.
+            hass.config_entries.async_update_entry(entry, options={
+                **entry.options, "webos_camera_choices": {record.id: "quality", "removed": "protect"},
+            })
+            await opts.async_step_webos_playback()
+            hass.config_entries.async_update_entry(entry, options={**entry.options, "offline_warnings_enabled": True})
+            forgotten = await opts.async_step_webos_playback({"forget_camera": "all"})
+            assert forgotten["data"]["webos_camera_choices"] == {}
+            assert forgotten["data"]["offline_warnings_enabled"] and forgotten["data"]["webos_adaptive_recovery"]
+            hass.config_entries.async_update_entry(entry, options=forgotten["data"])
+            assert box.webos_playback.active_count() == 1
             rst_done = await opts.async_step_webos_playback(
                 {
                     "webos_playback": "auto",
@@ -1638,6 +2075,196 @@ def test_webos_edition():
                 assert _st(h) == ("primary", 1, False)
 
         print("PASS webOS opt-in adaptive recovery: exclusion, isolation, probe, expiry, reset, bounds and privacy")
+
+        # 12. Bounded lg_video diagnostics filtering parity, legacy compatibility, and wrong-session rejection.
+        valid_lg = {
+            "level": "keys",
+            "previous_level": "limited",
+            "reason": "handoff",
+            "transitions": 2147483647,
+            "input": 2147483647,
+            "decoded": 150,
+            "drawn": 148,
+            "input_drops": 2,
+            "replaced": 3,
+            "key_waits": 1,
+            "excursions": 3,
+            "stalls": 0,
+            "queue_peak": 9,
+            "render_us_avg": 1250,
+            "render_us_max": 9800,
+            "first_width": 1,
+            "first_height": 16384,
+            "last_width": 16384,
+            "last_height": 1,
+            "first_draw_ms": 0,
+            "first_busy_ms": 5200,
+            "max_gap_ms": 86400000,
+            "reduced_ms": 12000,
+            "handoff_ms": 185,
+            "delay_ms_avg": 22,
+            "delay_ms_max": 86400000,
+        }
+        filtered_diag = diagnostics.receiver_diagnostics({
+            "ok": True,
+            "schema": "herald_diag_v1",
+            "platform": {"os": "webos", "edition": "webos"},
+            "media_attempts": [
+                {
+                    "seq": 1,
+                    "mode": "card",
+                    "transport": "webrtc",
+                    "engine": "webcodecs",
+                    "surface_path": "canvas",
+                    "outcome": "ended",
+                    "frames_rendered": 12,
+                },
+                {
+                    "seq": 2,
+                    "mode": "card",
+                    "transport": "whep",
+                    "engine": "webcodecs",
+                    "surface_path": "canvas",
+                    "outcome": "fallback",
+                    "failure_reason": "busy",
+                    "keyframes_seq": 3,
+                    "codec": "h264",
+                    "width": 960,
+                    "height": 1280,
+                    "frames_rendered": 148,
+                    "lg_video": {
+                        **valid_lg,
+                        "camera": "camera.secret_porch",
+                        "entity_id": "camera.secret_porch",
+                        "url": "rtsp://user:pass@192.0.2.9/live",
+                        "sdp": "v=0 private",
+                        "token": "tok_private",
+                        "frames_log": [1, 2, 3],
+                    },
+                },
+                {
+                    "seq": 2,
+                    "mode": "card",
+                    "transport": "whep",
+                    "engine": "webcodecs",
+                    "outcome": "ended",
+                    "lg_video": {"level": "full", "drawn": 999},
+                },
+                {
+                    "seq": 3,
+                    "mode": "card",
+                    "transport": "whep",
+                    "engine": "webcodecs",
+                    "outcome": "playing",
+                    "lg_video": {
+                        "level": "camera.secret_porch",
+                        "previous_level": "FULL",
+                        "reason": "rtsp://192.0.2.9",
+                        "input": -1,
+                        "decoded": True,
+                        "drawn": False,
+                        "input_drops": 1.5,
+                        "replaced": 2.0,
+                        "key_waits": float("nan"),
+                        "excursions": float("inf"),
+                        "stalls": "3",
+                        "queue_peak": 2147483648,
+                        "transitions": 2147483648,
+                        "first_width": 0,
+                        "first_height": 16385,
+                        "last_width": 16385,
+                        "last_height": 0,
+                        "first_draw_ms": -5,
+                        "first_busy_ms": 86400001,
+                        "handoff_ms": 86400001,
+                        "notes": "private text",
+                    },
+                },
+                {
+                    "seq": 4,
+                    "mode": "card",
+                    "transport": "whep",
+                    "engine": "webcodecs",
+                    "outcome": "ended",
+                    "lg_video": ["not-a-mapping"],
+                },
+            ],
+        })
+        assert filtered_diag is not None
+        attempts_out = filtered_diag["media_attempts"]
+        assert [a["seq"] for a in attempts_out] == [1, 2, 3, 4], attempts_out
+        assert "lg_video" not in attempts_out[0] and attempts_out[0]["frames_rendered"] == 12
+        assert attempts_out[1]["lg_video"] == valid_lg and attempts_out[1]["keyframes_seq"] == 3
+        for invalid in (0, True, "3", 10000001):
+            filtered = diagnostics._sanitize_attempt({"seq": 2, "keyframes_seq": invalid, "recovery_seq": invalid})
+            assert "keyframes_seq" not in filtered and "recovery_seq" not in filtered
+        assert attempts_out[1]["frames_rendered"] == 148 and attempts_out[1]["failure_reason"] == "busy"
+        assert "lg_video" not in attempts_out[2]
+        assert "lg_video" not in attempts_out[3]
+        diag_blob = json.dumps(filtered_diag)
+        for secret in ("secret_porch", "user:pass", "192.0.2.9", "tok_private", "frames_log", "private text"):
+            assert secret not in diag_blob, (secret, diag_blob)
+
+        # Mid-fetch event stream change rejects stale wrong-session diagnostics without caching.
+        stale_box = SimpleNamespace(
+            data={"diagnostics_v1": True, "stream": "stream-old"},
+            event_stream="stream-old",
+            auth_failed=False,
+            last_receiver_diagnostics=None,
+            last_receiver_diagnostics_at=None,
+            last_receiver_diagnostics_stream=None,
+        )
+
+        async def _switching_request(method, path):
+            assert (method, path) == ("GET", "diagnostics")
+            stale_box.event_stream = "stream-new"
+            stale_box.data["stream"] = "stream-new"
+            return {
+                "ok": True,
+                "schema": "herald_diag_v1",
+                "platform": {"os": "webos", "edition": "webos"},
+                "media_attempts": [{"seq": 1, "lg_video": {"level": "full", "drawn": 12}}],
+            }
+
+        stale_box.request = _switching_request
+        stale_wire, stale_meta = await diagnostics.fetch_receiver_diagnostics(stale_box)
+        assert stale_wire is None and stale_meta == {"receiver_diagnostics_error": "request failed"}, (stale_wire, stale_meta)
+        assert stale_box.last_receiver_diagnostics is None
+
+        live_box = SimpleNamespace(
+            data={"diagnostics_v1": True, "stream": "stream-cur"},
+            event_stream="stream-cur",
+            auth_failed=False,
+            last_receiver_diagnostics=None,
+            last_receiver_diagnostics_at=None,
+            last_receiver_diagnostics_stream=None,
+            request=AsyncMock(return_value={
+                "ok": True,
+                "schema": "herald_diag_v1",
+                "platform": {"os": "webos", "edition": "webos"},
+                "media_attempts": [{
+                    "seq": 5, "mode": "card", "transport": "whep", "engine": "webcodecs",
+                    "lg_video": {"level": "full", "drawn": 30, "camera": "camera.secret_porch"},
+                }],
+            }),
+        )
+        live_wire, live_meta = await diagnostics.fetch_receiver_diagnostics(live_box)
+        assert live_meta == {"source": "live"}
+        assert live_wire["media_attempts"][0]["lg_video"] == {"level": "full", "drawn": 30}
+        assert live_box.last_receiver_diagnostics_stream == "stream-cur"
+        print("PASS webOS lg_video diagnostics filtering, legacy compatibility and wrong-session rejection")
+
+        # Unloading the entry must dismiss a trial before deactivating its streaming bindings.
+        with patch.object(webrtc, "resolve", side_effect=fake_resolve):
+            before = len(east.seen("POST", "cards"))
+            task = hass.async_create_task(camera_test.run_playback_trial(hass, entry, fixture_cam, None, "quality", 30))
+            await until(lambda: task.done() or len(east.seen("POST", "cards")) > before)
+            assert not task.done(), task.result()
+            active = east.seen("POST", "cards")[-1]["id"]
+            assert await hass.config_entries.async_unload(entry.entry_id)
+            assert task.cancelled() and box.camera_trial is None
+            assert len(east.seen("DELETE", f"cards/{active}")) == 1
+        print("PASS unloading a TV dismisses the active LG trial")
 
     run(exercise)
 

@@ -237,7 +237,7 @@ Some sets can decode only one video stream at a time. If an image freezes when y
 
 <a id="lg-webos-preview"></a>
 
-**Preview** · webOS TV 22 or later · Herald `0.5.4` · Installer `0.1.11`
+**Preview** · webOS TV 22 or later · Herald `0.5.5` · Installer `0.1.11`
 
 Use the **Overlay** package for alerts, cameras and pairing. It’s the default. **Store Preview** is a separate gallery that replaces the receiver and can’t receive alerts.
 
@@ -300,6 +300,7 @@ If alerts stop after a restart, choose **Automatic TV updates → Refresh status
 | The installer can’t fetch the key | Turn **Key Server** back on in the Developer Mode app and enter the current passphrase. |
 | Herald doesn’t start after a reboot on a rooted TV | Run the installer with `--install-initd` to add the optional boot script. |
 | Camera is black or interrupts a show | Try [Protect current playback](HOME_ASSISTANT.md#camera-playback-on-lg-webos). If that option is missing, try `transport: mjpeg` under `video` in a timed `herald.show_card` action. |
+| Camera appears outside the card or motion slows down | [Compare playback modes](HOME_ASSISTANT.md#test-a-camera-on-one-tv) for 30 or 60 seconds while watching a programme. Save the result that works for that camera and TV. |
 | A web page asks for a sign-in after Herald restarts | LG keeps website cookies only while Herald runs. Show a page that needs no sign-in, or use a trusted-network login for Home Assistant. |
 
 </details>
@@ -334,9 +335,9 @@ Check that the fingerprint matches the one on the TV before you enter the six-di
 Update in place to keep your pairings, settings and [original Free limits](MIGRATION.md#keep-your-original-free-limits).
 
 - Use the installer for [Samsung](#update-samsung) or [LG](#update-lg). [Check daily updates](#samsung-tizen-and-lg-webos-installers).
-- Update the **Home Assistant** integration to `0.15.4` in **Settings → Updates** (2026.11+) or HACS (2026.10), then restart Home Assistant. Updating the integration alone leaves your TV app unchanged.
+- Update the **Home Assistant** integration to `0.15.5` in **Settings → Updates** (2026.11+) or HACS (2026.10), then restart Home Assistant. Updating the integration alone leaves your TV app unchanged.
 
-[What changed in 0.15.4](../CHANGELOG.md#0154)
+[What changed in 0.15.5](../CHANGELOG.md#0155)
 
 ### Android and Fire TV updates
 

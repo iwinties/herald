@@ -6,6 +6,30 @@
         "classic": "Débogage réseau classique (port TCP 5555)",
         "wireless": "Débogage sans fil (Android 11+, code d’association et TLS)"
       }
+    },
+    "lg_camera_trial": {
+      "options": {
+        "quick": "Test rapide ou comparaison des flux",
+        "compare_modes": "Comparer les modes de lecture",
+        "auto": "Automatique",
+        "protect": "Protéger la lecture en cours",
+        "quality": "Privilégier la qualité vidéo",
+        "start": "Lancer le test",
+        "skip": "Ignorer ce mode",
+        "stop": "Arrêter",
+        "unknown": "Je ne sais pas",
+        "card": "Dans la carte",
+        "origin": "En haut à gauche ou ailleurs",
+        "empty": "Image vide ou absente",
+        "yes": "Oui",
+        "no": "Non",
+        "continue": "Continuer",
+        "retry": "Réessayer",
+        "done": "Terminer",
+        "again": "Tester une autre caméra ou un autre mode",
+        "save": "Utiliser ce réglage",
+        "copy": "Copier l’automatisation"
+      }
     }
   },
   "entity": {
@@ -690,7 +714,11 @@
         "data": {
           "camera": "Caméra",
           "route": "Lecture pour ce test",
-          "still": "Caméra facultative pour une image fixe récente"
+          "still": "Caméra facultative pour une image fixe récente",
+          "trial": "Test de caméra LG"
+        },
+        "data_description": {
+          "trial": "Les tests longs choisissent le flux automatiquement. Le choix ci-dessus concerne uniquement les tests rapides."
         }
       },
       "camera_result": {
@@ -869,7 +897,8 @@
         "data": {
           "webos_playback": "Lecture caméra par défaut",
           "webos_adaptive_recovery": "Reprise adaptative en image après des échecs vidéo répétés",
-          "reset_webos_history": "Réinitialiser maintenant l’historique appris des caméras"
+          "reset_webos_history": "Réinitialiser maintenant l’historique appris des caméras",
+          "forget_camera": "Oublier un réglage de caméra"
         },
         "data_description": {
           "webos_playback": "S’applique aux alertes LG webOS sauf si une action remplace webos_playback.",
@@ -1584,6 +1613,31 @@
         },
         "data_description": {
           "usage_stats": "Facultatif. Désactivez à tout moment pour arrêter immédiatement."
+        }
+      },
+      "camera_trial": {
+        "title": "Vérifier la lecture",
+        "description": "Essayez **{mode}** sur **{tv}**. Observez la caméra et le programme en arrière-plan. Les modes Automatique et Qualité peuvent interrompre le programme. Confirmez chaque test séparément.",
+        "data": {
+          "seconds": "Secondes après le démarrage de la vidéo",
+          "next_action": "Étape suivante"
+        }
+      },
+      "camera_trial_result": {
+        "title": "Qu’avez-vous vu ?",
+        "description": "{result}",
+        "data": {
+          "placement": "Où l’image est-elle apparue ?",
+          "continued": "Le programme a-t-il continué ?",
+          "smooth": "Le mouvement était-il assez fluide ?",
+          "next_action": "Étape suivante"
+        }
+      },
+      "camera_trial_summary": {
+        "title": "Résultats de lecture",
+        "description": "{results}\n\n{suggestion}",
+        "data": {
+          "next_action": "Étape suivante"
         }
       }
     },

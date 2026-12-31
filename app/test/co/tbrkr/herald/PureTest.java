@@ -14534,7 +14534,7 @@ public final class PureTest {
         List<Map<String, Object>> sent = new ArrayList<>();
         UsageReporter reporter = new UsageReporter(toggleStore, body -> sent.add(Json.parse(body)));
         UsageReporter.Snapshot snap = new UsageReporter.Snapshot(
-                "android_tv", "0.15.4", "standard", "free", "android_14", "Google", "ha", "webrtc");
+                "android_tv", "0.15.5", "standard", "free", "android_14", "Google", "ha", "webrtc");
         long t0 = java.time.Instant.parse("2026-12-10T12:00:00Z").getEpochSecond();
         toggleStore.fail = true;
         check(!reporter.setEnabled(true, snap, t0), "H01-131 failed opt-in returns false");

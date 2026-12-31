@@ -8,9 +8,9 @@ Home Assistant and script clients pair with full access. [Herald Companion](COMP
 
 | Platform | Version | `edition` in `GET /v1/info` | Notes |
 |---|---|---|---|
-| Android TV, Google TV, Fire TV | `0.15.4` | `standard`, `remote_shortcut` or `play` | [Saved Looks](#looks) use this TV’s storage limit. |
+| Android TV, Google TV, Fire TV | `0.15.5` | `standard`, `remote_shortcut` or `play` | [Saved Looks](#looks) use this TV’s storage limit. |
 | Samsung Tizen 9.0+ and 4.0-8.x | `0.6.7` | `tizen` | Preview. `ancs_v1: false`. `camera_crop_v1: false` on Tizen 4.0-8.x. [Free Look import and storage](#looks). |
-| LG webOS overlay receiver | `0.5.4` | `webos` | Preview. No ANCS. Remote keys only on rooted TVs. [Free Look import and storage](#looks). |
+| LG webOS overlay receiver | `0.5.5` | `webos` | Preview. No ANCS. Remote keys only on rooted TVs. [Free Look import and storage](#looks). |
 
 Check capability flags in [`GET /v1/status`](#get-v1status) rather than the platform. Every platform uses the same pairing, lockout and error rules.
 
@@ -612,7 +612,7 @@ All fields are strictly allowlisted and stay in process memory only (cleared on 
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| No body. | `ok`, `schema` (`"herald_diag_v1"`), `uptime_s`, `platform`, `launch_caller` (Samsung only), `media_attempts` (up to 5 recent attempts, FIFO), `last_probe` (object or `null`). UTF-8 JSON is capped at `16384` bytes (dropping oldest attempts from the serialized copy if ever exceeded). | `401 unauthorized`, `403 access denied`, `405 method not allowed`. |
+| No body. | `ok`, `schema` (`"herald_diag_v1"`), `uptime_s`, `platform`, `launch_caller` (Samsung only), `media_attempts` (up to 5 recent attempts, FIFO), `last_probe` (object or `null`). UTF-8 JSON is capped at `16384` bytes (trimming optional LG measurements before dropping the oldest attempts). | `401 unauthorized`, `403 access denied`, `405 method not allowed`. |
 
 ```bash
 herald -sS -H @<(auth) "$box/v1/diagnostics"
@@ -621,6 +621,8 @@ herald -sS -H @<(auth) "$box/v1/diagnostics"
 - **`platform`**: `os` (`android`, `tizen`, `webos`, `host`), normalized numeric `os_version` (`major` or `major.minor`, else `unknown`), `arch` (`arm`, `arm64`, `x86`, `x86_64`, `unknown`), `edition`, `webview_available`, optional `api_level`, `tizen_profile`, `webview_major`, `openssl_dtls_available`, `ui_connected`, allowlisted `codecs` flags (`probed`, `h264`/`h265`/`vp8`/`vp9`/`av1` and `*_hw`/`*_sw`, `mse`/`webrtc`/`rvfc`), and optional `surface_paths`.
 - **`launch_caller`** (Samsung only): the application ID the TV named as the caller when Herald was last opened, for example the ID of its home screen or Apps list. A string of at most 128 characters. Only letters, digits, `.`, `-` and `_` are kept, and any other character becomes `?`. It is empty when the TV named no caller. Each launch replaces it. Like the rest of the snapshot it is kept in memory only: Herald does not save it and sends it nowhere else.
 - **`media_attempts`**: Up to 5 recent playback attempts ordered ascending by monotonic `seq`. Each entry records `seq`, `age_s`, `mode` (`card`, `monitor`, `wall`, `rotate`), `transport`, `engine`, `outcome` (`in_progress`, `playing`, `ended`, `failed_before_frame`, `failed_after_frame`, `timeout`, `stall`, `fallback`, `cancelled`), `furthest_stage` (monotonic playback milestone), `stages_ms` (up to 24 relative milestone offsets in milliseconds from attempt start), optional `first_frame_ms`, `duration_ms`, `failure_reason`, `fallback_from`, `surface_path`, `software_retry`, `muted_retry`, `codec`, `hw_decoder`, `power_efficient`, `width`, `height`, `fps`, `frames_rendered`, `frames_decoded`, `frames_dropped`, `packets_received`, `packets_lost`, `keyframes`, `freezes`, `stalls`, `jitter_ms`, `decode_avg_ms`, `buffer_avg_ms`, `hls_segments`, and `rtsp_setup`. On LG webOS, `engine` is `webcodecs` when Herald decodes the video itself and `webcodecs_key` when it shows only key frames. `surface_path` is then `canvas`. It is `video_sub` when LG’s player asked for the second output.
+- **`media_attempts[].lg_video`** is optional. LG can report software input, decode, draw and drop counts per attempt, queue pressure, first and last picture dimensions, render cost in microseconds, and local timings in milliseconds. These include the first draw, the first overload, the longest gap between draws and the gap from preview to native playback. Delay measures time on the receiver only. A switch to keyframes starts a new attempt with its own counts. Missing fields are unknown. No camera identifier, URL, picture or per-frame history is included.
+- **`media_attempts[].keyframes_seq`** is optional. When an LG software player switches to keyframes under load, the full-motion attempt can point to the `seq` of its keyframe attempt in the same receiver session. The optional `recovery_seq` links a keyframe attempt back to software video if the receiver tries to restore motion. Follow a link only when both attempts are present. Other cameras can start between the two attempts, so sequence order alone cannot establish a match.
 
 ### `POST /v1/diagnostics/probe`
 

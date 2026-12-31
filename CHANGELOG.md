@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.15.5
+
+<!-- release:v0.15.5 -->
+### LG webOS camera tests, smoother WebRTC previews, and Home Assistant fixes
+
+**Cameras on LG webOS (`0.5.5` and Home Assistant `0.15.5`)**
+
+- **Find a playback mode for each camera.** In Home Assistant, open **Configure → Test a camera → LG camera test** for your TV. [Compare Automatic, Protect and Quality](https://github.com/iwinties/herald/blob/v0.15.5/docs/HOME_ASSISTANT.md#test-a-camera-on-one-tv) for 30 or 60 seconds each. Tell Herald where the picture appeared, whether your programme kept playing and how smooth the video looked. Save the recommended setting for that camera and TV, or copy the automation YAML.
+- **Keep the preview moving while the camera starts.** Some cameras start at low resolution and can appear outside the card ([#26](https://github.com/iwinties/herald/issues/26)). On supported LG TVs, Automatic and Quality can now show a muted H.264 WebRTC or WHEP preview in the card until LG’s player shows the larger picture. Switching to LG’s player can interrupt your programme. [Protect current playback](https://github.com/iwinties/herald/blob/v0.15.5/docs/CAMERAS.md#keep-the-programme-playing-on-lg) avoids that switch.
+- **See when a camera slows down.** Cards show when video is starting, when the TV switches to keyframes and how old the last picture is. Camera tests count pictures correctly across that switch. Dismissing a camera now releases its startup timing data.
+
+**Home Assistant (`0.15.5`)**
+
+- **Google Nest WebRTC cameras.** Camera tests and automatic backups now skip image sources that would only show Nest’s placeholder. Nest RTSP cameras can still use real snapshots.
+- **Android TV and Fire TV updates.** Herald now creates and removes the temporary folder for ADB updates in the background so those operations don’t block Home Assistant.
+
+**Updating** · Update the TV app and Home Assistant integration to `0.15.5` in any order, then restart Home Assistant; LG webOS updates to `0.5.5` (Samsung `0.6.7`, Samsung installer `0.1.8` and LG installer `0.1.11` are unchanged). Eligible TVs with [daily auto-updates](https://github.com/iwinties/herald/blob/v0.15.5/docs/SETUP.md#automatic-tv-updates) (**Keep Herald updated daily, including prereleases** is on by default for eligible TVs and may briefly interrupt Herald) pick up `0.15.5` / LG `0.5.5` automatically; Google Play updates on its own schedule.
+<!-- /release -->
+
 ## 0.15.4
 
 <!-- release:v0.15.4 -->

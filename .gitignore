@@ -6,6 +6,7 @@ out/
 *.keystore
 .env
 .env.*
-.agents/
+.agents/*
+!.agents/skills/
 .claude/
 .codex/

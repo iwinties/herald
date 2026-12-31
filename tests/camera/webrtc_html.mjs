@@ -741,8 +741,8 @@ function makeHarness({ fetchImpl, wall = false, videoOpts = {}, pcOpts = {} } = 
   const H264 = { mimeType: 'video/H264', sdpFmtpLine: 'packetization-mode=1' };
   const VP8 = { mimeType: 'video/VP8' };
 
-  function softHarness({ codecs = [VP8, H264, { mimeType: 'video/rtx' }], encoded = true, wall = false } = {}) {
-    const h = makeHarness({ wall });
+  function softHarness({ codecs = [VP8, H264, { mimeType: 'video/rtx' }], encoded = true, wall = false, videoOpts } = {}) {
+    const h = makeHarness({ wall, videoOpts });
     h.preferences = [];
     h.offered = [];
     h.body = [];
@@ -818,6 +818,89 @@ function makeHarness({ fetchImpl, wall = false, videoOpts = {}, pcOpts = {} } = 
   assert.equal(plain.body.length, 0);
   plain.sandbox.stop();
 
+  // The host controls which frames reach the video, with one unmodified audio pipe.
+  const mixed = softHarness();
+  const forwarded = [], presented = [];
+  let first, timeout, draws = 0;
+  mixed.sandbox.TransformStream = class { constructor({ transform }) { this.transform = transform; } };
+  function preview(video, receiver, ready, expired) {
+    first = ready;
+    timeout = expired;
+    return {
+      forward: (frame) => frame.large,
+      drawn: () => draws,
+      close: () => presented.push(draws),
+    };
+  }
+  await mixed.start({ preview });
+  assert.equal(mixed.pcs[0].cfg.encodedInsertableStreams, true);
+  assert.deepEqual(mixed.preferences, []);
+  let send;
+  function incoming(kind, target = mixed) {
+    const event = target.track(kind);
+    event.receiver.createEncodedStreams = () => ({
+      readable: {
+        pipeThrough(stream) {
+          send = (frame) => stream.transform(frame, { enqueue: (f) => forwarded.push(f) });
+          return this;
+        },
+        pipeTo: async (dest) => { forwarded.push(dest); },
+      },
+      writable: kind,
+    });
+    target.pcs[0].ontrack(event);
+  }
+  incoming('audio');
+  incoming('video');
+  send({ large: false });
+  assert.deepEqual(forwarded, ['audio', 'video']);
+  mixed.singleVideo.videoWidth = mixed.singleVideo.videoHeight = 0;
+  draws = 1;
+  first({ width: 384, height: 512 });
+  const large = { large: true };
+  send(large);
+  assert.equal(forwarded[2], large);
+  draws = 20;
+  mixed.singleVideo.videoWidth = 960;
+  mixed.singleVideo.videoHeight = 1280;
+  mixed.singleVideo._frames = 17;
+  await mixed.advance(1000);
+  assert.deepEqual(mixed.named('frames').at(-1), [20]);
+  assert.deepEqual(presented, []);
+  mixed.singleVideo.emitFrame();
+  await mixed.advance(1000);
+  assert.deepEqual(presented, [20]);
+  assert.deepEqual(mixed.named('size'), [[384, 512], [960, 1280]]);
+  assert.deepEqual(mixed.named('frames').at(-1), [21]);
+  assert.equal(mixed.named('firstFrame').length, 1);
+  mixed.sandbox.stop();
+  send(large);
+  timeout();
+  assert.equal(forwarded.length, 3);
+  assert.deepEqual(mixed.named('failed'), []);
+
+  // Dismiss between forwarding the first large key and native presentation.
+  presented.length = 0;
+  const stopping = softHarness();
+  stopping.sandbox.TransformStream = mixed.sandbox.TransformStream;
+  await stopping.start({ preview });
+  incoming('video', stopping);
+  draws = 1;
+  first({ width: 384, height: 512 });
+  send(large);
+  stopping.sandbox.stop();
+  assert.deepEqual(presented, [1]);
+  const count = forwarded.length;
+  send(large);
+  timeout();
+  assert.equal(forwarded.length, count);
+  assert.deepEqual(stopping.named('failed'), []);
+
+  const unsupported = softHarness({ encoded: false });
+  await unsupported.start({ preview });
+  assert.equal(unsupported.pcs[0].cfg.encodedInsertableStreams, undefined);
+  unsupported.sandbox.stop();
+
   const h = softHarness();
   let plays = 0;
   h.singleVideo.play = () => { plays += 1; return Promise.resolve(); };
@@ -854,8 +937,17 @@ function makeHarness({ fetchImpl, wall = false, videoOpts = {}, pcOpts = {} } = 
   player.opts.onOverload();
   assert.deepEqual(player.modes, [undefined, 'keyframes']);
   assert.deepEqual(h.named('softMode'), [['keyframes']]);
+  player.drawn = 54;
+  player.opts.onMotion('limited');
+  player.opts.onMotion('limited');
+  player.opts.onMotion('reduced');
+  player.opts.onMotion('full');
+  assert.deepEqual(h.named('frames'), [[26], [51], [54]]);
+  assert.deepEqual(h.named('softMode'), [['keyframes'], ['limited'], ['reduced'], ['full']]);
 
   h.sandbox.stop();
+  player.opts.onMotion('limited');
+  assert.equal(h.named('softMode').length, 4);
   assert.equal(h.cancelled, 1);
   assert.equal(player.closed, true);
   assert.equal(h.body.length, 0);
@@ -993,5 +1085,127 @@ function makeHarness({ fetchImpl, wall = false, videoOpts = {}, pcOpts = {} } = 
     ]);
     whepPlain.sandbox.stop();
     console.log('PASS webrtc.html data-channel transceiver ordering (normal, software, wall) and non-data-channel parity');
+  }
+
+  // An idle hidden video must never claim the canvas's rendered-frame counter.
+  {
+    const h = softHarness({ videoOpts: { withRvfc: false } });
+    await h.sandbox.start('webrtc', '', [], '', true, true, '', { probeFrames: true, soft: true });
+    await h.advance(2000);
+    const samples = h.named('perfSample').map(([raw]) => JSON.parse(raw));
+    assert.ok(samples.length >= 2);
+    assert.ok(samples.every((s) => s.shown === null));
+    h.sandbox.stop();
+  }
+
+  // Test 11: Software overload boundary flushes unseen full draws before softMode, guards repeated/stale/post-stop callbacks,
+  // preserves disconnect grace across mode switches, and works for both WebRTC and WHEP.
+  {
+    for (const kind of ['webrtc', 'whep']) {
+      const h = softHarness();
+      const url = kind === 'whep' ? 'http://192.0.2.5:1984/api/webrtc?src=front' : '';
+      await h.sandbox.start(kind, url, [], '', true, false, '', { probeFrames: true, soft: true });
+      await h.flushMicrotasks();
+      h.pcs[0].ontrack(h.track('video'));
+      const [player] = h.players;
+
+      player.drawn = 1;
+      player.opts.onFirstFrame({ width: 1280, height: 720 });
+      player.drawn = 120;
+      await h.advance(1000);
+      assert.deepEqual(h.named('frames'), [[120]]);
+
+      // 30 unseen full draws happen between timer ticks, then overload fires.
+      player.drawn = 150;
+      player.opts.onOverload();
+      // Duplicate overload notification is ignored (no double flush, no second setMode/softMode).
+      player.opts.onOverload();
+
+      const ordered = h.events.filter((e) => e.name === 'frames' || e.name === 'softMode').map((e) => [e.name, ...e.args]);
+      assert.deepEqual(ordered, [
+        ['frames', 120],
+        ['frames', 150],
+        ['softMode', 'keyframes'],
+      ], `${kind}: unseen final full draws flush synchronously before softMode`);
+      assert.deepEqual(player.modes, [undefined, 'keyframes']);
+
+      // Disconnect grace stays alive when draws advance across overload.
+      h.pcs[0].connectionState = 'disconnected';
+      h.pcs[0].onconnectionstatechange();
+
+      // Next tick with no new draw reports 150; then two keyframe draws report 151 and 152.
+      await h.advance(1000);
+      player.drawn = 151;
+      await h.advance(1000);
+      player.drawn = 152;
+      await h.advance(1000);
+      assert.deepEqual(h.named('frames'), [[120], [150], [150], [151], [152]]);
+      await h.advance(8000);
+      assert.deepEqual(h.named('failed'), [], `${kind}: advancing draws across overload keep disconnect grace alive`);
+
+      // Stopping while a timer is pending clears timers and rejects late player callbacks.
+      player.drawn = 155;
+      h.sandbox.stop();
+      assert.equal(h.timers.size, 0, `${kind}: stop clears all software timers`);
+      const countAfterStop = h.events.length;
+      player.opts.onOverload();
+      player.opts.onFirstFrame({ width: 640, height: 360 });
+      player.opts.onFail('decode');
+      await h.advance(5000);
+      assert.equal(h.events.length, countAfterStop, `${kind}: late callbacks and timers after stop emit nothing`);
+    }
+
+    // Failure after unseen draws flushes final draws once before failed, then stops reporting.
+    const hf = softHarness();
+    await hf.start({ soft: true });
+    hf.pcs[0].ontrack(hf.track('video'));
+    const [failPlayer] = hf.players;
+    failPlayer.drawn = 1;
+    failPlayer.opts.onFirstFrame({ width: 1280, height: 720 });
+    failPlayer.drawn = 40;
+    await hf.advance(1000);
+    failPlayer.drawn = 55;
+    failPlayer.opts.onFail('decode');
+    failPlayer.drawn = 60;
+    failPlayer.opts.onOverload();
+    await hf.advance(3000);
+    const failSeq = hf.events.filter((e) => e.name === 'frames' || e.name === 'failed' || e.name === 'softMode').map((e) => [e.name, ...e.args]);
+    assert.deepEqual(failSeq, [
+      ['frames', 40],
+      ['frames', 55],
+      ['failed', 'soft_decode'],
+    ]);
+    hf.sandbox.stop();
+
+    // Reset / new generation: restarting the slot ignores late callbacks from the prior player.
+    const hr = softHarness();
+    await hr.start({ soft: true });
+    hr.pcs[0].ontrack(hr.track('video'));
+    const oldPlayer = hr.players[0];
+    oldPlayer.drawn = 1;
+    oldPlayer.opts.onFirstFrame({ width: 1280, height: 720 });
+    oldPlayer.drawn = 80;
+    await hr.advance(1000);
+
+    await hr.start({ soft: true });
+    hr.pcs[1].ontrack(hr.track('video'));
+    const newPlayer = hr.players[1];
+    assert.equal(oldPlayer.closed, true);
+
+    // Late callbacks from oldPlayer must not affect newPlayer or emit events.
+    oldPlayer.drawn = 99;
+    oldPlayer.opts.onOverload();
+    oldPlayer.opts.onFail('decode');
+    assert.deepEqual(hr.named('softMode'), []);
+    assert.deepEqual(hr.named('failed'), []);
+
+    newPlayer.drawn = 1;
+    newPlayer.opts.onFirstFrame({ width: 1280, height: 720 });
+    newPlayer.drawn = 12;
+    newPlayer.opts.onOverload();
+    assert.deepEqual(hr.named('frames'), [[80], [12]]);
+    assert.deepEqual(hr.named('softMode'), [['keyframes']]);
+    hr.sandbox.stop();
+    console.log('PASS webrtc.html software overload boundary flush, duplicate/stale/post-stop guards, and WHEP parity');
   }
 }

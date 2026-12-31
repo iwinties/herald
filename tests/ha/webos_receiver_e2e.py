@@ -105,6 +105,151 @@ async def _check_push_playback(box, ready, peer):
     return token
 
 
+async def _check_webrtc_push_replacement(box, ready):
+    """Replace one alert during its JPEG backup, then again during live WebRTC."""
+    from io import BytesIO
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+
+    from PIL import Image
+
+    from custom_components.herald import push_stream, webrtc
+
+    request = box.client.request
+    card_id = "e2e_rtc_fb_push"
+    sdp = "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n"
+    opened, closed = [], []
+
+    class Camera:
+        entity_id = "camera.synthetic"
+        webrtc_provider = None
+        supported_features = 0
+
+        def async_get_webrtc_client_configuration(self):
+            return SimpleNamespace(data_channel=None, to_frontend_dict=lambda: {"configuration": {"iceServers": []}})
+
+        async def async_handle_async_webrtc_offer(self, offer_sdp, session_id, send_message):
+            assert "m=video" in offer_sdp
+            opened.append(session_id)
+            send_message(SimpleNamespace(as_dict=lambda: {"type": "answer", "answer": sdp}))
+
+        def close_webrtc_session(self, session_id):
+            closed.append(session_id)
+
+    async def receive(kind, **fields):
+        while True:
+            msg = await ws.receive_json()
+            if msg.get("type") == kind and all(msg.get(k) == v for k, v in fields.items()):
+                return msg
+
+    async def show(n, previous=None):
+        video = webrtc.bind(box, {"webrtc": {"camera": Camera.entity_id},
+                                  "fallback": {"push": {"camera": Camera.entity_id}}})
+        video = push_stream.bind(box, video)
+        doc = {"id": card_id, "title": f"Porch {n}", "category": "camera", "video": video,
+               "style": {"duration": 25}}
+        assert (await request("POST", "cards", doc))["state"] == "showing"
+        webrtc.sent(box, doc, "accepted")
+        push_stream.sent(box, doc, "accepted")
+        await webrtc.reconcile(box)
+        await push_stream.reconcile(box)
+        rtc, push = video["webrtc"]["token"], video["fallback"]["push"]["token"]
+        assert (await request("GET", "webrtc"))["tokens"] == {rtc: None}
+        assert (await request("GET", "streams"))["tokens"] == {push: None}
+        # The UI receives client-scoped keys. Only the HA API uses the bare tokens.
+        while True:
+            state = (await receive("state"))["state"]
+            for card in state["cards"]:
+                if card["id"] == card_id and card["title"] == doc["title"]:
+                    media = card["video"]
+                    if previous:
+                        assert card["render_order"] > previous.order
+                    return SimpleNamespace(
+                        rtc=rtc, push=push, ui_rtc=media["webrtc"]["token"],
+                        ui_push=media["fallback"]["push"]["token"], epoch=state["state_epoch"],
+                        order=card["render_order"], session=f"e2e_rtc_{n}",
+                    )
+
+    async def offer(card):
+        await ws.send_json({"type": "webrtc_offer", "card_id": card_id, "token": card.ui_rtc,
+                            "sdp": sdp, "muted": True, "session_id": card.session})
+
+    async def connect(card):
+        await offer(card)
+        answer = await receive("webrtc_cmd", token=card.ui_rtc, session_id=card.session)
+        assert answer["cmd"] == "answer" and answer["attempt"] > 0
+        assert (await request("GET", "webrtc"))["tokens"] == {card.rtc: answer["attempt"]}
+        assert len(opened) == len(closed) + 1
+        return answer["attempt"]
+
+    async def open_backup(card, token):
+        await ws.send_json({"type": "push_open", "card_id": card_id, "token": token, "role": "fallback",
+                            "req_id": card.session, "epoch": card.epoch, "render_order": card.order})
+
+    async def backup(card, color):
+        data = BytesIO()
+        Image.new("RGB", (16, 16), color).save(data, format="JPEG")
+        snapshot.return_value = SimpleNamespace(content=data.getvalue())
+        await open_backup(card, card.ui_push)
+        opened_push = await receive("push_opened", req_id=card.session)
+        sid = opened_push["session_id"]
+        frame = await receive("push_frame", session_id=sid)
+        async with box.client.session.get(
+            f"http://127.0.0.1:{ready['ipc_port']}/ui/push/{sid}",
+            params={"token": ready["ipc_token"], "seq": frame["seq"]},
+        ) as response:
+            assert response.status == 200 and response.content_type == "image/jpeg"
+            assert await response.read() == data.getvalue()
+        assert (await request("GET", "streams"))["tokens"][card.push] > 0
+        return sid
+
+    async def retired(card, after, *, had_backup=False):
+        await fake_herald.until(lambda: card.rtc not in box.webrtc and card.push not in box.push_streams
+                                and not box.push_stream_tasks and not box.webrtc_tasks and opened == closed)
+        events = (await request("GET", "events", after=after, wait=1))["events"]
+        for kind, token in (("video.retired", card.rtc), ("stream.retired", card.push)):
+            assert sum(e["type"] == kind and token in e.get("tokens", []) for e in events) == 1
+        if had_backup:
+            assert sum(e["type"] == "stream.closed" and e.get("token") == card.push for e in events) == 1
+
+    async def sequence():
+        return int((await request("GET", "status"))["event_seq"])
+
+    snapshot = AsyncMock()
+    url = f"ws://127.0.0.1:{ready['ipc_port']}/ui/ws"
+    with (
+        patch("custom_components.herald.webrtc.get_camera_from_entity_id", return_value=Camera()),
+        patch("homeassistant.components.camera.async_get_stream_source", AsyncMock(return_value=None)),
+        patch("homeassistant.components.camera.async_get_image", snapshot),
+    ):
+        async with asyncio.timeout(20), box.client.session.ws_connect(url, params={"token": ready["ipc_token"]}) as ws:
+            first = await show(1)
+            attempt = await connect(first)
+            await ws.send_json({"type": "webrtc_state", "card_id": card_id, "token": first.ui_rtc,
+                                "session_id": first.session, "attempt": attempt, "state": "failed"})
+            await fake_herald.until(lambda: closed == opened and box.webrtc[first.rtc]["session"] is None)
+            old_session = await backup(first, "navy")
+
+            before = await sequence()
+            second = await show(2, first)
+            await retired(first, before, had_backup=True)
+            await connect(second)
+            before = await sequence()
+            third = await show(3, second)
+            await retired(second, before)
+
+            # Late callbacks cannot reopen a retired camera, even with the current card ID.
+            await offer(second)
+            await open_backup(third, second.ui_push)
+            assert (await receive("push_error", req_id=third.session))["error"] == "stale"
+            assert await backup(third, "teal") != old_session
+            before = await sequence()
+            await request("DELETE", f"cards/{card_id}")
+            await retired(third, before, had_backup=True)
+            assert len(opened) == 2 and opened == closed
+            assert not (await request("GET", "webrtc"))["tokens"]
+            assert not (await request("GET", "streams"))["tokens"]
+
 
 async def _run_e2e(ready_path):
     ready = json.loads(Path(ready_path).read_text(encoding="utf-8"))
@@ -119,7 +264,7 @@ async def _run_e2e(ready_path):
             from homeassistant.helpers import entity_registry as er
             from homeassistant.helpers import issue_registry as ir
 
-            from custom_components.herald import diagnostics, push_stream
+            from custom_components.herald import diagnostics
             from custom_components.herald.client import ApiError, HeraldClient
             from custom_components.herald.const import DOMAIN
             from custom_components.herald.coordinator import (
@@ -243,27 +388,9 @@ async def _run_e2e(ready_path):
             assert any(e.get("type") == "stream.retired" and push_tok in (e.get("tokens") or []) for e in owner_push_evs), owner_push_evs
             assert not any(e.get("type") in ("stream.opened", "stream.closed", "stream.retired") for e in peer_push_evs), peer_push_evs
 
-            # Verify video.webrtc + video.fallback.push + real HA push_stream.reconcile over HTTPS.
-            fb_before_seq = int((await box.client.request("GET", "status"))["event_seq"])
-            bound_video = push_stream.bind(
-                box,
-                {"webrtc": {"token": "WebOsE2eFbWebRtcTok00001"}, "fallback": {"push": {"camera": "camera.porch"}}},
-            )
-            fb_push_tok = bound_video["fallback"]["push"]["token"]
-            fb_card = await box.client.request(
-                "POST",
-                "cards",
-                {"id": "e2e_rtc_fb_push", "title": "Porch Fallback", "category": "camera", "video": bound_video},
-            )
-            assert fb_card.get("state") == "showing", fb_card
-            push_stream.sent(box, {"video": bound_video}, "accepted")
-            await push_stream.reconcile(box)
-            assert fb_push_tok in (await box.client.request("GET", "streams")).get("tokens", {})
-            await box.client.request("DELETE", "cards/e2e_rtc_fb_push")
-            fb_evs = (await box.client.request("GET", "events", after=fb_before_seq, wait=1)).get("events", [])
-            assert any(e.get("type") == "video.retired" and "WebOsE2eFbWebRtcTok00001" in (e.get("tokens") or []) for e in fb_evs), fb_evs
-            assert any(e.get("type") == "stream.retired" and fb_push_tok in (e.get("tokens") or []) for e in fb_evs), fb_evs
-            await fake_herald.until(lambda: fb_push_tok not in box.push_streams)
+            # Verify video.webrtc + video.fallback.push same-ID replacement, retirement and closure
+            # with real HA webrtc/push_stream handlers against the live Node receiver (no real camera).
+            await _check_webrtc_push_replacement(box, ready)
 
             await peer_client.request("DELETE", "clients/self")
 

@@ -6,7 +6,7 @@ See who’s at the door without pausing your show. Send “Dinner’s ready” f
 
 [![Four Herald overlays on one TV (showing Herald Pro features): a package alert, a live porch camera, home energy readings and Quick Controls with a brightness slider.](docs/images/hero-showcase.webp)](docs/EXAMPLES.md)
 
-**[Unreleased](CHANGELOG.md#unreleased)** · [Ten new Pro Looks](docs/STYLES.md#illustrated-looks) pair illustrated cards with matching Quick Controls. Try a **Matcha** tea-leaf panel for your lights or a **Speedway** card for a garage alert.
+**[Unreleased](CHANGELOG.md#unreleased)** · On LG webOS, [compare camera playback modes](docs/HOME_ASSISTANT.md#test-a-camera-on-one-tv) in Home Assistant and save a setting for each camera on that TV.
 
 ## Get started
 
@@ -51,9 +51,9 @@ Try “Dinner’s ready” with **On my way** as a reply. Select it with the TV 
 
 [![Open Herald in Home Assistant Marketplace or HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=iwinties&repository=herald&category=integration) [![Add Herald to Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=herald)
 
-### What’s new in 0.15.4
+### What’s new in 0.15.5
 
-Google Nest WebRTC cameras now connect reliably across Android TV / Fire TV (`0.15.4`), Samsung (`0.6.7`), LG (`0.5.4`, including software video mode) and Home Assistant (`0.15.4`, `#25`); Samsung Tizen `0.6.7` hardens early startup on Tizen 5.0–8.x TVs and Samsung installer `0.1.8` adds privacy-safe launch and port `7979` diagnostics, alongside everything from 0.15.2: ten new built-in illustrated Pro Looks (`Postcard`, `Deep Sea`, `Nocturne`, `Monument`, `Matcha`, `Signal Box`, `Lilac Press`, `Speedway`, `Rosewater`, `Ink Wash`) with matching Quick Controls layouts across Android TV / Fire TV, Samsung, LG and Design Studio, clearer card contrast over video, Google TV replacement-remote detection (`#24`), LG installer `0.1.11`, and [Herald Anywhere](docs/ANYWHERE.md) with Companion `1.2.0`. [0.15.4 notes](CHANGELOG.md#0154)
+LG webOS (`0.5.5`) and Home Assistant (`0.15.5`) add guided per-camera LG playback testing (**Automatic**, **Protect** and **Quality**), muted in-card WebRTC/WHEP previews while LG’s player starts (`#26`), startup/keyframe slowdown indicators, Nest WebRTC placeholder skipping in camera tests and backups, and background ADB update staging, alongside `0.15.4` (Google Nest WebRTC offer ordering `#25`, Samsung Tizen `0.6.7` startup hardening, Samsung installer `0.1.8` diagnostics) and `0.15.2` (ten built-in illustrated Pro Looks with matching Quick Controls, clearer card contrast over video, Google TV replacement-remote detection `#24`, LG installer `0.1.11`, and [Herald Anywhere](docs/ANYWHERE.md) with Companion `1.2.0`). [0.15.5 notes](CHANGELOG.md#0155)
 
 Since 0.15.1, Android TV and Fire TV expose **Sound** (`None` / `Chime` / custom clip), **Sound volume** and **Video sound** right inside **Categories**, and the TvOverlay listener accepts `ha-tvoverlay_ui`'s empty `POST /notify {}` connection check and numeric-string chip expirations. [0.15.1 notes](CHANGELOG.md#0151)
 

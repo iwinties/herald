@@ -143,6 +143,8 @@ If the other TV is off, Herald turns it on where [Home Assistant can](HOME_ASSIS
 
 ## Keep the programme playing on LG
 
+If **Reduced motion · Keyframes** appears, the TV is showing the camera’s periodic full pictures to keep up. A picture age tells you how long it has been since the last draw. Try a lower-resolution H.264 source, then use the [30- or 60-second playback check](HOME_ASSISTANT.md#test-a-camera-on-one-tv) while watching your usual programme.
+
 LG’s own video player takes the TV’s main video output, so the programme behind a camera can turn black. On webOS 23 and later, where the TV passes Herald’s decode check, Herald decodes H.264 from `rtsp://` cameras and WebRTC itself, and the programme keeps that output. For other video it can ask LG’s player for the TV’s second output, on TVs that honor the request. Both ways are silent, and results depend on the TV, its firmware, the camera stream and the app underneath. Choose an H.264 stream of 1920×1080 or less with a key frame every 1 to 2 seconds, and see [Camera playback on LG webOS](HOME_ASSISTANT.md#camera-playback-on-lg-webos) for the three modes.
 
 ## Frame a camera

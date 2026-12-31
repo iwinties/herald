@@ -519,6 +519,8 @@ DIAG_PROBE_CHECK_INTS = {
     "error_code": (-1000000, 1000000),
 }
 DIAG_ATTEMPT_INTS = {
+    "keyframes_seq": (1, 10000000),
+    "recovery_seq": (1, 10000000),
     "age_s": (0, 315360000),
     "first_frame_ms": (0, 600000),
     "duration_ms": (0, 86400000),
@@ -537,6 +539,47 @@ DIAG_ATTEMPT_INTS = {
     "decode_avg_ms": (0, 60000),
     "buffer_avg_ms": (0, 60000),
     "hls_segments": (0, 1000000),
+}
+DIAG_UINT31_MAX = 2147483647
+DIAG_LG_VIDEO_LEVELS = frozenset(("full", "reduced", "limited", "keys", "image", "none"))
+DIAG_LG_VIDEO_REASONS = frozenset(
+    (
+        "start",
+        "pressure",
+        "busy",
+        "resize",
+        "handoff",
+        "recovered",
+        "backup",
+        "timeout",
+        "unsupported",
+        "stopped",
+    )
+)
+DIAG_LG_VIDEO_INTS = {
+    "input": (0, DIAG_UINT31_MAX),
+    "decoded": (0, DIAG_UINT31_MAX),
+    "drawn": (0, DIAG_UINT31_MAX),
+    "input_drops": (0, DIAG_UINT31_MAX),
+    "replaced": (0, DIAG_UINT31_MAX),
+    "key_waits": (0, DIAG_UINT31_MAX),
+    "excursions": (0, DIAG_UINT31_MAX),
+    "stalls": (0, DIAG_UINT31_MAX),
+    "queue_peak": (0, DIAG_UINT31_MAX),
+    "render_us_avg": (0, DIAG_UINT31_MAX),
+    "render_us_max": (0, DIAG_UINT31_MAX),
+    "transitions": (0, DIAG_UINT31_MAX),
+    "first_width": (1, 16384),
+    "first_height": (1, 16384),
+    "last_width": (1, 16384),
+    "last_height": (1, 16384),
+    "first_draw_ms": (0, 86400000),
+    "first_busy_ms": (0, 86400000),
+    "max_gap_ms": (0, 86400000),
+    "reduced_ms": (0, 86400000),
+    "handoff_ms": (0, 86400000),
+    "delay_ms_avg": (0, 86400000),
+    "delay_ms_max": (0, 86400000),
 }
 _SAFE_FETCH_ERRORS = frozenset(
     SAFE_ERRORS
@@ -722,6 +765,24 @@ def _sanitize_platform(raw):
     return out
 
 
+def _sanitize_lg_video(raw):
+    if not isinstance(raw, Mapping):
+        return None
+    out = {}
+    for key in ("level", "previous_level"):
+        val = raw.get(key)
+        if isinstance(val, str) and val in DIAG_LG_VIDEO_LEVELS:
+            out[key] = val
+    reason = raw.get("reason")
+    if isinstance(reason, str) and reason in DIAG_LG_VIDEO_REASONS:
+        out["reason"] = reason
+    for key, (lo, hi) in DIAG_LG_VIDEO_INTS.items():
+        val = _int_in_range(raw.get(key), lo, hi)
+        if val is not None:
+            out[key] = val
+    return out or None
+
+
 def _sanitize_attempt(raw):
     if not isinstance(raw, Mapping):
         return None
@@ -798,6 +859,9 @@ def _sanitize_attempt(raw):
             if stage in stages:
                 out["first_frame_ms"] = stages[stage]
                 break
+    lg_video = _sanitize_lg_video(raw.get("lg_video"))
+    if lg_video is not None:
+        out["lg_video"] = lg_video
     return out
 
 
@@ -881,12 +945,13 @@ async def fetch_receiver_diagnostics(box, timeout=4.0):
         sanitized = receiver_diagnostics(raw)
         if sanitized is not None:
             stream_now = _box_stream(box)
-            if not getattr(box, "auth_failed", False) and (
-                start_stream is None or stream_now == start_stream
-            ):
-                box.last_receiver_diagnostics = sanitized
-                box.last_receiver_diagnostics_at = time.monotonic()
-                box.last_receiver_diagnostics_stream = stream_now
+            if getattr(box, "auth_failed", False):
+                return None, {"receiver_diagnostics_error": "unauthorized"}
+            if start_stream is not None and stream_now != start_stream:
+                return None, {"receiver_diagnostics_error": "request failed"}
+            box.last_receiver_diagnostics = sanitized
+            box.last_receiver_diagnostics_at = time.monotonic()
+            box.last_receiver_diagnostics_stream = stream_now
             return copy.deepcopy(sanitized), {"source": "live"}
         err = "request failed"
         transient = False

@@ -6,6 +6,30 @@
         "classic": "Klasično omrežno odpravljanje napak (vrata TCP 5555)",
         "wireless": "Brezžično odpravljanje napak (Android 11+, koda za seznanjanje in TLS)"
       }
+    },
+    "lg_camera_trial": {
+      "options": {
+        "quick": "Hitri preizkus ali primerjava poti",
+        "compare_modes": "Primerjaj načine predvajanja",
+        "auto": "Samodejno",
+        "protect": "Zaščiti trenutno predvajanje",
+        "quality": "Prednost kakovosti videa",
+        "start": "Začni preizkus",
+        "skip": "Preskoči ta način",
+        "stop": "Ustavi",
+        "unknown": "Ne vem",
+        "card": "Na kartici",
+        "origin": "Zgoraj levo ali drugje",
+        "empty": "Prazno ali brez slike",
+        "yes": "Da",
+        "no": "Ne",
+        "continue": "Nadaljuj",
+        "retry": "Poskusi znova",
+        "done": "Končano",
+        "again": "Preizkusi drugo kamero ali način",
+        "save": "Uporabi to nastavitev",
+        "copy": "Kopiraj avtomatizacijo"
+      }
     }
   },
   "entity": {
@@ -690,7 +714,11 @@
         "data": {
           "camera": "Kamera",
           "route": "Predvajanje za ta preskus",
-          "still": "Izbirna kamera za posnetke z nedavnim časovnim žigom"
+          "still": "Izbirna kamera za posnetke z nedavnim časovnim žigom",
+          "trial": "Preizkus kamere LG"
+        },
+        "data_description": {
+          "trial": "Daljši preizkusi samodejno izberejo pot. Zgornja izbira velja samo za hitre preizkuse."
         }
       },
       "camera_result": {
@@ -869,7 +897,8 @@
         "data": {
           "webos_playback": "Privzeto predvajanje kamere",
           "webos_adaptive_recovery": "Prilagodljiva obnovitev s slikami po ponavljajočih se napakah videa",
-          "reset_webos_history": "Počisti zgodovino obnovitev kamer"
+          "reset_webos_history": "Počisti zgodovino obnovitev kamer",
+          "forget_camera": "Pozabi nastavitev kamere"
         },
         "data_description": {
           "webos_playback": "Velja za opozorila LG webOS, razen če dejanje preglasi webos_playback.",
@@ -1584,6 +1613,31 @@
         },
         "data_description": {
           "usage_stats": "Izbirno. Kadar koli lahko izklopite in s tem takoj ustavite poročanje."
+        }
+      },
+      "camera_trial": {
+        "title": "Preveri predvajanje",
+        "description": "Preizkusite **{mode}** na **{tv}**. Opazujte sliko kamere in program v ozadju. Samodejni način in kakovost lahko prekineta program. Vsak preizkus potrdite posebej.",
+        "data": {
+          "seconds": "Sekunde po začetku videa",
+          "next_action": "Naslednji korak"
+        }
+      },
+      "camera_trial_result": {
+        "title": "Kaj ste videli?",
+        "description": "{result}",
+        "data": {
+          "placement": "Kje se je prikazala slika?",
+          "continued": "Ali se je program nadaljeval?",
+          "smooth": "Je bilo gibanje dovolj tekoče?",
+          "next_action": "Naslednji korak"
+        }
+      },
+      "camera_trial_summary": {
+        "title": "Rezultati predvajanja",
+        "description": "{results}\n\n{suggestion}",
+        "data": {
+          "next_action": "Naslednji korak"
         }
       }
     },

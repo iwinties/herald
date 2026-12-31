@@ -18,6 +18,7 @@ import base64
 from collections.abc import Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
+from functools import partial
 import hashlib
 import json
 import logging
@@ -1779,12 +1780,15 @@ async def async_install_release(
 
     report(5)
     async with AsyncExitStack() as resources:
-        tmp = resources.enter_context(tempfile.TemporaryDirectory(prefix="herald-adb-upd-"))
+        tmp = await hass.async_add_executor_job(
+            partial(tempfile.TemporaryDirectory, prefix="herald-adb-upd-")
+        )
+        resources.push_async_callback(hass.async_add_executor_job, tmp.cleanup)
         apk_path, verified_sha = await async_download_verified_apk(
             hass,
             version,
             edition,
-            Path(tmp),
+            Path(tmp.name),
             base_url=base_url,
             expected_cert_sha256=expected_cert_sha256,
             release_tag=release_tag,

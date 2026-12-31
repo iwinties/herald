@@ -543,6 +543,12 @@ _CAMERA_NEXT_OPTIONS = [
 _EDITOR_URL = "https://herald.tbrkr.co/editor.html"
 
 
+def _trial_select(options):
+    return selector.SelectSelector({
+        "options": list(options), "mode": "dropdown", "translation_key": "lg_camera_trial",
+    })
+
+
 class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.OptionsFlow):
     def _merge_options(self, updates=None, *, remove=()):
         """Merge only edited option keys into live entry.options at save time."""
@@ -584,6 +590,7 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
         return re.sub(r"([\\`*_<>\[\]])", r"\\\1", name)
 
     async def async_step_init(self, user_input=None):
+        self._clear_camera_trial()
         if self.config_entry.unique_id == SPEAKERS:
             menu = ["speakers", "voice", "pro"]
         else:
@@ -830,7 +837,14 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
             ),
         })
 
+    def _clear_camera_trial(self):
+        self._trial_rows = []
+        self._trial_modes = []
+        self._trial_warned = False
+        self._trial_box = self._trial_camera_id = self._trial_stream = None
+
     async def async_step_camera_test(self, user_input=None):
+        self._clear_camera_trial()
         box = getattr(self.config_entry, "runtime_data", None)
         routes = camera_test.available_routes(self.hass, box)
         is_webos = camera_test.is_webos_box(box)
@@ -845,6 +859,15 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
                 "route": route,
                 "still": still,
             }
+            trial = user_input.get("trial", "quick")
+            if is_webos and trial != "quick":
+                self._trial_modes = list(camera_test.PLAYBACK_MODES) if trial == "compare_modes" else [trial]
+                self._trial_seconds = 30
+                self._trial_box = box
+                self._trial_stream = webos_playback._box_stream(box)
+                record = er.async_get(self.hass).async_get(user_input["camera"])
+                self._trial_camera_id = record.id if record else None
+                return await self.async_step_camera_trial()
             self._camera_check_run_id = run_id
             if route == camera_test.COMPARE_ROUTE and is_webos:
                 self._camera_check_kind = "compare"
@@ -867,7 +890,7 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
             self._camera_check = self.hass.async_create_task(coro)
             return await self.async_step_camera_wait()
         self._cancel_camera_check()
-        schema = vol.Schema({
+        fields = {
             vol.Required("camera"): selector.EntitySelector({"domain": "camera"}),
             vol.Optional("route", default="auto"): selector.SelectSelector({
                 "options": [{"label": label, "value": value}
@@ -875,7 +898,12 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
                 "mode": "dropdown",
             }),
             vol.Optional("still"): selector.EntitySelector({"domain": "camera"}),
-        })
+        }
+        if is_webos:
+            fields[vol.Optional("trial", default="quick")] = _trial_select(
+                ["quick", "compare_modes", *camera_test.PLAYBACK_MODES]
+            )
+        schema = vol.Schema(fields)
         last = getattr(self, "_camera_last_input", None)
         if isinstance(last, dict) and isinstance(last.get("camera"), str):
             suggested = {
@@ -918,7 +946,145 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
         self._camera_result_run_id = run_id
         if self._camera_result is not None and getattr(self, "_camera_check_kind", None) == "compare":
             return self.async_show_progress_done(next_step_id="camera_compare_result")
+        if getattr(self, "_camera_check_kind", None) == "playback":
+            return self.async_show_progress_done(next_step_id="camera_trial_result")
         return self.async_show_progress_done(next_step_id="camera_result")
+
+    def _trial_current(self):
+        box = camera_test._active_box(self.hass, self.config_entry)
+        if not box or box is not self._trial_box or webos_playback._box_stream(box) != self._trial_stream:
+            return False
+        entity = self._camera_last_input["camera"]
+        record = er.async_get(self.hass).async_get(entity)
+        return (record.id if record else None) == self._trial_camera_id
+
+    async def async_step_camera_trial(self, user_input=None):
+        if not self._trial_current():
+            return await self.async_step_camera_unavailable()
+        if not self._trial_modes:
+            return await self.async_step_camera_trial_summary()
+        mode = self._trial_modes[0]
+        if user_input is not None:
+            action = user_input["next_action"]
+            if action == "stop":
+                return await self.async_step_init()
+            if action == "skip":
+                self._trial_modes.pop(0)
+                return await self.async_step_camera_trial()
+            self._trial_seconds = int(user_input["seconds"])
+            self._cancel_camera_check()
+            self._camera_run_seq += 1
+            self._camera_check_run_id = self._camera_run_seq
+            self._camera_check_kind = "playback"
+            self._camera_check = self.hass.async_create_task(camera_test.run_playback_trial(
+                self.hass, self.config_entry, self._camera_last_input["camera"], self.context.get("user_id"),
+                mode, self._trial_seconds, self._camera_last_input["still"],
+            ))
+            return await self.async_step_camera_wait()
+        return self.async_show_form(
+            step_id="camera_trial",
+            description_placeholders={"tv": self._menu_name(), "mode": camera_test.PLAYBACK_MODES[mode]},
+            data_schema=vol.Schema({
+                vol.Required("seconds", default=str(self._trial_seconds)): selector.SelectSelector(
+                    {"options": ["30", "60"], "mode": "dropdown"}
+                ),
+                vol.Required("next_action", default="start"): _trial_select(["start", "skip", "stop"]),
+            }),
+        )
+
+    async def async_step_camera_trial_result(self, user_input=None):
+        row = self._current_camera_result()
+        if not row or not self._trial_current():
+            return await self.async_step_camera_unavailable()
+        if user_input is not None:
+            action = user_input["next_action"]
+            self._cancel_camera_check()
+            if action == "stop":
+                return await self.async_step_init()
+            if action != "retry":
+                row.update({k: user_input[k] for k in ("placement", "continued", "smooth")})
+                self._trial_rows.append(row)
+                self._trial_modes.pop(0)
+                if camera_test.trial_recommendation([row]):
+                    self._trial_box.last_camera_test = camera_test.trial_summary(row)
+            return await self.async_step_camera_trial()
+        return self.async_show_form(
+            step_id="camera_trial_result",
+            description_placeholders={"result": camera_test.trial_summary(row)},
+            data_schema=vol.Schema({
+                vol.Required("placement", default="unknown"): _trial_select(["unknown", "card", "origin", "empty"]),
+                vol.Required("continued", default="unknown"): _trial_select(["unknown", "yes", "no"]),
+                vol.Required("smooth", default="unknown"): _trial_select(["unknown", "yes", "no"]),
+                vol.Required("next_action", default="continue"): _trial_select(["continue", "retry", "stop"]),
+            }),
+        )
+
+    async def async_step_camera_trial_summary(self, user_input=None):
+        if not self._trial_current() or not self._trial_rows:
+            return await self.async_step_camera_test()
+        camera = self._camera_last_input["camera"]
+        if user_input is not None:
+            action = user_input["next_action"]
+            if action == "again":
+                return await self.async_step_camera_test()
+            if action == "done":
+                return await self.async_step_init()
+            try:
+                await camera_test.services.check_camera(self.hass, camera, self.context.get("user_id"))
+            except HomeAssistantError:
+                return await self.async_step_camera_unavailable()
+            if not self._trial_current() or not self.hass.states.get(camera):
+                return await self.async_step_camera_unavailable()
+
+        # Read the current camera choices and TV target after the permission check.
+        best = camera_test.trial_recommendation(self._trial_rows)
+        actions = ["done", "again"]
+        message = "No confirmed match. Check picture position, programme playback and motion, then try again."
+        choices = webos_playback.camera_choices(self.config_entry)
+        key = self._trial_camera_id
+        warn = False
+        if best:
+            mode = best["mode"]
+            message = (
+                f"**{camera_test.PLAYBACK_MODES[mode]}** kept the picture in the card "
+                "and the programme playing with acceptable motion."
+            )
+            if key and (key in choices or len(choices) < webos_playback.MAX_CAMERA_CHOICES):
+                actions.append("save")
+                if mode != "protect" and webos_playback.configured_mode(self.config_entry) == "protect":
+                    warn = True
+                    message += " Saving overrides Protect for this camera and may interrupt the programme."
+            elif not key:
+                message += " This camera has no permanent registry entry. Use an automation instead."
+            else:
+                message += " Clear a saved choice in Camera playback before saving another."
+            if self._trial_box.device_id:
+                actions.append("copy")
+        if user_input is not None:
+            if action not in actions:
+                return await self.async_step_camera_unavailable()
+            # If Protect became the default while this screen was open, show
+            # the warning and let the user confirm before overriding it.
+            if action == "save" and (not warn or self._trial_warned):
+                choices[key] = mode
+                data = self._merge_options({webos_playback.OPT_CAMERA_CHOICES: choices})
+                self._clear_camera_trial()
+                return self.async_create_entry(title="", data=data)
+            if action == "copy":
+                message += (
+                    "\n\n```yaml\naction: herald.show_card\ndata:\n"
+                    f"  device_id: [{json.dumps(self._trial_box.device_id)}]\n"
+                    f"  webos_playback: {mode}\n  video:\n    camera: {camera}\n    muted: true\n```"
+                )
+        self._trial_warned = warn
+        return self.async_show_form(
+            step_id="camera_trial_summary",
+            description_placeholders={
+                "results": "\n\n".join(camera_test.trial_summary(r) for r in self._trial_rows),
+                "suggestion": message,
+            },
+            data_schema=vol.Schema({vol.Required("next_action", default="done"): _trial_select(actions)}),
+        )
 
     def _current_camera_result(self):
         expected = getattr(self, "_camera_run_seq", None)
@@ -1648,6 +1814,7 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
         errors: dict[str, str] = {}
         cur_mode = webos_playback.configured_mode(self.config_entry)
         cur_adaptive = webos_playback.adaptive_enabled(self.config_entry)
+        choices = webos_playback.camera_choices(self.config_entry)
         history = webos_playback.ensure(box) if is_webos else None
         adaptive_count = history.active_count() if history is not None else 0
 
@@ -1657,20 +1824,20 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
             mode = str(user_input.get(webos_playback.OPT_PLAYBACK, cur_mode))
             if mode not in const.WEBOS_PLAYBACK_MODES:
                 errors[webos_playback.OPT_PLAYBACK] = "webos_only"
-            adaptive = bool(user_input.get(webos_playback.OPT_ADAPTIVE, False))
+            adaptive = bool(user_input.get(webos_playback.OPT_ADAPTIVE, cur_adaptive))
             reset_history = bool(user_input.get("reset_webos_history", False))
             if not errors:
                 if history is not None and (reset_history or not adaptive):
                     history.reset()
-                return self.async_create_entry(
-                    title="",
-                    data=self._merge_options(
-                        {
-                            webos_playback.OPT_PLAYBACK: mode,
-                            webos_playback.OPT_ADAPTIVE: adaptive,
-                        }
-                    ),
-                )
+                updates = {webos_playback.OPT_PLAYBACK: mode, webos_playback.OPT_ADAPTIVE: adaptive}
+                reset = user_input.get("forget_camera")
+                if reset:
+                    if reset == "all":
+                        choices.clear()
+                    else:
+                        choices.pop(reset, None)
+                    updates[webos_playback.OPT_CAMERA_CHOICES] = choices
+                return self.async_create_entry(title="", data=self._merge_options(updates))
 
         selected_mode = (
             str(user_input.get(webos_playback.OPT_PLAYBACK, cur_mode))
@@ -1711,6 +1878,18 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
                 vol.Optional("reset_webos_history", default=False): selector.BooleanSelector(),
             }
         )
+        if choices:
+            options = [{"value": "all", "label": "All cameras"}]
+            for record in er.async_get(self.hass).entities.values():
+                if record.id in choices:
+                    label = camera_test.PLAYBACK_MODES[choices.pop(record.id)]
+                    options.append({"value": record.id, "label": f"{record.entity_id} · {label}"})
+            for index, (key, mode) in enumerate(choices.items(), start=1):
+                label = camera_test.PLAYBACK_MODES[mode]
+                options.append({"value": key, "label": f"Removed camera {index} · {label}"})
+            schema = schema.extend({
+                vol.Optional("forget_camera"): selector.SelectSelector({"options": options, "mode": "dropdown"})
+            })
         return self.async_show_form(
             step_id="webos_playback",
             data_schema=schema,

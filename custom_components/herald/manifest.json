@@ -24,7 +24,7 @@
   "requirements": [
     "adb-shell[async]>=0.4.4"
   ],
-  "version": "0.15.4",
+  "version": "0.15.5",
   "zeroconf": [
     "_herald._tcp.local."
   ]

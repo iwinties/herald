@@ -6,6 +6,30 @@
         "classic": "Klassieke netwerkfoutopsporing (TCP-poort 5555)",
         "wireless": "Draadloze foutopsporing (Android 11+, koppelcode en TLS)"
       }
+    },
+    "lg_camera_trial": {
+      "options": {
+        "quick": "Snelle test of routes vergelijken",
+        "compare_modes": "Afspeelmodi vergelijken",
+        "auto": "Automatisch",
+        "protect": "Huidige weergave beschermen",
+        "quality": "Voorkeur voor videokwaliteit",
+        "start": "Test starten",
+        "skip": "Deze modus overslaan",
+        "stop": "Stoppen",
+        "unknown": "Onzeker",
+        "card": "In de kaart",
+        "origin": "Linksboven of ergens anders",
+        "empty": "Leeg of ontbrekend",
+        "yes": "Ja",
+        "no": "Nee",
+        "continue": "Doorgaan",
+        "retry": "Opnieuw proberen",
+        "done": "Klaar",
+        "again": "Andere camera of modus testen",
+        "save": "Deze instelling gebruiken",
+        "copy": "Automatisering kopiëren"
+      }
     }
   },
   "entity": {
@@ -690,7 +714,11 @@
         "data": {
           "camera": "Camera",
           "route": "Weergave voor deze test",
-          "still": "Optionele camera voor een momentopname met een recent tijdstempel"
+          "still": "Optionele camera voor een momentopname met een recent tijdstempel",
+          "trial": "LG-cameratest"
+        },
+        "data_description": {
+          "trial": "Langere tests kiezen automatisch een route. De route hierboven geldt alleen voor snelle tests."
         }
       },
       "camera_result": {
@@ -869,7 +897,8 @@
         "data": {
           "webos_playback": "Standaardweergave van camera’s",
           "webos_adaptive_recovery": "Automatisch overschakelen op foto’s bij herhaalde videofouten",
-          "reset_webos_history": "Herstelgeschiedenis van camera’s wissen"
+          "reset_webos_history": "Herstelgeschiedenis van camera’s wissen",
+          "forget_camera": "Camera-instelling vergeten"
         },
         "data_description": {
           "webos_playback": "Geldt voor meldingen op LG webOS, tenzij een actie webos_playback instelt.",
@@ -1584,6 +1613,31 @@
         },
         "data_description": {
           "usage_stats": "Optioneel. Zet dit op elk moment uit om het delen direct te stoppen."
+        }
+      },
+      "camera_trial": {
+        "title": "Afspelen controleren",
+        "description": "Probeer **{mode}** op **{tv}**. Let op het camerabeeld en het programma op de achtergrond. Automatisch en Kwaliteit kunnen het programma onderbreken. Bevestig elke test afzonderlijk.",
+        "data": {
+          "seconds": "Seconden na de start van de video",
+          "next_action": "Volgende stap"
+        }
+      },
+      "camera_trial_result": {
+        "title": "Wat zag je?",
+        "description": "{result}",
+        "data": {
+          "placement": "Waar verscheen het beeld?",
+          "continued": "Bleef het programma spelen?",
+          "smooth": "Was de beweging vloeiend genoeg?",
+          "next_action": "Volgende stap"
+        }
+      },
+      "camera_trial_summary": {
+        "title": "Afspeelresultaten",
+        "description": "{results}\n\n{suggestion}",
+        "data": {
+          "next_action": "Volgende stap"
         }
       }
     },

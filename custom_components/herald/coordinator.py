@@ -252,6 +252,7 @@ class Box(DataUpdateCoordinator):
         self.camera_cards = OrderedDict()
         self.camera_prepare = None
         self.last_camera_test = None
+        self.camera_trial = None
         self.probe_report = {}
         self.monitor_report = MonitorReport()
         self.audio_receipts = AudioReceipts()
@@ -321,7 +322,14 @@ class Box(DataUpdateCoordinator):
         self.last_receiver_diagnostics_at = None
         self.last_receiver_diagnostics_stream = None
 
+    async def async_cancel_camera_trial(self):
+        trial = self.camera_trial
+        if trial is not None:
+            trial.cancel()
+            await asyncio.gather(trial, return_exceptions=True)
+
     async def async_shutdown(self):
+        await self.async_cancel_camera_trial()
         self.clear_receiver_diagnostics()
         webos_playback.reset_box(self)
         await super().async_shutdown()
@@ -1098,6 +1106,8 @@ class Box(DataUpdateCoordinator):
                 batch = await self.request("GET", "events", after=cursor, wait=0 if recovering else 25)
                 self.health.events_at = time.monotonic()
                 if batch["stream"] != stream or batch["gap"] or batch["reset"]:
+                    if self.camera_trial is not None:
+                        self.camera_trial.cancel()
                     restarted = batch["stream"] != stream
                     if restarted or batch["reset"]:
                         self._last_card_seq = (None, 0)

@@ -6,6 +6,7 @@ import hashlib
 import json
 import struct
 import tempfile
+import threading
 import zipfile
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -1110,10 +1111,23 @@ async def exercise(hass, a, b, root):
                 async def close(self):
                     self.closed = True
 
+            loop_thread = threading.get_ident()
+
+            class StagingDirectory(tempfile.TemporaryDirectory):
+                def __init__(self, *args, **kwargs):
+                    super().__init__(*args, **kwargs)
+                    staging.append(("created", threading.get_ident()))
+
+                def cleanup(self):
+                    super().cleanup()
+                    assert not Path(self.name).exists()
+                    staging.append(("removed", threading.get_ident()))
+
             async def automatic_install(versions, edition="remote_shortcut", *, revoke=False, busy=(), wait=True):
                 commands.clear()
                 shows = iter(busy)
                 checks = iter(versions)
+                staging.clear()
 
                 async def fresh_info(method, path, *args, **kwargs):
                     assert (method, path) == ("GET", "info")
@@ -1126,7 +1140,9 @@ async def exercise(hass, a, b, root):
                     return FakeAdbDevice(host, port)
 
                 try:
-                    with patch.object(box, "request", side_effect=fresh_info):
+                    with patch.object(box, "request", side_effect=fresh_info), patch.object(
+                        adb_updater.tempfile, "TemporaryDirectory", StagingDirectory
+                    ):
                         return await adb_updater.async_install_release(
                             hass, box, "0.8.0", "remote_shortcut", 5555, key_path,
                             base_url=base_url, expected_cert_sha256=cert_a_sha,
@@ -1136,8 +1152,14 @@ async def exercise(hass, a, b, root):
                         )
                 finally:
                     assert box.adb_remote._suspended == 0
+                    if staging:
+                        assert [event for event, _ in staging] == ["created", "removed"], staging
+                        # good-test: cleanup used to call scandir on the HA loop.
+                        assert all(thread != loop_thread for _, thread in staging), staging
 
+            staging = []
             assert await automatic_install(["0.7.0"] * 3 + ["0.8.0"]) == good_sha
+            assert staging
             assert sum(cmd.startswith("pm install -r") for _, cmd in commands) == 1
             sent = [cmd for op, cmd in commands if op == "shell"]
             installed = next(i for i, cmd in enumerate(sent) if cmd.startswith("pm install"))

@@ -38,6 +38,7 @@ ROUTES = {
 }
 COMPARE_ROUTE = "compare"
 COMPARE_LABEL = "Compare supported routes"
+PLAYBACK_MODES = {"auto": "Automatic", "protect": "Protect current playback", "quality": "Prefer video quality"}
 _COMPARE_CANDIDATES = ("auto", "webrtc", "stream", "hls", "software", "push", "mjpeg", "snapshot")
 _DECODER_FREE_ROUTES = ("push", "mjpeg", "snapshot")
 _VIDEO_ROUTES = ("auto", "webrtc", "stream", "hls")
@@ -183,6 +184,10 @@ def _reason_text(code):
 def _safe_prepare_reason(exc):
     """Map preparation failures to static sanitized labels without leaking URLs or entity IDs."""
     text = str(exc)
+    if services.webrtc.PLACEHOLDER_REASON in text:
+        return "the camera supplies a placeholder and has no usable image backup"
+    if "Protect current playback" in text:
+        return "no compatible software video or image stream for Protect"
     if "internal URL" in text:
         return "Home Assistant internal URL not configured"
     if "does not support WebRTC" in text:
@@ -238,6 +243,7 @@ async def plan_routes(hass, box, camera_entity):
     has_entity, has_webrtc, has_hls, direct_reason = await _inspect_camera_capabilities(
         hass, box, camera_entity
     )
+    placeholder = services.webrtc.placeholder_only(hass, camera_entity)
     run_routes = []
     skipped = []
     for key in _COMPARE_CANDIDATES:
@@ -264,6 +270,8 @@ async def plan_routes(hass, box, camera_entity):
         elif key == "software":
             if not _supports_software_decoder(box, transports):
                 skip_reason = "not supported on this TV"
+        elif key in _DECODER_FREE_ROUTES and placeholder:
+            skip_reason = services.webrtc.PLACEHOLDER_REASON
         elif key == "push":
             if not _supports_push(box, transports):
                 skip_reason = "not advertised by this TV"
@@ -310,6 +318,44 @@ def _find_attempt(wire, seq):
         if isinstance(attempt, dict) and attempt.get("seq") == seq:
             return attempt
     return None
+
+
+def _motion_continuations(wire, first, window):
+    """Follow explicit switches between software and keyframes in one live snapshot."""
+    stages = []
+    # The sanitizer preserves attempt order across sequence wrap. A link must move forward.
+    order = {stage["seq"]: i for i, stage in enumerate(wire["media_attempts"])}
+    current = first
+    while current.get("outcome") == "fallback":
+        keys = current.get("engine") == "webcodecs_key"
+        link = "recovery_seq" if keys else "keyframes_seq"
+        following = _find_attempt(wire, current.get(link))
+        if (
+            not following or order[following["seq"]] <= order[current["seq"]]
+            or following.get("mode") != "card"
+            or following.get("engine") != ("webcodecs" if keys else "webcodecs_key")
+            or not first.get("transport") or following.get("transport") != first["transport"]
+            or current.get("failure_reason") != (None if keys else "busy")
+            or current.get("fallback_from") or following.get("fallback_from")
+            or following.get("age_s", 0) > window + 15
+            or not current.get("duration_ms") or not current.get("lg_video", {}).get("drawn")
+        ):
+            return []
+        stages.append(following)
+        current = following
+    if (current.get("outcome") not in _PLAYING_OUTCOMES or current.get("failure_reason")
+            or (current["outcome"] == "ended" and not current.get("duration_ms"))):
+        return []
+    return stages
+
+
+def _confirmed_software_stage(stage):
+    metrics = stage.get("lg_video", {})
+    if not metrics.get("drawn"):
+        return False
+    if stage.get("engine") == "webcodecs_key":
+        return metrics.get("level") == "keys" and metrics.get("reduced_ms", 0) > 0
+    return metrics.get("level") in ("full", "reduced", "limited")
 
 
 def _compatible_primary(check, attempt):
@@ -631,6 +677,12 @@ class Observation:
             if not isinstance(attempt, dict):
                 continue
             froze, freezes, stalls = _attempt_froze(attempt)
+            # A startup timeout can record a stall before any picture existed.
+            # Keep real freezes and all evidence from the backup itself.
+            if (not is_fb and self.recovered_on_backup and not freezes
+                    and attempt.get("outcome") in ("timeout", "failed_before_frame", "fallback")
+                    and "first_frame_ms" not in attempt):
+                froze = False
             if froze:
                 self.froze = True
                 if is_fb:
@@ -774,6 +826,8 @@ async def _run_one(
     wait_timeout=SINGLE_WAIT_TIMEOUT,
     update_last=True,
     catch_prepare_error=False,
+    trial_mode=None,
+    window=0,
 ):
     box = _active_box(hass, entry)
     if box is None:
@@ -787,12 +841,29 @@ async def _run_one(
     check = Observation()
     start_stream = _box_stream(box)
     may_be_active = False
+    ready = asyncio.Event()
+    playing_at = None
+    ended_at = None
+    first_seq = None
+    observed = 0
 
     @callback
     def receive(event):
+        nonlocal playing_at, ended_at, first_seq
         data = event.data
         if data.get("entry_id") == entry.entry_id and data.get("id") == card_id:
             check.record(data)
+            if not trial_mode or ended_at is not None:
+                return
+            if check.finished.is_set():
+                ended_at = monotonic()
+                ready.set()
+            elif (not ready.is_set() and data.get("type") == "card.media"
+                  and data.get("kind") == "video" and "stream_index" not in data
+                  and data.get("state") == "playing"):
+                playing_at = monotonic()
+                first_seq = data.get("diagnostic_seq")
+                ready.set()
 
     # The TV can report the first frame before the HTTP acknowledgement arrives.
     unsubscribe = hass.bus.async_listen("herald_event", receive)
@@ -806,7 +877,7 @@ async def _run_one(
                 source = {"camera": camera, "muted": True, "transport": route}
                 if route == "software":
                     source.update(transport="stream", decoder="software")
-                elif route == "auto" and services.webos_playback.decoder_policy_known(box):
+                elif not trial_mode and route == "auto" and services.webos_playback.decoder_policy_known(box):
                     source["decoder"] = "auto"
                 if still:
                     source["preview_camera"] = still
@@ -820,8 +891,10 @@ async def _run_one(
                 # player, Automatic with the decoder left to the TV. It goes through send_bound
                 # directly, so it never registers a training attempt.
                 if is_webos_box(box):
-                    draft["webos_playback"] = "quality"
-                card = await services.prepare_for_tv(hass, box, draft, check.preview)
+                    draft["webos_playback"] = trial_mode or "quality"
+                card = await services.prepare_for_tv(
+                    hass, box, draft, check.preview, playback_meta={"trial": True} if trial_mode else None
+                )
                 check.prepare_ms = round(1000 * (monotonic() - start))
         except (services.Failure, HomeAssistantError, TimeoutError) as exc:
             if isinstance(exc, services.Failure) and "TV unloaded" in str(exc):
@@ -850,6 +923,24 @@ async def _run_one(
         if reply.get("state") == "skipped":
             may_be_active = False
             check.record({"type": "card.skipped"})
+        elif trial_mode:
+            # Count only time after a playing event. A still, an HTTP acknowledgement
+            # or an end-of-card summary cannot establish a stable observation.
+            try:
+                async with asyncio.timeout(max(0, SINGLE_CARD_DURATION - (monotonic() - start))):
+                    await ready.wait()
+            except TimeoutError:
+                check.timed_out = True
+            if playing_at is not None and playing_at - start <= SINGLE_CARD_DURATION:
+                try:
+                    async with asyncio.timeout(max(0, window - (monotonic() - playing_at))):
+                        await check.finished.wait()
+                except TimeoutError:
+                    pass  # Reaching the selected observation window is the normal exit.
+                end = ended_at if ended_at is not None else monotonic()
+                observed = min(window, max(0, end - playing_at))
+            else:
+                check.timed_out = True
         else:
             # Observe the entire test so a later stall is distinguishable from no start.
             try:
@@ -864,11 +955,12 @@ async def _run_one(
             await _dismiss_card(hass, box, card_id)
 
     # Discard stale results if the TV entry unloaded or reloaded while the test ran.
-    if _active_box(hass, entry) is not box:
+    if _active_box(hass, entry) is not box or (trial_mode and _box_stream(box) != start_stream):
         return None
 
     primary = None
     fallback = None
+    continuations = []
     has_diag_seq = _valid_seq(check.diagnostic_seq) or _valid_seq(check.fallback_diagnostic_seq)
     if (
         (box.data or {}).get("diagnostics_v1") is True
@@ -884,12 +976,21 @@ async def _run_one(
                 and _box_stream(box) == start_stream
             ):
                 primary = _find_attempt(wire, check.diagnostic_seq)
-                if not _compatible_primary(check, primary):
+                # Switching to or from keyframes ends an attempt while the same card keeps playing.
+                if (
+                    trial_mode and check.played and not check.backup and primary
+                    and check.diagnostic_seq == first_seq and primary.get("outcome") == "fallback"
+                    and primary.get("engine") in ("webcodecs", "webcodecs_key")
+                ):
+                    continuations = _motion_continuations(wire, primary, window)
+                elif not _compatible_primary(check, primary):
                     primary = None
                 fallback = _find_attempt(wire, check.fallback_diagnostic_seq)
                 if not _compatible_fallback(check, fallback):
                     fallback = None
                 check.apply_diagnostics(primary, fallback)
+                for stage_attempt in continuations:
+                    check.apply_diagnostics(stage_attempt, None)
         except Exception:  # noqa: BLE001 - optional enrichment never breaks camera_test
             pass
 
@@ -963,7 +1064,7 @@ async def _run_one(
             + (" · backup attempted" if check.backup else "")
         )
 
-    return {
+    row = {
         "route": route,
         "label": ROUTES.get(route, "Unknown"),
         "transport": transport_kind,
@@ -991,6 +1092,134 @@ async def _run_one(
         "outcome": result["outcome"],
         "report": result,
     }
+    if trial_mode:
+        attempt = fallback if check.backup else primary
+        metrics = (attempt or {}).get("lg_video", {})
+        engine = (attempt or {}).get("engine")
+        final = continuations[-1] if continuations else attempt
+        duration_ms = (final or {}).get("duration_ms")
+        if continuations:
+            # Keep the original startup measurements. Each engine starts its own counters.
+            stages = [attempt, *continuations]
+            metrics = {
+                **metrics, "level": final.get("lg_video", {}).get("level"),
+                **{k: sum(s.get("lg_video", {}).get(k, 0) for s in stages) for k in ("drawn", "reduced_ms")},
+            }
+            if duration_ms is not None:
+                duration_ms += sum(s["duration_ms"] for s in stages[:-1])
+        busy = bool(attempt and (
+            attempt.get("failure_reason") == "busy" or engine == "webcodecs_key"
+            or metrics.get("level") == "keys" or "first_busy_ms" in metrics
+        ))
+        # The first playing event anchors this card. An active attempt has no
+        # terminal duration yet, so the observation window still has to elapse.
+        complete = bool(
+            observed >= window and attempt and attempt.get("mode") == "card"
+            and _valid_seq(first_seq) and attempt.get("seq") == first_seq
+            and final.get("outcome") in _PLAYING_OUTCOMES
+            and (duration_ms is None or duration_ms >= window * 1000)
+            and (not busy or (
+                (continuations or engine == "webcodecs_key")
+                and all(_confirmed_software_stage(s) for s in [attempt, *continuations])
+            ))
+            and ("age_s" not in attempt or attempt["age_s"] <= window + 15)
+            and (not check.backup or not check.diagnostic_seq or primary is not None)
+            and start_stream and _active_box(hass, entry) is box
+            and _box_stream(box) == start_stream and not check.incomplete and not check.skipped
+            and not (engine in ("webcodecs", "webcodecs_key") and metrics.get("drawn") == 0)
+        )
+        row.update(
+            mode=trial_mode, complete=complete, observed=int(observed), window=window,
+            engine=engine, metrics=metrics, busy=busy,
+            image=check.backup or transport_kind in _DECODER_FREE_ROUTES,
+        )
+    return row
+
+
+async def run_playback_trial(hass, entry, camera, user_id, mode, seconds, still=None):
+    """Exercise one real LG policy without training adaptive playback or saving settings."""
+    box = _active_box(hass, entry)
+    if not is_webos_box(box) or mode not in PLAYBACK_MODES or type(seconds) is not int or seconds not in (30, 60):
+        return None
+    failed = dict(mode=mode, complete=False, observed=0, window=seconds, status="unavailable")
+    if box.camera_trial is not None:
+        return dict(failed, outcome="A camera check is already running on this TV.")
+    box.camera_trial = asyncio.current_task()
+    try:
+        async with asyncio.timeout(seconds + 15):
+            result = await _run_one(
+                hass, entry, camera, user_id, still=still, duration=seconds + SINGLE_CARD_DURATION,
+                prepare_timeout=SINGLE_CARD_DURATION, update_last=False, catch_prepare_error=True,
+                trial_mode=mode, window=seconds,
+            )
+        if not result:
+            return dict(failed, outcome="The camera or TV became unavailable.")
+        return {**failed, **result}
+    except TimeoutError:
+        return dict(failed, outcome="The test reached its time limit.")
+    finally:
+        box.camera_trial = None
+
+
+def trial_summary(row):
+    """Describe what was measured without interpreting a decode as proof of placement."""
+    parts = [PLAYBACK_MODES[row["mode"]], f'{row["observed"]}/{row["window"]} s']
+    if row.get("transport"):
+        parts.extend((row["transport_label"], f'first frame {row["timing"]}'))
+    if row.get("image"):
+        parts.append("Image backup" if row.get("backup") else "Image stream")
+    elif row.get("engine") in ("webcodecs", "webcodecs_key"):
+        parts.append("Software video")
+    elif row.get("engine") == "webview":
+        parts.append("LG player")
+    metrics = row.get("metrics", {})
+    if row.get("busy"):
+        at = metrics.get("first_busy_ms")
+        parts.append("Switched to keyframes" + (f" after {at / 1000:g} s" if at is not None else ""))
+    if metrics.get("reduced_ms"):
+        parts.append(f'Reduced motion for {metrics["reduced_ms"] / 1000:g} s')
+        if metrics.get("level") == "full":
+            parts.append("Full motion resumed")
+        elif row.get("busy") and metrics.get("level") in ("limited", "reduced"):
+            parts.append("Video resumed at a lower frame rate")
+    if "handoff_ms" in metrics:
+        parts.append(f'Preview to LG player {metrics["handoff_ms"]} ms')
+    if "drawn" in metrics:
+        parts.append(f'{metrics["drawn"]} pictures drawn')
+    if not row["complete"] and (row.get("status") == "ok" or row.get("recovered_on_backup")):
+        if row["observed"] < row["window"]:
+            parts.append("Playback ended early")
+        else:
+            parts.append("Missing continuous playback evidence")
+    if row.get("status") != "ok":
+        parts.append(row["outcome"])
+    if "placement" in row:
+        parts.append({"card": "In card", "origin": "Wrong position", "empty": "Blank"}.get(
+            row["placement"], "Position unconfirmed"
+        ))
+        parts.append({"yes": "Programme continued", "no": "Programme interrupted"}.get(
+            row["continued"], "Continuity unconfirmed"
+        ))
+        parts.append({"yes": "Motion acceptable", "no": "Motion uneven"}.get(
+            row["smooth"], "Motion unconfirmed"
+        ))
+    return " · ".join(parts)
+
+
+def trial_recommendation(rows):
+    """Only completed trials with three affirmative answers can become a preference."""
+    eligible = [
+        row for row in rows if row["complete"] and not row.get("froze")
+        and (row["status"] == "ok" or row.get("recovered_on_backup"))
+        and row.get("placement") == "card" and row.get("continued") == row.get("smooth") == "yes"
+    ]
+    if not eligible:
+        return None
+    return min(eligible, key=lambda row: (
+        row["image"], row["metrics"].get("reduced_ms", 0),
+        row["first_ms"] if row["first_ms"] is not None else 60001,
+        ("protect", "auto", "quality").index(row["mode"]),
+    ))
 
 
 async def run(hass, entry, camera, user_id, route="auto", still=None):

@@ -625,6 +625,16 @@ def _clean_preview_headers(video):
     return {**video, "preview": preview}
 
 
+def _camera_mode(hass, box, video, override):
+    entity = video.get("camera")
+    camera_id = None
+    if not override and isinstance(entity, str) and webos_playback.is_webos_box(box):
+        record = er.async_get(hass).async_get(entity)
+        if record is not None:
+            camera_id = record.id
+    return webos_playback.effective_mode(box, override, camera_id=camera_id)
+
+
 async def prepare_card(hass, box, data, *, playback_meta=None):
     card = dict(data)
     card_override = card.pop("webos_playback", None)
@@ -675,7 +685,7 @@ async def prepare_card(hass, box, data, *, playback_meta=None):
                     "webos_playback on the action and inside video must match"
                 )
             override = video_override if video_override is not None else card_override
-            mode = webos_playback.effective_mode(box, override)
+            mode = _camera_mode(hass, box, video, override)
         except ServiceValidationError as exc:
             raise Failure("prepare", str(exc)) from None
         try:
@@ -721,7 +731,12 @@ async def prepare_card(hass, box, data, *, playback_meta=None):
                     and transport == "auto"
                     and webos_playback.adaptive_enabled(getattr(box, "entry", None))
                 ):
-                    adaptive_decision = webos_playback.ensure(box).plan(entity)
+                    history = webos_playback.ensure(box)
+                    if playback_meta and playback_meta.get("trial"):
+                        if history.prefers_adaptive_image(entity):
+                            adaptive_decision = "adaptive_image"
+                    else:
+                        adaptive_decision = history.plan(entity)
                 resolved = None
                 if try_soft:
                     candidate = None
@@ -943,8 +958,8 @@ async def prepare_monitor(
                     "webos_playback on the action and inside stream must match"
                 )
             playback_mode = (
-                webos_playback.effective_mode(
-                    box, item_override if item_override is not None else action_override
+                _camera_mode(
+                    hass, box, video, item_override if item_override is not None else action_override
                 )
                 if box is not None
                 else None
@@ -981,6 +996,7 @@ async def prepare_monitor(
                         and webos_playback.adaptive_enabled(getattr(box, "entry", None))
                         and webos_playback.ensure(box).prefers_adaptive_image(entity)
                         and "push" in transports
+                        and not webrtc.placeholder_only(hass, entity)
                     ):
                         effective = "push"
                     if protect and transport == "auto":

@@ -11,6 +11,8 @@ from . import const, webrtc
 
 OPT_PLAYBACK = "webos_playback"
 OPT_ADAPTIVE = "webos_adaptive_recovery"
+OPT_CAMERA_CHOICES = "webos_camera_choices"
+MAX_CAMERA_CHOICES = 64
 
 MODES = const.WEBOS_PLAYBACK_MODES
 VIDEO_TRANSPORTS = ("stream", "webrtc", "hls")
@@ -95,12 +97,23 @@ def normalize_override(value):
     raise ServiceValidationError(INVALID_PLAYBACK_MODE)
 
 
-def effective_mode(box, override=None) -> str | None:
-    """Apply per-action overrides only to LG webOS receivers."""
+def camera_choices(entry):
+    """Only registry IDs are durable. Reusing a camera entity name must not inherit a choice."""
+    saved = (getattr(entry, "options", None) or {}).get(OPT_CAMERA_CHOICES)
+    if not isinstance(saved, dict):
+        return {}
+    return {k: v for k, v in saved.items() if isinstance(k, str) and k and v in MODES}
+
+
+def effective_mode(box, override=None, *, camera_id=None) -> str | None:
+    """Explicit action, confirmed camera choice, then this LG TV's default."""
     validated = normalize_override(override)
     if not is_webos_box(box):
         return None
-    return validated or configured_mode(getattr(box, "entry", None))
+    entry = getattr(box, "entry", None)
+    if not validated and camera_id:
+        validated = camera_choices(entry).get(camera_id)
+    return validated or configured_mode(entry)
 
 
 def _box_stream(box) -> str | None:
@@ -155,6 +168,9 @@ async def resolve_image_only(
     """Resolve a decoder-free image route: push, then signed MJPEG, then signed snapshot."""
     if not webrtc.camera_present(hass, entity_id, get_camera_from_entity_id):
         raise CameraUnavailableError(f"{entity_id} is unavailable")
+
+    if webrtc.placeholder_only(hass, entity_id):
+        raise NoImageTransportError(webrtc.PLACEHOLDER_REASON)
 
     if "push" in transports:
         return await webrtc.resolve(

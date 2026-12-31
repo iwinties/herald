@@ -73,7 +73,12 @@ function clearDisconnect(s) {
 
 function failOnce(s, reason) {
   if (s.stopped || s.failedSent) return;
+  if (s.softPlayer) {
+    flushSoftFrames(s, readSoftDrawn(s));
+    if (s.stopped || s.failedSent) return;
+  }
   s.failedSent = true;
+  if (s.preview) s.preview.close();
   clearDisconnect(s);
   bridge(s.slot, s.gen, 'failed', reason);
 }
@@ -93,7 +98,9 @@ function beginDiagnostics(s, p, v) {
   var lastCallback = null, missed = 0, gaps = Array(8).fill(0), callback, read;
   var d = {seen: new Set(), timer: null, sample: sample, read: readStats, close: close};
   var bounds = [33, 67, 133, 250, 500, 1000, 4000];
-  var origin = v.requestVideoFrameCallback ? 1
+  // The hidden video element has no software pictures. Its zero deltas would
+  // displace the absolute canvas count before the first draw.
+  var origin = s.softCanvas ? 0 : v.requestVideoFrameCallback ? 1
     : (v.getVideoPlaybackQuality || typeof v.webkitDecodedFrameCount === 'number') ? 2 : 0;
   function frame(now, meta) {
     if (s.diag !== d || s.stopped) return;
@@ -295,6 +302,10 @@ function readSyncDecodedDelta(s, v) {
 }
 
 function currentProbeFrames(s, v) {
+  // During a preview LG can already be decoding behind the canvas. Count only
+  // canvas draws and actual video presentations, never both decoders' totals.
+  var drawn = s.preview && s.preview.drawn();
+  if (drawn) return drawn + s.rvfcCount;
   var visualOk = v.paused !== true && videoHasDims(v);
   var sync = readSyncDecodedDelta(s, v);
   return Math.max(s.rvfcCount, visualOk ? sync.domFrames : 0, visualOk ? s.statsDecoded : 0);
@@ -370,10 +381,22 @@ function firstFrame(s, v) {
 
 function startFrameCount(s, v) {
   if (s.softPlayer) {
-    s.frameRead = function () { return s.softPlayer.stats().drawn; };
+    var softPlayerRef = s.softPlayer;
+    s.frameRead = function () {
+      if (s.softPlayer !== softPlayerRef) return s.softLastSent;
+      var drawn = readSoftDrawn(s);
+      return drawn !== null ? drawn : s.softLastSent;
+    };
     var softInterval = setInterval(function () {
-      if (s.stopped || !s.pc) { clearInterval(softInterval); return; }
-      bridge(s.slot, s.gen, 'frames', s.frameRead());
+      if (s.stopped || s.failedSent || !s.pc || slots[s.slot] !== s || s.softPlayer !== softPlayerRef) {
+        clearInterval(softInterval);
+        return;
+      }
+      reportSoftware(s);
+      var drawn = readSoftDrawn(s);
+      if (drawn === null) return;
+      if (drawn > s.softLastSent) s.softLastSent = drawn;
+      bridge(s.slot, s.gen, 'frames', drawn);
     }, 1000);
     s.timers.push(softInterval);
     return;
@@ -476,6 +499,10 @@ function watchFirst(s, v) {
     var onRvfc = function () {
       if (s.stopped || s.v !== v) return;
       s.rvfcCount += 1;
+      if (s.rvfcCount === 1 && s.preview) {
+        s.preview.close(true);
+        if (s.framed && v.videoWidth && v.videoHeight) bridge(s.slot, s.gen, 'size', v.videoWidth, v.videoHeight);
+      }
       phase(s, 'presented');
       if (!s.framed) firstFrame(s, v);
       if (!s.stopped && typeof v.requestVideoFrameCallback === 'function') {
@@ -544,6 +571,32 @@ function limitToH264(transceiver) {
   return true;
 }
 
+function readSoftDrawn(s) {
+  if (!s || !s.softPlayer || typeof s.softPlayer.stats !== 'function') return null;
+  try {
+    var st = s.softPlayer.stats();
+    if (!st || typeof st.drawn !== 'number' || !Number.isFinite(st.drawn) || st.drawn < 0) return null;
+    return Math.floor(st.drawn);
+  } catch (e) {
+    return null;
+  }
+}
+
+function flushSoftFrames(s, drawn) {
+  if (!s || s.stopped || s.failedSent || slots[s.slot] !== s || !s.framed) return;
+  if (drawn === null || drawn === undefined) drawn = readSoftDrawn(s);
+  if (drawn === null || drawn <= s.softLastSent) return;
+  s.softLastSent = drawn;
+  bridge(s.slot, s.gen, 'frames', drawn);
+}
+
+function reportSoftware(s) {
+  if (s.softPlayer && s.softPlayer.measurements) {
+    bridge(s.slot, s.gen, 'softReport', s.softPlayer.measurements(),
+      s.softPlayer.pictureAge ? s.softPlayer.pictureAge() : null);
+  }
+}
+
 function startSoftTrack(s, v, soft, softMode, receiver) {
   phase(s, 'track');
   try {
@@ -552,19 +605,39 @@ function startSoftTrack(s, v, soft, softMode, receiver) {
     failOnce(s, 'soft_unsupported');
     return;
   }
-  s.softPlayer = soft.createPlayer({
+  s.softMode = softMode === 'keyframes' ? 'keyframes' : 'full';
+  s.softLastSent = 0;
+  var player = null;
+  function isCurrentSoft() {
+    return !s.stopped && !s.failedSent && slots[s.slot] === s && s.softPlayer === player;
+  }
+  function changeMotion(mode) {
+    if (!isCurrentSoft() || s.softMode === mode) return;
+    if (mode === 'keyframes' || s.softMode === 'keyframes') {
+      var drawn = readSoftDrawn(s);
+      reportSoftware(s);
+      flushSoftFrames(s, drawn);
+      if (!isCurrentSoft()) return;
+    }
+    s.softMode = mode;
+    if (mode === 'keyframes') player.setMode(mode);
+    bridge(s.slot, s.gen, 'softMode', mode);
+  }
+  player = s.softPlayer = soft.createPlayer({
     canvas: s.softCanvas,
     mode: softMode,
     onFirstFrame: function (size) {
+      if (!isCurrentSoft()) return;
       s.statsWidth = size.width;
       s.statsHeight = size.height;
       firstFrame(s, v);
     },
-    onOverload: function () {
-      s.softPlayer.setMode('keyframes');
-      bridge(s.slot, s.gen, 'softMode', 'keyframes');
-    },
-    onFail: function (reason) { failOnce(s, 'soft_' + reason); }
+    onOverload: function () { changeMotion('keyframes'); },
+    onMotion: changeMotion,
+    onFail: function (reason) {
+      if (!isCurrentSoft()) return;
+      failOnce(s, 'soft_' + reason);
+    }
   });
   var checkedType = null;
   // The other side may send another codec than the one it agreed to.
@@ -576,35 +649,77 @@ function startSoftTrack(s, v, soft, softMode, receiver) {
     return !codecs.some(function (c) { return c.payloadType === type && !/^video\/h264$/i.test(c.mimeType); });
   }
   function read() {
+    if (!isCurrentSoft() || !s.softReader) return;
     s.softReader.read().then(function (part) {
-      if (s.stopped || part.done) return;
+      if (!isCurrentSoft() || part.done) return;
       var frame = part.value;
       if (!isH264(frame)) {
         failOnce(s, 'soft_unsupported');
         return;
       }
-      s.softPlayer.push({
+      player.push({
         key: frame.type === 'key',
         ptsMs: Math.floor((frame.timestamp >>> 0) / 90),
         data: new Uint8Array(frame.data)
       });
       read();
-    }, function () { failOnce(s, 'soft_decode'); });
+    }, function () {
+      if (!isCurrentSoft()) return;
+      failOnce(s, 'soft_decode');
+    });
   }
   read();
 }
 
 function stopSoft(s) {
-  if (s.softReader) { try { s.softReader.cancel().catch(function () {}); } catch (e) {} }
-  if (s.softPlayer) s.softPlayer.close();
-  s.softCanvas.remove();
-  s.v.style.display = '';
+  reportSoftware(s);
+  var reader = s.softReader;
+  var player = s.softPlayer;
+  var canvas = s.softCanvas;
+  s.softReader = null;
+  s.softPlayer = null;
+  s.softCanvas = null;
+  if (reader) { try { reader.cancel().catch(function () {}); } catch (e) {} }
+  if (player) player.close();
+  if (canvas) canvas.remove();
+  if (s.v) s.v.style.display = '';
+}
+
+// The LG host may paint a preview before handing the same track to the video.
+// With insertable streams enabled every receiver needs a pipe, including audio.
+function pipePreviewTrack(s, v, e, preview) {
+  function failed() {
+    if (!s.stopped) failOnce(s, 'decode');
+  }
+  try {
+    var streams = e.receiver.createEncodedStreams();
+    var input = streams.readable;
+    if (e.track.kind === 'video') {
+      var gate = s.preview = preview(v, e.receiver, function (size) {
+        if (s.stopped || s.failedSent) return;
+        s.statsWidth = size.width;
+        s.statsHeight = size.height;
+        firstFrame(s, v);
+      }, function () { failOnce(s, 'webrtc_timeout'); });
+      input = input.pipeThrough(new TransformStream({
+        transform: function (frame, controller) {
+          if (!s.stopped && !s.failedSent && gate.forward(frame)) controller.enqueue(frame);
+        }
+      }));
+    }
+    input.pipeTo(streams.writable).catch(failed);
+    return true;
+  } catch (_) {
+    failed();
+    return false;
+  }
 }
 
 function stopSlot(slot) {
   var s = slots[slot];
   if (!s) return;
   s.stopped = true;
+  if (s.preview) s.preview.close();
   clearDisconnect(s);
   clearProbeTimer(s);
   for (var i = 0; i < s.timers.length; i++) clearInterval(s.timers[i]);
@@ -640,7 +755,8 @@ async function startSlot(slot, gen, kind, url, servers, channel, muted, diagnost
     baseWebkit: probeFrames ? readWebkitDecoded(v) : null, statsDecoded: 0,
     statsInFlight: false, statsPendingSince: 0, statsLastAt: -1, statsErrors: 0,
     statsDisabled: false, statsSeq: 0, statsWidth: 0, statsHeight: 0, lastSyncFrames: 0,
-    probeTimer: null, playingHandler: null
+    probeTimer: null, playingHandler: null, softPlayer: null, softReader: null,
+    softCanvas: null, softMode: 'full', softLastSent: 0
   };
   slots[slot] = s;
   try {
@@ -657,10 +773,11 @@ async function startSlot(slot, gen, kind, url, servers, channel, muted, diagnost
       };
     }
     var config = {iceServers: servers || [], sdpSemantics: 'unified-plan'};
-    if (soft) {
-      startSoftPicture(s, v);
-      config.encodedInsertableStreams = true;
-    }
+    var preview = !soft && !wallMode && muted && probeFrames && typeof opts.preview === 'function' &&
+      typeof v.requestVideoFrameCallback === 'function' && typeof TransformStream === 'function' &&
+      typeof RTCRtpReceiver === 'function' && typeof RTCRtpReceiver.prototype.createEncodedStreams === 'function';
+    if (soft) startSoftPicture(s, v);
+    if (soft || preview) config.encodedInsertableStreams = true;
     var p = s.pc = new RTCPeerConnection(config);
     if (slot === 0) pc = p;
     if (diagnostics) { beginDiagnostics(s, p, v); phase(s, 'peer'); }
@@ -684,6 +801,7 @@ async function startSlot(slot, gen, kind, url, servers, channel, muted, diagnost
       }
       if (e.track.kind === 'video') phase(s, 'track');
       var tracks = s.media ? s.media.getTracks() : [];
+      if (preview && tracks.indexOf(e.track) < 0 && !pipePreviewTrack(s, v, e, opts.preview)) return;
       if (tracks.indexOf(e.track) < 0) tracks.push(e.track);
       s.media = new MediaStream(tracks);
       v.srcObject = s.media;

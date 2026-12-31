@@ -638,6 +638,19 @@ def transports_of(boxes):
     ) or BASE_TRANSPORTS
 
 
+PLACEHOLDER_REASON = "Home Assistant supplies only a placeholder image for this Nest camera"
+
+
+def placeholder_only(hass, entity_id):
+    """Nest WebRTC returns a bundled PNG for stills. Nest RTSP and other WebRTC cameras can have real stills."""
+    try:
+        cls = type(get_camera_from_entity_id(hass, entity_id))
+    except Exception:  # noqa: BLE001 - let normal availability checks handle missing cameras
+        return False
+    # Avoid importing the optional Nest integration and its dependencies.
+    return cls.__module__ == "homeassistant.components.nest.camera" and cls.__name__ == "NestWebRTCEntity"
+
+
 def add_fallback(hass, entity_id, resolved, transport, transports, signed_ttl, *, edition=None):
     """Attach a backup stream for timed auto cards when the TV advertises fallback.
 
@@ -651,6 +664,7 @@ def add_fallback(hass, entity_id, resolved, transport, transports, signed_ttl, *
         transport != "auto"
         or "fallback" not in transports
         or signed_ttl is None
+        or placeholder_only(hass, entity_id)
     ):
         return resolved
     if "push" in transports and ("url" in resolved or "webrtc" in resolved):
@@ -883,6 +897,9 @@ async def resolve(
             f"Camera entity {transport} streams expire on idle or Home Assistant restart; "
             "use a timed or capped show_card, transport webrtc or push, or a direct stream/mjpeg/snapshot URL"
         )
+    # Push polls stills when there is no stream source, just like HA's MJPEG proxy.
+    if (transport == "push" or transport in IMAGE_TRANSPORTS) and placeholder_only(hass, entity_id):
+        raise ServiceValidationError(PLACEHOLDER_REASON)
     if transport == "push":
         if "push" not in transports:
             raise ServiceValidationError("Update the TV app to play push camera streams")
@@ -951,7 +968,7 @@ async def resolve(
                 return _signed_camera_url(hass, entity_id, "mjpeg", ttl=signed_ttl)
             except ServiceValidationError as err:
                 _LOGGER.debug("MJPEG fallback skipped for %s: %s", entity_id, err)
-        if "push" in transports:
+        if "push" in transports and not placeholder_only(hass, entity_id):
             return {"push": {"camera": entity_id}}
         if playable:
             host = urlsplit(source).hostname

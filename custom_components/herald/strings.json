@@ -6,6 +6,30 @@
         "classic": "Classic network debugging (TCP port 5555)",
         "wireless": "Wireless debugging (Android 11+, pairing code and TLS)"
       }
+    },
+    "lg_camera_trial": {
+      "options": {
+        "quick": "Quick test or compare routes",
+        "compare_modes": "Compare playback modes",
+        "auto": "Automatic",
+        "protect": "Protect current playback",
+        "quality": "Prefer video quality",
+        "start": "Start test",
+        "skip": "Skip this mode",
+        "stop": "Stop",
+        "unknown": "Unsure",
+        "card": "Inside the card",
+        "origin": "Top left or elsewhere",
+        "empty": "Blank or missing",
+        "yes": "Yes",
+        "no": "No",
+        "continue": "Continue",
+        "retry": "Retry",
+        "done": "Done",
+        "again": "Test another camera or mode",
+        "save": "Use this setting",
+        "copy": "Copy automation"
+      }
     }
   },
   "entity": {
@@ -690,7 +714,11 @@
         "data": {
           "camera": "Camera",
           "route": "Playback for this test",
-          "still": "Optional snapshot camera with a recent timestamp"
+          "still": "Optional snapshot camera with a recent timestamp",
+          "trial": "LG camera test"
+        },
+        "data_description": {
+          "trial": "Longer checks use the selected mode with automatic transport. The route above is for quick tests only."
         }
       },
       "camera_result": {
@@ -869,7 +897,8 @@
         "data": {
           "webos_playback": "Default camera playback",
           "webos_adaptive_recovery": "Adaptive image recovery after repeated video failures",
-          "reset_webos_history": "Clear camera recovery history"
+          "reset_webos_history": "Clear camera recovery history",
+          "forget_camera": "Forget a camera setting"
         },
         "data_description": {
           "webos_playback": "Applies to LG webOS alerts unless an action overrides webos_playback.",
@@ -1584,6 +1613,31 @@
         },
         "data_description": {
           "usage_stats": "Optional. Turn off anytime to stop reporting immediately."
+        }
+      },
+      "camera_trial": {
+        "title": "Check playback",
+        "description": "Try **{mode}** on **{tv}**. Watch the picture and the programme behind it. Automatic and Quality can interrupt the programme. Confirm each test separately.",
+        "data": {
+          "seconds": "Seconds after video starts",
+          "next_action": "Next step"
+        }
+      },
+      "camera_trial_result": {
+        "title": "What did you see?",
+        "description": "{result}",
+        "data": {
+          "placement": "Where did the picture appear?",
+          "continued": "Did the programme keep playing?",
+          "smooth": "Was motion smooth enough?",
+          "next_action": "Next step"
+        }
+      },
+      "camera_trial_summary": {
+        "title": "Playback results",
+        "description": "{results}\n\n{suggestion}",
+        "data": {
+          "next_action": "Next step"
         }
       }
     },

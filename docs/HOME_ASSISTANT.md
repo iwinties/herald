@@ -94,9 +94,13 @@ Notifications work independently of those two capabilities. The notification ent
 
 Open **Settings → Devices & services → Herald** and choose **Configure → Test a camera** for your TV. Pick a camera and start with **Automatic** for a muted 12-second preview.
 
-On LG webOS, play a show and choose **Compare supported routes**. Each muted card lasts six seconds. The test can try video even if you normally use images. Check whether the camera appeared and whether your show kept playing.
+On LG webOS, **Compare supported routes** tries each transport for six seconds. To check a camera that slows down later, use **LG camera test**. Pick one playback mode or choose **Compare playback modes** to try Automatic, Protect and Quality in sequence. Each test uses automatic transport and runs for 30 or 60 seconds after playback starts. Start each mode separately. Automatic and Quality can interrupt the programme.
 
-Results show preparation time and the time to a still or first frame when available. **Incomplete** means the TV reported a frame but the test timed out. Herald skips that result when suggesting a route. Try it again to check. Tests leave [playback settings](#camera-playback-on-lg-webos) and recovery history alone.
+After each mode, tell Herald where the picture appeared, whether the programme kept playing and whether motion was smooth enough. Only complete, confirmed results can earn a recommendation. A picture drawn by the TV can still appear outside the card. If evidence is missing or a test ends early, try again.
+
+If the TV switches to keyframes, the result shows how long it spent in that mode when the TV reports both parts of the test. You can still use Protect if the motion was acceptable. Herald prefers video over an image backup, then the mode that spent less time showing only keyframes. A backup can qualify if it supplied the first picture and kept playing for the full test.
+
+**Use this setting** saves the recommendation for that camera on this TV. **Copy automation** shows a selectable YAML action for just that TV and camera. Running tests leaves [playback settings](#camera-playback-on-lg-webos) and automatic recovery history unchanged.
 
 ### Build an action in Studio
 
@@ -331,9 +335,13 @@ For the best result, choose an H.264 stream of 1920×1080 or less, usually the c
 
 To choose how a TV plays cameras, go to **Settings → Devices & services → Herald** and open **Configure → TV settings → Camera playback (webOS)** for that TV.
 
+An explicit `webos_playback` in the action takes priority over a saved camera choice, followed by the TV default. To return to the default, use **Forget a camera setting** here and select one camera or all cameras. Deleted cameras appear as numbered **Removed camera** entries so you can free one slot at a time. Forgetting camera settings keeps automatic recovery history. Clearing recovery history leaves saved choices in place.
+
 - **Automatic** looks at what the TV is showing. With nothing playing it uses LG’s player. Over a programme it uses the two ways above, then the images of a backup. If none of them can show the camera, LG’s player is used and the programme may turn black. A timed alert can switch to **Backup view** if video never starts or freezes. **Last seen** marks a still.
 - **Protect current playback** never uses LG’s player. Herald decodes H.264 itself where the TV can, and shows JPEG push, MJPEG or snapshots otherwise. The action fails if Herald finds no such source while it prepares the card. A card that is on the screen when its camera stops stays there and says that the live view is unavailable. Some apps may still pause or hide the alert.
-- **Prefer video quality** uses LG’s player, also over a programme, and even if Automatic has learned to start with images. A backup can still take over.
+- **Prefer video quality** asks for LG’s player even over a programme or when Automatic has learned to start with images. A backup can still take over.
+
+On some LG TVs, starting LG’s player at low resolution can put the picture outside the card. For a single muted H.264 WebRTC or WHEP camera, **Automatic** and **Prefer video quality** can show the first pictures in software while waiting for a higher resolution. If the stream stays small, Herald can keep it in the card this way for the entire alert. When LG’s player takes over, the programme behind the card may turn black.
 
 LG’s player is still used for cards with sound when nothing is playing, for camera walls and monitors, and, when the camera has no image backup, on TVs that cannot decode the video themselves.
 

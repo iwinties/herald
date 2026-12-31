@@ -135,6 +135,8 @@ async def async_unload_entry(hass, entry):
         ir.async_delete_issue(hass, DOMAIN, box.adb_issue_id())
         if box.event_task:
             box.event_task.cancel()
+        # A trial needs the live receiver and its stream bindings to dismiss its own card.
+        await box.async_cancel_camera_trial()
         if getattr(box, "quick_controls", None):
             await box.quick_controls.panels.stop()
             box.quick_controls.async_stop()

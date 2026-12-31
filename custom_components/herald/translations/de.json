@@ -6,6 +6,30 @@
         "classic": "Klassisches Netzwerk-Debugging (TCP-Port 5555)",
         "wireless": "Kabelloses Debugging (Android 11+, Kopplungscode und TLS)"
       }
+    },
+    "lg_camera_trial": {
+      "options": {
+        "quick": "Kurztest oder Übertragungswege vergleichen",
+        "compare_modes": "Wiedergabemodi vergleichen",
+        "auto": "Automatisch",
+        "protect": "Laufende Wiedergabe schützen",
+        "quality": "Videoqualität bevorzugen",
+        "start": "Test starten",
+        "skip": "Diesen Modus überspringen",
+        "stop": "Beenden",
+        "unknown": "Unsicher",
+        "card": "In der Karte",
+        "origin": "Oben links oder anderswo",
+        "empty": "Leer oder nicht sichtbar",
+        "yes": "Ja",
+        "no": "Nein",
+        "continue": "Weiter",
+        "retry": "Erneut versuchen",
+        "done": "Fertig",
+        "again": "Andere Kamera oder anderen Modus testen",
+        "save": "Diese Einstellung verwenden",
+        "copy": "Automation kopieren"
+      }
     }
   },
   "entity": {
@@ -690,7 +714,11 @@
         "data": {
           "camera": "Kamera",
           "route": "Wiedergabe für diesen Test",
-          "still": "Optionales Standbild einer Kamera mit aktuellem Zeitstempel"
+          "still": "Optionales Standbild einer Kamera mit aktuellem Zeitstempel",
+          "trial": "LG-Kameratest"
+        },
+        "data_description": {
+          "trial": "Längere Tests wählen den Übertragungsweg automatisch. Die Auswahl oben gilt nur für Kurztests."
         }
       },
       "camera_result": {
@@ -869,7 +897,8 @@
         "data": {
           "webos_playback": "Standard-Kamerawiedergabe",
           "webos_adaptive_recovery": "Adaptive Bildwiederherstellung nach wiederholten Videofehlern",
-          "reset_webos_history": "Gelernten Kameraverlauf jetzt zurücksetzen"
+          "reset_webos_history": "Gelernten Kameraverlauf jetzt zurücksetzen",
+          "forget_camera": "Kameraeinstellung löschen"
         },
         "data_description": {
           "webos_playback": "Gilt für LG-webOS-Hinweise, sofern eine Aktion webos_playback nicht überschreibt.",
@@ -1584,6 +1613,31 @@
         },
         "data_description": {
           "usage_stats": "Optional. Jederzeit abschaltbar, um Berichte sofort zu stoppen."
+        }
+      },
+      "camera_trial": {
+        "title": "Wiedergabe prüfen",
+        "description": "Teste **{mode}** auf **{tv}**. Achte auf das Kamerabild und das laufende Programm. Automatik und Qualität können das Programm unterbrechen. Bestätige jeden Test einzeln.",
+        "data": {
+          "seconds": "Sekunden ab Videostart",
+          "next_action": "Nächster Schritt"
+        }
+      },
+      "camera_trial_result": {
+        "title": "Was hast du gesehen?",
+        "description": "{result}",
+        "data": {
+          "placement": "Wo erschien das Bild?",
+          "continued": "Lief das Programm weiter?",
+          "smooth": "War die Bewegung flüssig genug?",
+          "next_action": "Nächster Schritt"
+        }
+      },
+      "camera_trial_summary": {
+        "title": "Ergebnisse der Wiedergabe",
+        "description": "{results}\n\n{suggestion}",
+        "data": {
+          "next_action": "Nächster Schritt"
         }
       }
     },
