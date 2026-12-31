@@ -1486,6 +1486,290 @@ async def exercise(hass, a, b, root):
     a.webrtc_muted.pop(mt_tok, None)
     print("PASS muted go2rtc offers mark audio inactive and diagnostics summarize WebRTC safely")
 
+    # Nest / data_channel WebRTC cameras (issue #25):
+    # - Old TV apps send video before audio (normal / Tizen bridge) or omit audio (LG software mode).
+    # - Integration reorders/synthesizes audio -> video -> application for data_channel cameras only,
+    #   preserves a=mid values so sdes:mid matches the TV, restores the answer and carries over
+    #   BUNDLE-tag candidates/transport lines, and passes already-ordered offers through untouched.
+    from homeassistant.components.camera.webrtc import WebRTCClientConfiguration
+
+    def _m_kinds(sdp):
+        return [line[2:].split(" ", 1)[0] for line in sdp.splitlines() if line.startswith("m=")]
+
+    def _section_lines(sdp, kind):
+        out = []
+        active = False
+        for line in sdp.splitlines():
+            if line.startswith("m="):
+                active = line.startswith(f"m={kind} ")
+            if active:
+                out.append(line)
+        return out
+
+    nest_cfg = WebRTCClientConfiguration(data_channel="dataSendChannel")
+    nest_seen_offers = []
+
+    async def strict_nest_handler(offer_sdp, session_id, send_message):
+        nest_seen_offers.append(offer_sdp)
+        assert offer_sdp.endswith(("\r\n", "\n")), "Nest requires trailing newline"
+        kinds = _m_kinds(offer_sdp)
+        if kinds != ["audio", "video", "application"]:
+            raise HomeAssistantError(
+                "Nest API error: Bad Request response from API (400): INVALID_ARGUMENT (400): "
+                "Invalid offer SDP: Offer must contain each of audio, video and application m lines in that order."
+            )
+        audio_lines = _section_lines(offer_sdp, "audio")
+        assert "a=recvonly" in audio_lines, audio_lines
+        assert any("opus/48000/2" in l for l in audio_lines), audio_lines
+        assert any("draft-holmer-rmcat-transport-wide-cc-extensions-01" in l for l in audio_lines), audio_lines
+        assert any(l.startswith("a=rtcp-fb:") and "transport-cc" in l for l in audio_lines), audio_lines
+        # Echo answer in Nest's audio -> video -> application order with mids preserved and
+        # ICE candidates placed ONLY on Nest's first bundled m-line (m=audio).
+        a_mid = next(l[6:] for l in audio_lines if l.startswith("a=mid:"))
+        v_mid = next(l[6:] for l in _section_lines(offer_sdp, "video") if l.startswith("a=mid:"))
+        d_mid = next(l[6:] for l in _section_lines(offer_sdp, "application") if l.startswith("a=mid:"))
+        ans = (
+            "v=0\r\n"
+            "o=- 99 2 IN IP4 127.0.0.1\r\n"
+            "s=-\r\n"
+            "t=0 0\r\n"
+            f"a=group:BUNDLE {a_mid} {v_mid} {d_mid}\r\n"
+            "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"
+            "c=IN IP4 198.51.100.7\r\n"
+            "a=ice-ufrag:nestU\r\n"
+            "a=ice-pwd:nestPassword123456789012\r\n"
+            "a=fingerprint:sha-256 AA:BB\r\n"
+            "a=setup:active\r\n"
+            f"a=mid:{a_mid}\r\n"
+            "a=sendonly\r\n"
+            "a=rtpmap:111 opus/48000/2\r\n"
+            "a=candidate:1 1 udp 2122260223 198.51.100.7 3478 typ host\r\n"
+            "a=end-of-candidates\r\n"
+            "m=video 9 UDP/TLS/RTP/SAVPF 102\r\n"
+            "c=IN IP4 198.51.100.7\r\n"
+            f"a=mid:{v_mid}\r\n"
+            "a=sendonly\r\n"
+            "a=rtpmap:102 H264/90000\r\n"
+            "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n"
+            "c=IN IP4 198.51.100.7\r\n"
+            f"a=mid:{d_mid}\r\n"
+            "a=sctp-port:5000\r\n"
+        )
+        send_message(WebRTCAnswer(answer=ans))
+
+    old_normal_offer = (
+        "v=0\r\n"
+        "o=- 1 2 IN IP4 127.0.0.1\r\n"
+        "s=-\r\n"
+        "t=0 0\r\n"
+        "a=group:BUNDLE 0 1 2\r\n"
+        "m=video 9 UDP/TLS/RTP/SAVPF 102\r\n"
+        "c=IN IP4 0.0.0.0\r\n"
+        "a=ice-ufrag:tvU\r\n"
+        "a=ice-pwd:tvPassword12345678901234\r\n"
+        "a=fingerprint:sha-256 11:22\r\n"
+        "a=setup:actpass\r\n"
+        "a=mid:0\r\n"
+        "a=extmap:4 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\r\n"
+        "a=extmap:9 urn:ietf:params:rtp-hdrext:sdes:mid\r\n"
+        "a=recvonly\r\n"
+        "a=rtpmap:102 H264/90000\r\n"
+        "a=candidate:1 1 udp 1 192.0.2.50 50000 typ host\r\n"
+        "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"
+        "c=IN IP4 0.0.0.0\r\n"
+        "a=ice-ufrag:tvU\r\n"
+        "a=ice-pwd:tvPassword12345678901234\r\n"
+        "a=fingerprint:sha-256 11:22\r\n"
+        "a=setup:actpass\r\n"
+        "a=mid:1\r\n"
+        "a=extmap:4 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\r\n"
+        "a=extmap:9 urn:ietf:params:rtp-hdrext:sdes:mid\r\n"
+        "a=recvonly\r\n"
+        "a=rtpmap:111 opus/48000/2\r\n"
+        "a=rtcp-fb:111 transport-cc\r\n"
+        "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n"
+        "c=IN IP4 0.0.0.0\r\n"
+        "a=mid:2\r\n"
+        "a=sctp-port:5000\r\n"
+    )
+    old_soft_offer = (
+        "v=0\r\n"
+        "o=- 2 2 IN IP4 127.0.0.1\r\n"
+        "s=-\r\n"
+        "t=0 0\r\n"
+        "a=group:BUNDLE 0 1\r\n"
+        "m=video 9 UDP/TLS/RTP/SAVPF 102 111\r\n"
+        "c=IN IP4 0.0.0.0\r\n"
+        "a=rtcp:9 IN IP4 0.0.0.0\r\n"
+        "a=ice-ufrag:tvU\r\n"
+        "a=ice-pwd:tvPassword12345678901234\r\n"
+        "a=ice-options:trickle\r\n"
+        "a=fingerprint:sha-256 11:22\r\n"
+        "a=setup:actpass\r\n"
+        "a=mid:0\r\n"
+        "a=extmap:2 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time\r\n"
+        "a=extmap:4 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\r\n"
+        "a=extmap:9 urn:ietf:params:rtp-hdrext:sdes:mid\r\n"
+        "a=recvonly\r\n"
+        "a=rtcp-mux\r\n"
+        "a=rtpmap:102 H264/90000\r\n"
+        "a=rtpmap:111 rtx/90000\r\n"
+        "a=candidate:1 1 udp 1 192.0.2.50 50001 typ host\r\n"
+        "a=end-of-candidates\r\n"
+        "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n"
+        "c=IN IP4 0.0.0.0\r\n"
+        "a=mid:1\r\n"
+        "a=sctp-port:5000\r\n"
+    )
+    new_page_offer = (
+        "v=0\r\n"
+        "o=- 3 2 IN IP4 127.0.0.1\r\n"
+        "s=-\r\n"
+        "t=0 0\r\n"
+        "a=group:BUNDLE 0 1 2\r\n"
+        "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"
+        "c=IN IP4 0.0.0.0\r\n"
+        "a=mid:0\r\n"
+        "a=extmap:4 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\r\n"
+        "a=recvonly\r\n"
+        "a=rtpmap:111 opus/48000/2\r\n"
+        "a=rtcp-fb:111 transport-cc\r\n"
+        "m=video 9 UDP/TLS/RTP/SAVPF 102\r\n"
+        "c=IN IP4 0.0.0.0\r\n"
+        "a=mid:1\r\n"
+        "a=recvonly\r\n"
+        "a=rtpmap:102 H264/90000\r\n"
+        "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n"
+        "c=IN IP4 0.0.0.0\r\n"
+        "a=mid:2\r\n"
+        "a=sctp-port:5000\r\n"
+    )
+    tizen_muted_offer = old_normal_offer.replace("a=mid:1\r\na=extmap:4 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\r\na=extmap:9 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=recvonly\r\n",
+                                                 "a=mid:1\r\na=extmap:4 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\r\na=extmap:9 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=inactive\r\n")
+
+    with patch.object(native_cam, "async_get_webrtc_client_configuration", return_value=nest_cfg):
+        assert (await east("show_card", id="nest_card", title="Doorbell", video={"camera": entity}))["ok"]
+        nest_webrtc = last(a, "cards")["video"]["webrtc"]
+        assert nest_webrtc["data_channel"] == "dataSendChannel", nest_webrtc
+        nest_tok = nest_webrtc["token"]
+        a.webrtc_muted[nest_tok] = True
+
+        # 1) Old TV normal offer (video, audio, application) -> reordered with mids preserved, answer restored with BUNDLE-tag transport/candidates.
+        before_n = len([p for p in a.webrtc_posts if p[0] == nest_tok])
+        before_muted_n = x.webrtc_stats["muted_audio_sdps"]
+        a.webrtc_offers[nest_tok] = old_normal_offer
+        a.webrtc_attempts[nest_tok] = 1
+        with patch.object(native_cam, "async_handle_async_webrtc_offer", side_effect=strict_nest_handler):
+            a.emit("video.offer", id="nest_card", token=nest_tok, attempt=1)
+            await until(lambda: len([p for p in a.webrtc_posts if p[0] == nest_tok]) > before_n)
+        assert _m_kinds(nest_seen_offers[-1]) == ["audio", "video", "application"]
+        assert "a=group:BUNDLE 1 0 2\r\n" in nest_seen_offers[-1], nest_seen_offers[-1]
+        assert "a=mid:1" in _section_lines(nest_seen_offers[-1], "audio")
+        assert "a=mid:0" in _section_lines(nest_seen_offers[-1], "video")
+        assert x.webrtc_stats["muted_audio_sdps"] == before_muted_n, "Nest audio must stay recvonly even when muted"
+        ans_normal = [body for key, body in a.webrtc_posts if key == nest_tok][-1]["answer"]
+        assert _m_kinds(ans_normal) == ["video", "audio", "application"], ans_normal
+        assert "a=group:BUNDLE 0 1 2\r\n" in ans_normal, ans_normal
+        v_ans_lines = _section_lines(ans_normal, "video")
+        assert "a=mid:0" in v_ans_lines and "a=ice-ufrag:nestU" in v_ans_lines, v_ans_lines
+        assert any(l.startswith("a=candidate:") for l in v_ans_lines), v_ans_lines
+
+        # 2) Old LG software offer (video, application; video also uses PT 111!) -> synthetic audio gets unused PT,
+        #    copies video's extmap:4 transport-wide-cc ID, and restored answer drops synthetic audio while keeping candidates.
+        before_n2 = len([p for p in a.webrtc_posts if p[0] == nest_tok])
+        a.webrtc_offers[nest_tok] = old_soft_offer
+        a.webrtc_attempts[nest_tok] = 2
+        with patch.object(native_cam, "async_handle_async_webrtc_offer", side_effect=strict_nest_handler):
+            a.emit("video.offer", id="nest_card", token=nest_tok, attempt=2)
+            await until(lambda: len([p for p in a.webrtc_posts if p[0] == nest_tok]) > before_n2)
+        soft_sent = nest_seen_offers[-1]
+        assert _m_kinds(soft_sent) == ["audio", "video", "application"]
+        assert "a=group:BUNDLE 2 0 1\r\n" in soft_sent, soft_sent
+        synth_audio = _section_lines(soft_sent, "audio")
+        assert "a=mid:2" in synth_audio, synth_audio
+        assert "a=extmap:4 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01" in synth_audio, synth_audio
+        assert "a=rtpmap:109 opus/48000/2" in synth_audio and "a=rtcp-fb:109 transport-cc" in synth_audio, synth_audio
+        assert any(l.startswith("a=candidate:") for l in synth_audio), synth_audio
+        ans_soft = [body for key, body in a.webrtc_posts if key == nest_tok][-1]["answer"]
+        assert _m_kinds(ans_soft) == ["video", "application"], ans_soft
+        assert "a=group:BUNDLE 0 1\r\n" in ans_soft, ans_soft
+        v_soft_ans = _section_lines(ans_soft, "video")
+        assert "a=mid:0" in v_soft_ans and "a=ice-ufrag:nestU" in v_soft_ans and any(l.startswith("a=candidate:") for l in v_soft_ans), v_soft_ans
+
+        # 3) Old Tizen 4.0 bridge muted offer (video, audio inactive, application) -> audio becomes recvonly to Nest,
+        #    and answer restores audio to a=inactive for RFC 3264 compliance.
+        before_n3 = len([p for p in a.webrtc_posts if p[0] == nest_tok])
+        a.webrtc_offers[nest_tok] = tizen_muted_offer
+        a.webrtc_attempts[nest_tok] = 3
+        with patch.object(native_cam, "async_handle_async_webrtc_offer", side_effect=strict_nest_handler):
+            a.emit("video.offer", id="nest_card", token=nest_tok, attempt=3)
+            await until(lambda: len([p for p in a.webrtc_posts if p[0] == nest_tok]) > before_n3)
+        assert "a=recvonly" in _section_lines(nest_seen_offers[-1], "audio")
+        ans_tizen = [body for key, body in a.webrtc_posts if key == nest_tok][-1]["answer"]
+        assert _m_kinds(ans_tizen) == ["video", "audio", "application"]
+        assert "a=inactive" in _section_lines(ans_tizen, "audio"), ans_tizen
+
+        # 4) New TV page offer (already audio recvonly, video, application) -> exact pass-through untouched!
+        before_n4 = len([p for p in a.webrtc_posts if p[0] == nest_tok])
+        a.webrtc_offers[nest_tok] = new_page_offer
+        a.webrtc_attempts[nest_tok] = 4
+        with patch.object(native_cam, "async_handle_async_webrtc_offer", side_effect=strict_nest_handler):
+            a.emit("video.offer", id="nest_card", token=nest_tok, attempt=4)
+            await until(lambda: len([p for p in a.webrtc_posts if p[0] == nest_tok]) > before_n4)
+        assert nest_seen_offers[-1] == new_page_offer, "compliant offer must pass through untouched"
+        ans_new = [body for key, body in a.webrtc_posts if key == nest_tok][-1]["answer"]
+        assert _m_kinds(ans_new) == ["audio", "video", "application"] and "a=group:BUNDLE 0 1 2\r\n" in ans_new
+
+        # 5) Trickle candidate remapping for synthetic audio mid and swapped video mline index.
+        _, soft_plan = broker._adapt_data_channel_offer(old_soft_offer)
+        assert broker._restore_data_channel_candidate({"candidate": "c", "sdpMid": "2", "sdpMLineIndex": 0}, soft_plan) == {
+            "candidate": "c", "sdpMid": "0", "sdpMLineIndex": 0,
+        }
+        assert broker._restore_data_channel_candidate({"candidate": "c", "sdpMid": "0", "sdpMLineIndex": 1}, soft_plan) == {
+            "candidate": "c", "sdpMid": "0", "sdpMLineIndex": 0,
+        }
+
+        # 6) Safe WARNING hint on upstream API error: explains known error without leaking URLs, tokens, project/device IDs.
+        broker._OFFER_WARNED.clear()
+        hint_warnings = []
+        hint_handler = CaptureWarn(hint_warnings)
+        broker._LOGGER.addHandler(hint_handler)
+        try:
+            for att, exc_msg, expected_hint in (
+                (
+                    5,
+                    "Nest API error: https://user:secretpw@smartdevicemanagement.googleapis.com/v1/enterprises/"
+                    "PROJ-SECRET-99/devices/DEV-SECRET-88?token=TOK777 Bad Request (400): INVALID_ARGUMENT (400): "
+                    "Invalid offer SDP: Offer must contain each of audio, video and application m lines in that order.",
+                    "camera rejected the SDP offer format",
+                ),
+                (
+                    6,
+                    "Nest API error: RESOURCE_EXHAUSTED (429) for enterprises/PROJ-SECRET-99/devices/DEV-SECRET-88",
+                    "upstream API rate limit",
+                ),
+            ):
+                a.webrtc_attempts[nest_tok] = att
+                before_h = len([p for p in a.webrtc_posts if p[0] == nest_tok])
+                with patch.object(native_cam, "async_handle_async_webrtc_offer", side_effect=HomeAssistantError(exc_msg)), \
+                     patch("custom_components.herald.webrtc._fallback_provider", return_value=None):
+                    a.emit("video.offer", id="nest_card", token=nest_tok, attempt=att)
+                    await until(lambda: len([p for p in a.webrtc_posts if p[0] == nest_tok]) > before_h)
+                await until(lambda: x.webrtc[nest_tok]["session"] is None)
+                assert expected_hint in hint_warnings[-1], hint_warnings[-1]
+                assert "HomeAssistantError" in hint_warnings[-1], hint_warnings[-1]
+                for secret in ("secretpw", "https://", "PROJ-SECRET-99", "DEV-SECRET-88", "TOK777"):
+                    assert secret not in hint_warnings[-1], hint_warnings[-1]
+            # Diagnostics last_error must stay within diagnostics._SAFE_ERROR (no hint appended to tag).
+            nest_diag = (await diagnostic())["webrtc"]
+            assert nest_diag["last_error"] == "HomeAssistantError", nest_diag
+        finally:
+            broker._LOGGER.removeHandler(hint_handler)
+
+        a.webrtc_muted.pop(nest_tok, None)
+        await east("clear_card", id="nest_card")
+    print("PASS Nest/data_channel WebRTC SDP adaptation (normal, LG soft, Tizen bridge, pass-through) and safe error hints")
+
     # A monitor that cannot bind every source releases the ones it bound.
     saved = dict(x.webrtc)
     x.webrtc.clear()

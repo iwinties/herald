@@ -38,7 +38,8 @@ public static class SdbAndDiscoveryTests
             ("SdbAuthKey_EncodingPrehashedSha1SignAndLazyStore", TestSdbAuthKeyAndStoreAsync),
             ("SdbClient_RsaAuthHandshakeEnrollmentAndFailClosed", TestSdbClientRsaAuthAsync),
             ("SdbClient_TransientConnectRetryAndGetDuidRetry", TestTransientConnectAndGetDuidRetriesAsync),
-            ("TvReadiness_RtlReversedIpAndCertificateClockHint", TestRtlReversedIpAndClockHintAsync)
+            ("TvReadiness_RtlReversedIpAndCertificateClockHint", TestRtlReversedIpAndClockHintAsync),
+            ("SdbClient_LaunchNumericErrorsAppId2PidAndDetailedProbeOutcomes", TestLaunchNumericErrorsAndDetailedProbeAsync)
         };
 
         int passed = 0;
@@ -1393,6 +1394,128 @@ public static class SdbAndDiscoveryTests
             $"Standalone 'Invalid format of certificate in signature' must classify as [118, -12], got {certTextOnly.ErrorCode}/{certTextOnly.ErrorCategory}");
 
         return Task.CompletedTask;
+    }
+
+    private static async Task TestLaunchNumericErrorsAndDetailedProbeAsync()
+    {
+        // 1. Numeric failure codes in `0 execute` output must reject even if "launched" or a PID appears.
+        await using (var sdbServer = new MockSdbdServer())
+        {
+            sdbServer.CustomShellHandler = cmd =>
+            {
+                if (cmd == "0 execute co.tbrkr.herald.bracket") return "launched [118, -11]\n";
+                if (cmd == "0 execute co.tbrkr.herald.cmdret") return "pid = 4321\ncmd_ret:-1\n";
+                if (cmd == "0 execute co.tbrkr.herald.cmdret01") return "pid = 3319\ncmd_ret:01\n";
+                if (cmd == "0 execute co.tbrkr.herald.cmdretp1") return "pid = 3319\ncmd_ret:+1\n";
+                if (cmd == "0 execute co.tbrkr.herald.partialpid") return "pid=123abc\n";
+                if (cmd == "0 execute co.tbrkr.herald.negzero") return "... successfully launched pid = 3319\ncmd_ret:-0\n";
+                if (cmd == "0 execute co.tbrkr.herald.ok") return "... successfully launched pid = 3319 with debug 0\n";
+                return "closed\n";
+            };
+            sdbServer.CustomAppId2PidHandler = async (appId, ct) =>
+            {
+                if (appId == "co.tbrkr.herald.wasfalse") return "WAS_FALSE pid[1234]\n";
+                if (appId == "co.tbrkr.herald.stall")
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+                    return "9999\n";
+                }
+                return null;
+            };
+            await using var client = new SdbClient("127.0.0.1", sdbServer.Port, controlTimeout: TimeSpan.FromSeconds(5));
+            await client.ConnectAsync().ConfigureAwait(false);
+
+            foreach (string badApp in new[]
+            {
+                "co.tbrkr.herald.bracket",
+                "co.tbrkr.herald.cmdret",
+                "co.tbrkr.herald.cmdret01",
+                "co.tbrkr.herald.cmdretp1",
+                "co.tbrkr.herald.partialpid"
+            })
+            {
+                bool threw = false;
+                try { _ = await client.LaunchAppAsync(badApp).ConfigureAwait(false); }
+                catch (SdbException) { threw = true; }
+                Check(threw, $"LaunchAppAsync must fail closed for '{badApp}'");
+            }
+
+            int? goodPid = await client.LaunchAppAsync("co.tbrkr.herald.ok").ConfigureAwait(false);
+            Check(goodPid == 3319, $"Expected PID 3319, got {goodPid}");
+
+            int? negZeroPid = await client.LaunchAppAsync("co.tbrkr.herald.negzero").ConfigureAwait(false);
+            Check(negZeroPid == 3319, $"cmd_ret:-0 must parse as 0 (success), got {negZeroPid}");
+
+            // Passive appid2pid returns null cleanly when refused/empty or when explicit WAS_FALSE failure appears.
+            int? missingPid = await client.TryGetRunningPidAsync("co.tbrkr.herald.tv").ConfigureAwait(false);
+            Check(missingPid is null, $"Expected null appid2pid on refused stream, got {missingPid}");
+            int? wasFalsePid = await client.TryGetRunningPidAsync("co.tbrkr.herald.wasfalse").ConfigureAwait(false);
+            Check(wasFalsePid is null, $"Expected null appid2pid on WAS_FALSE pid[1234], got {wasFalsePid}");
+        }
+
+        // 1b. Passive appid2pid must still enforce the 2-second limit when ControlTimeout is TimeSpan.Zero.
+        await using (var stallServer = new MockSdbdServer())
+        {
+            stallServer.CustomAppId2PidHandler = async (_, ct) =>
+            {
+                await Task.Delay(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+                return "9999\n";
+            };
+            await using var zeroTimeoutClient = new SdbClient("127.0.0.1", stallServer.Port, controlTimeout: TimeSpan.Zero);
+            await zeroTimeoutClient.ConnectAsync().ConfigureAwait(false);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            using var outerCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            int? stalledPid = await zeroTimeoutClient.TryGetRunningPidAsync("co.tbrkr.herald.stall", outerCts.Token).ConfigureAwait(false);
+            sw.Stop();
+            Check(stalledPid is null, "Stalled passive appid2pid must return null");
+            Check(!outerCts.IsCancellationRequested && sw.Elapsed < TimeSpan.FromSeconds(4),
+                $"Passive appid2pid with ControlTimeout=0 must time out at ~2s, elapsed={sw.ElapsedMilliseconds}ms");
+        }
+
+        // 2. Platform normalization handles tizen_5.5 and rejects prose (including numeric-leading prose).
+        Check(TvReadinessEvaluator.TryNormalizeTizenPlatformVersion("tizen_5.5", out string n1) && n1 == "5.5", "tizen_5.5 normalization");
+        Check(TvReadinessEvaluator.ComparePlatformVersions("tizen_5.5", "4.0") > 0, "tizen_5.5 > 4.0");
+        Check(!TvReadinessEvaluator.TryNormalizeTizenPlatformVersion("Tizen 5.5", out _), "prose rejected");
+        Check(!TvReadinessEvaluator.TryNormalizeTizenPlatformVersion("5.5 not supported", out _), "numeric-leading prose rejected");
+        Check(!TvReadinessEvaluator.TryNormalizeTizenPlatformVersion("tizen-5.5 invalid version", out _), "prefixed trailing prose rejected");
+
+        // 2b. Bracketed PID parsing requires a matching closing ']'.
+        Check(SdbClient.TryParseLaunchedPid("pid[1234]", out int bracketPid) && bracketPid == 1234, "pid[1234] accepted");
+        Check(!SdbClient.TryParseLaunchedPid("pid[1234", out _), "unclosed pid[1234 rejected");
+        Check(!SdbClient.TryParseLaunchedPid("pid[1234)", out _), "mismatched pid[1234) rejected");
+        Check(!SdbClient.TryParseLaunchedPid("pid[1234 debug", out _), "unclosed pid[1234 debug rejected");
+
+        // 3. Detailed HTTPS probe classifies refused, wrong_app, cert_mismatch, and ok accurately.
+        int closedPort;
+        using (var tmp = new TcpListener(IPAddress.Loopback, 0))
+        {
+            tmp.Start();
+            closedPort = ((IPEndPoint)tmp.LocalEndpoint).Port;
+        }
+        HeraldProbeResult refused = await TvDiscovery.ProbeHeraldDetailedAsync("127.0.0.1", closedPort, TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+        Check(refused.Info is null && refused.Outcome == HeraldProbeOutcome.ConnectionRefused,
+            $"Expected connection_refused on closed port, got {refused.Outcome}");
+
+        await using (var wrongAppServer = new MockHeraldHttpsServer(tamperCertSha: false, appName: "other"))
+        {
+            HeraldProbeResult wrong = await TvDiscovery.ProbeHeraldDetailedAsync("127.0.0.1", wrongAppServer.Port, TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+            Check(wrong.Info is null && wrong.Outcome == HeraldProbeOutcome.WrongApp && wrong.HttpStatus == 200,
+                $"Expected wrong_app, got {wrong.Outcome} (http={wrong.HttpStatus})");
+        }
+
+        await using (var badCertServer = new MockHeraldHttpsServer(tamperCertSha: true, appName: "herald"))
+        {
+            HeraldProbeResult badCert = await TvDiscovery.ProbeHeraldDetailedAsync("127.0.0.1", badCertServer.Port, TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+            Check(badCert.Info is null && badCert.Outcome == HeraldProbeOutcome.CertMismatch && badCert.HttpStatus == 200,
+                $"Expected cert_mismatch, got {badCert.Outcome} (http={badCert.HttpStatus})");
+        }
+
+        await using (var okServer = new MockHeraldHttpsServer(tamperCertSha: false, appName: "herald"))
+        {
+            HeraldProbeResult ok = await TvDiscovery.ProbeHeraldDetailedAsync("127.0.0.1", okServer.Port, TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+            Check(ok.Info is not null && ok.Outcome == HeraldProbeOutcome.Ok && ok.HttpStatus == 200,
+                $"Expected ok, got {ok.Outcome} (http={ok.HttpStatus})");
+        }
     }
 
     private sealed class MockHeraldHttpsServer : IAsyncDisposable

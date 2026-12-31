@@ -99,9 +99,11 @@ internal sealed class AutomaticUpdates(WebWizardOptions options, CertificateProf
         lock (_gate) return Read().Any(x => x.Status != Disabled && x.Tv == r.Tv && x.Consent == r.Consent);
     }
 
-    private static bool Eligible(HeraldReceiverInfo? info, string? platform) =>
+    internal static bool Eligible(HeraldReceiverInfo? info, string? platform) =>
         info is { Edition: "tizen", Version: { } v } && !string.IsNullOrWhiteSpace(info.CertSha256) &&
-        VersionPattern.IsMatch(v) && Version.TryParse(platform, out var os) && os.Major >= 4;
+        VersionPattern.IsMatch(v) &&
+        HeraldReleaseClient.TryNormalizePlatformVersion(platform, out string normalizedPlatform) &&
+        Version.TryParse(normalizedPlatform, out var os) && os.Major >= 4;
 
     private bool ValidProfile(string name, string duid) =>
         profiles.EvaluateStatus(name, duid) is CertificateProfileStatus.Valid or CertificateProfileStatus.ExpiringSoon;
@@ -139,7 +141,8 @@ internal sealed class AutomaticUpdates(WebWizardOptions options, CertificateProf
 
     internal string AfterInstall(InstallOptions install, InstallResult result, bool autoUpdates)
     {
-        if (!result.Success || string.IsNullOrWhiteSpace(result.Duid) ||
+        bool installed = result.Success || result.PackageInstalled;
+        if (!installed || string.IsNullOrWhiteSpace(result.Duid) ||
             result.PackageId != CliCommandRouter.DefaultPackageId || result.AppId != CliCommandRouter.DefaultAppId ||
             !IPAddress.TryParse(install.TvIp, out var ip)) return "unavailable";
         string tv = (ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip).ToString();
@@ -155,7 +158,7 @@ internal sealed class AutomaticUpdates(WebWizardOptions options, CertificateProf
             }
             return "off";
         }
-        if (!Official || install.SdbPort != options.DefaultSdbPort || install.RestPort != options.DefaultRestPort ||
+        if (!result.Success || !Official || install.SdbPort != options.DefaultSdbPort || install.RestPort != options.DefaultRestPort ||
             install.HeraldPort != options.DefaultHeraldPort || !Eligible(result.HeraldInfo, result.TvPlatformVersion) ||
             result.HeraldInfo!.Version != result.PackageVersion || !ValidProfile(install.ProfileName, result.Duid))
             return "unavailable";

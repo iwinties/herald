@@ -907,4 +907,91 @@ function makeHarness({ fetchImpl, wall = false, videoOpts = {}, pcOpts = {} } = 
   assert.equal(wall.pcs[0].cfg.encodedInsertableStreams, undefined);
   assert.equal(wall.body.length, 0);
   console.log('PASS webrtc.html software video: H.264 only, frames to the host player, drawn frames reported, clean stop');
+
+  // Test 10: Data-channel cameras (Nest SDM) order audio -> video -> application on normal,
+  // software and wall paths, while cameras without a data channel keep video -> audio (or video-only in soft mode).
+  {
+    function orderHarness({ wall: isWall = false, codecs = [VP8, H264], encoded = true } = {}) {
+      const th = softHarness({ wall: isWall, codecs, encoded });
+      th.setupOps = [];
+      th.sandbox.RTCPeerConnection.prototype.addTransceiver = (kind, init) => {
+        th.setupOps.push(`transceiver:${kind}:${init.direction}`);
+        th.offered.push(`${kind} ${init.direction}`);
+        return { kind, setCodecPreferences: (list) => th.preferences.push([kind, list]) };
+      };
+      th.sandbox.RTCPeerConnection.prototype.createDataChannel = (name) => {
+        th.setupOps.push(`datachannel:${name}`);
+      };
+      return th;
+    }
+
+    // 10a. Normal path with data channel (Nest): audio recvonly -> video recvonly -> data channel.
+    const nestNormal = orderHarness();
+    await nestNormal.sandbox.start('webrtc', '', [], 'dataSendChannel', true, false, '', { probeFrames: true });
+    await nestNormal.flushMicrotasks();
+    assert.deepEqual(nestNormal.setupOps, [
+      'transceiver:audio:recvonly',
+      'transceiver:video:recvonly',
+      'datachannel:dataSendChannel',
+    ]);
+    nestNormal.sandbox.stop();
+
+    // 10b. Software path with data channel (Nest on LG soft mode): audio -> video (H.264 limited) -> data channel,
+    // encodedInsertableStreams enabled, and ontrack ignores audio while video goes to heraldSoft.
+    const nestSoft = orderHarness();
+    let softVideoPlays = 0;
+    nestSoft.singleVideo.play = () => { softVideoPlays += 1; return Promise.resolve(); };
+    await nestSoft.sandbox.start('webrtc', '', [], 'dataSendChannel', true, false, '', { probeFrames: true, soft: true });
+    await nestSoft.flushMicrotasks();
+    assert.equal(nestSoft.pcs[0].cfg.encodedInsertableStreams, true);
+    assert.deepEqual(nestSoft.setupOps, [
+      'transceiver:audio:recvonly',
+      'transceiver:video:recvonly',
+      'datachannel:dataSendChannel',
+    ]);
+    assert.deepEqual(nestSoft.preferences, [['video', [H264]]], 'only the video transceiver is limited to H.264');
+    nestSoft.pcs[0].ontrack(nestSoft.track('audio'));
+    assert.equal(nestSoft.players.length, 0, 'software mode ignores incoming audio track');
+    assert.equal(nestSoft.singleVideo.srcObject, null);
+    assert.equal(softVideoPlays, 0);
+    nestSoft.pcs[0].ontrack(nestSoft.track('video'));
+    assert.equal(nestSoft.players.length, 1);
+    assert.equal(nestSoft.singleVideo.srcObject, null);
+    assert.equal(softVideoPlays, 0);
+    nestSoft.sandbox.stop();
+
+    // 10c. Software path without H.264 still fails fast with soft_unsupported before creating data channel or offer.
+    const nestSoftNoH264 = orderHarness({ codecs: [VP8] });
+    await nestSoftNoH264.sandbox.start('webrtc', '', [], 'dataSendChannel', true, false, '', { probeFrames: true, soft: true });
+    await nestSoftNoH264.flushMicrotasks();
+    assert.deepEqual(nestSoftNoH264.named('failed'), [['soft_unsupported']]);
+    assert.deepEqual(nestSoftNoH264.named('offer'), []);
+    assert.equal(nestSoftNoH264.setupOps.includes('datachannel:dataSendChannel'), false);
+
+    // 10d. Wall with mixed Nest (data channel) and go2rtc (no data channel) tiles: each tile gets its exact order.
+    const mixedWall = orderHarness({ wall: true });
+    mixedWall.sandbox.initWall([[0, 0, 0.5, 1], [0.5, 0, 0.5, 1]]);
+    await mixedWall.sandbox.startSlot(0, 1, 'webrtc', '', [], 'dataSendChannel', true, false, '');
+    await mixedWall.sandbox.startSlot(1, 2, 'webrtc', '', [], '', true, false, '');
+    await mixedWall.flushMicrotasks();
+    assert.deepEqual(mixedWall.setupOps, [
+      'transceiver:audio:recvonly',
+      'transceiver:video:recvonly',
+      'datachannel:dataSendChannel',
+      'transceiver:video:recvonly',
+      'transceiver:audio:recvonly',
+    ]);
+    mixedWall.sandbox.stop();
+
+    // 10e. WHEP without data channel keeps video -> audio unchanged.
+    const whepPlain = orderHarness();
+    await whepPlain.sandbox.start('whep', 'http://192.0.2.5:1984/api/webrtc?src=front', [], '', true, false, '');
+    await whepPlain.flushMicrotasks();
+    assert.deepEqual(whepPlain.setupOps, [
+      'transceiver:video:recvonly',
+      'transceiver:audio:recvonly',
+    ]);
+    whepPlain.sandbox.stop();
+    console.log('PASS webrtc.html data-channel transceiver ordering (normal, software, wall) and non-data-channel parity');
+  }
 }

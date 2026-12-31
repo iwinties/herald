@@ -173,10 +173,314 @@ def _mute_audio_sdp(sdp):
     return "".join(out)
 
 
+_SHARED_AUDIO_EXTMAPS = frozenset({
+    "http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time",
+    "http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01",
+    "urn:ietf:params:rtp-hdrext:sdes:mid",
+})
+_TRANSPORT_WIDE_CC_URI = "http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01"
+_AUDIO_TRANSPORT_PREFIXES = (
+    "a=ice-ufrag:",
+    "a=ice-pwd:",
+    "a=ice-options:",
+    "a=fingerprint:",
+    "a=setup:",
+)
+_DIRECTION_LINES = frozenset({"a=recvonly", "a=sendonly", "a=sendrecv", "a=inactive"})
+# Fixed warning hints for known upstream WebRTC API failures. Never interpolate text from the exception.
+_ERROR_HINTS = (
+    (("invalid offer sdp", "offer must contain"), "camera rejected the SDP offer format"),
+    (("resource_exhausted", "rate limit", "too many requests", "(429)"), "upstream API rate limit"),
+    (("unauthenticated", "unauthorized", "(401)"), "upstream authentication failed"),
+    (("permission_denied", "forbidden", "(403)"), "upstream permission denied"),
+    (("failed_precondition", "(412)"), "camera stream precondition failed"),
+    (("invalid_argument", "(400)"), "upstream API rejected the request"),
+    (("deadline_exceeded", "timed out", "timeout"), "upstream API timed out"),
+    (("unavailable", "(503)"), "camera or upstream API unavailable"),
+)
+
+
 def _offer_sdp_for_provider(sdp, muted, domain):
     if muted and domain == "go2rtc":
         return _mute_audio_sdp(sdp)
     return sdp
+
+
+def _camera_data_channel(entity):
+    """Return the camera's configured WebRTC data channel name (e.g. Nest SDM), or None."""
+    try:
+        cfg = entity.async_get_webrtc_client_configuration()
+    except Exception:  # noqa: BLE001 - a camera without client config needs no rewrite
+        return None
+    channel = getattr(cfg, "data_channel", None)
+    if not channel and hasattr(cfg, "to_frontend_dict"):
+        try:
+            channel = cfg.to_frontend_dict().get("dataChannel")
+        except Exception:  # noqa: BLE001
+            channel = None
+    return channel if isinstance(channel, str) and channel else None
+
+
+def _split_sdp(sdp):
+    eol = "\r\n" if "\r\n" in sdp else "\n"
+    raw_lines = sdp.splitlines()
+    session = []
+    sections = []
+    current = None
+    for line in raw_lines:
+        if line.startswith("m="):
+            kind = line[2:].split(" ", 1)[0].lower()
+            current = {"kind": kind, "mid": None, "lines": [line]}
+            sections.append(current)
+        elif current is not None:
+            if line.startswith("a=mid:"):
+                current["mid"] = line[6:].strip()
+            current["lines"].append(line)
+        else:
+            session.append(line)
+    return session, sections, eol
+
+
+def _unused_mid(sections):
+    used = {sec["mid"] for sec in sections if sec["mid"] is not None}
+    n = 0
+    while str(n) in used:
+        n += 1
+    return str(n)
+
+
+def _unused_audio_payload_type(video_section):
+    video_pts = set(video_section["lines"][0].split()[3:])
+    if "111" not in video_pts:
+        return "111"
+    for cand in (*range(109, 95, -1), *range(112, 128)):
+        pt = str(cand)
+        if pt not in video_pts:
+            return pt
+    return "111"
+
+
+def _unused_extmap_id(video_section):
+    used = set()
+    for line in video_section["lines"]:
+        if line.startswith("a=extmap:"):
+            head = line[9:].split(" ", 1)[0].split("/", 1)[0]
+            if head.isdigit():
+                used.add(int(head))
+    for cand in range(1, 15):
+        if cand not in used:
+            return cand
+    return 1
+
+
+def _synthetic_audio_section(video_section, mid):
+    """Build a minimal recvonly Opus m=audio section sharing the video BUNDLE transport."""
+    pt = _unused_audio_payload_type(video_section)
+    vlines = video_section["lines"]
+    c_line = next((line for line in vlines if line.startswith("c=")), "c=IN IP4 0.0.0.0")
+    rtcp_line = next((line for line in vlines if line.startswith("a=rtcp:")), "a=rtcp:9 IN IP4 0.0.0.0")
+    transport = [line for line in vlines if line.startswith(_AUDIO_TRANSPORT_PREFIXES)]
+    extmaps = []
+    has_twcc = False
+    for line in vlines:
+        if not line.startswith("a=extmap:"):
+            continue
+        parts = line.split()
+        if len(parts) >= 2 and parts[1] in _SHARED_AUDIO_EXTMAPS:
+            extmaps.append(line)
+            if parts[1] == _TRANSPORT_WIDE_CC_URI:
+                has_twcc = True
+    if not has_twcc:
+        extmaps.append(f"a=extmap:{_unused_extmap_id(video_section)} {_TRANSPORT_WIDE_CC_URI}")
+    candidates = [line for line in vlines if line.startswith("a=candidate:") or line == "a=end-of-candidates"]
+    return {
+        "kind": "audio",
+        "mid": mid,
+        "lines": [
+            f"m=audio 9 UDP/TLS/RTP/SAVPF {pt}",
+            c_line,
+            rtcp_line,
+            *transport,
+            f"a=mid:{mid}",
+            *extmaps,
+            "a=recvonly",
+            "a=rtcp-mux",
+            f"a=rtpmap:{pt} opus/48000/2",
+            f"a=rtcp-fb:{pt} transport-cc",
+            f"a=fmtp:{pt} minptime=10;useinbandfec=1",
+            *candidates,
+        ],
+    }
+
+
+def _adapt_data_channel_offer(sdp):
+    """Ensure offers for data-channel cameras (Nest SDM) list audio (recvonly), video, application.
+
+    Returns (offer_sdp, plan). When the TV's offer already matches (audio recvonly, video,
+    application, ending with a newline), returns (sdp, None) untouched. Original a=mid values are
+    preserved so RTP sdes:mid header extensions keep matching the TV's transceivers; only section
+    order and a=group:BUNDLE order change (plus a synthetic recvonly Opus audio section when an
+    older LG software-video player omitted m=audio).
+    """
+    if not isinstance(sdp, str) or "m=" not in sdp:
+        return sdp, None
+    session, sections, eol = _split_sdp(sdp)
+    by_kind = {}
+    for sec in sections:
+        if sec["kind"] in by_kind:
+            return sdp, None
+        by_kind[sec["kind"]] = sec
+    kinds = [sec["kind"] for sec in sections]
+    if kinds == ["audio", "video", "application"]:
+        audio_lines = by_kind["audio"]["lines"]
+        if "a=recvonly" in audio_lines and not any(
+            line in ("a=inactive", "a=sendonly", "a=sendrecv") for line in audio_lines
+        ):
+            return (sdp if sdp.endswith(("\r\n", "\n")) else sdp + eol), None
+    if "video" not in by_kind or "application" not in by_kind:
+        return sdp, None
+    if any(sec["kind"] not in ("audio", "video", "application") for sec in sections):
+        return sdp, None
+
+    video = {"kind": "video", "mid": by_kind["video"]["mid"], "lines": list(by_kind["video"]["lines"])}
+    app = {"kind": "application", "mid": by_kind["application"]["mid"], "lines": list(by_kind["application"]["lines"])}
+    synthetic_audio_mid = None
+    orig_audio_dir = "recvonly"
+
+    if "audio" in by_kind:
+        audio_lines = []
+        has_dir = False
+        for line in by_kind["audio"]["lines"]:
+            if line in _DIRECTION_LINES:
+                has_dir = True
+                if line != "a=recvonly":
+                    orig_audio_dir = line[2:]
+                audio_lines.append("a=recvonly")
+            else:
+                audio_lines.append(line)
+        if not has_dir:
+            audio_lines.append("a=recvonly")
+        audio = {"kind": "audio", "mid": by_kind["audio"]["mid"], "lines": audio_lines}
+    else:
+        synthetic_audio_mid = _unused_mid(sections)
+        audio = _synthetic_audio_section(video, synthetic_audio_mid)
+
+    ordered = [audio, video, app]
+    ordered_mids = [sec["mid"] for sec in ordered if sec["mid"] is not None]
+    new_session = []
+    for line in session:
+        if line.startswith("a=group:BUNDLE "):
+            orig_bundled = set(line[len("a=group:BUNDLE "):].split())
+            if synthetic_audio_mid is not None:
+                orig_bundled.add(synthetic_audio_mid)
+            next_bundled = [mid for mid in ordered_mids if mid in orig_bundled]
+            new_session.append(f"a=group:BUNDLE {' '.join(next_bundled)}" if next_bundled else line)
+        else:
+            new_session.append(line)
+
+    out_lines = [*new_session, *(line for sec in ordered for line in sec["lines"])]
+    orig_order = [(sec["kind"], sec["mid"]) for sec in sections]
+    plan = {
+        "orig_order": orig_order,
+        "synthetic_audio_mid": synthetic_audio_mid,
+        "orig_audio_dir": orig_audio_dir,
+        "tv_index_by_mid": {sec["mid"]: idx for idx, sec in enumerate(sections) if sec["mid"] is not None},
+        "tv_index_by_kind": {sec["kind"]: idx for idx, sec in enumerate(sections)},
+        "tv_first_mid": sections[0]["mid"] if sections else None,
+        "offer_kinds": ["audio", "video", "application"],
+    }
+    return eol.join(out_lines) + eol, plan
+
+
+def _restore_data_channel_answer(answer_sdp, plan):
+    """Restore an adapted camera answer back to the TV's original m-line and BUNDLE order."""
+    if not plan or not isinstance(answer_sdp, str) or "m=" not in answer_sdp:
+        return answer_sdp
+    session, sections, eol = _split_sdp(answer_sdp)
+    by_mid = {sec["mid"]: sec for sec in sections if sec["mid"] is not None}
+    by_kind = {sec["kind"]: sec for sec in sections}
+    first_ans = sections[0] if sections else None
+
+    restored = []
+    for kind, mid in plan["orig_order"]:
+        found = by_mid.get(mid) if mid is not None else None
+        if found is None:
+            found = by_kind.get(kind)
+        if found is None:
+            return answer_sdp
+        lines = list(found["lines"])
+        if kind == "audio" and plan["orig_audio_dir"] == "inactive":
+            lines = ["a=inactive" if line in _DIRECTION_LINES else line for line in lines]
+        restored.append({"kind": found["kind"], "mid": found["mid"], "lines": lines})
+
+    # If the answerer placed shared BUNDLE transport/candidate attributes only on its first m-line
+    # (m=audio), carry missing ones onto the TV's first m-line (m=video) before moving/dropping audio.
+    if first_ans is not None and restored and restored[0]["mid"] != first_ans["mid"]:
+        first_lines = restored[0]["lines"]
+        extras = []
+        if not any(line.startswith("c=") for line in first_lines) and not any(
+            line.startswith("c=") for line in session
+        ):
+            c_line = next((line for line in first_ans["lines"] if line.startswith("c=")), None)
+            if c_line is not None:
+                first_lines.insert(1, c_line)
+        for prefix in _AUDIO_TRANSPORT_PREFIXES:
+            if not any(line.startswith(prefix) for line in first_lines) and not any(
+                line.startswith(prefix) for line in session
+            ):
+                extras.extend(line for line in first_ans["lines"] if line.startswith(prefix))
+        if not any(line.startswith("a=candidate:") for line in first_lines):
+            cands = [line for line in first_ans["lines"] if line.startswith("a=candidate:")]
+            if cands:
+                had_eoc = "a=end-of-candidates" in first_lines or "a=end-of-candidates" in first_ans["lines"]
+                if "a=end-of-candidates" in first_lines:
+                    first_lines[:] = [line for line in first_lines if line != "a=end-of-candidates"]
+                extras.extend(cands)
+                if had_eoc:
+                    extras.append("a=end-of-candidates")
+        if extras:
+            first_lines.extend(extras)
+
+    kept_mids = {sec["mid"] for sec in restored if sec["mid"] is not None}
+    new_session = []
+    for line in session:
+        if line.startswith("a=group:BUNDLE "):
+            ans_bundled = set(line[len("a=group:BUNDLE "):].split())
+            next_bundled = [
+                sec["mid"] for sec in restored if sec["mid"] is not None and sec["mid"] in kept_mids and sec["mid"] in ans_bundled
+            ]
+            new_session.append(f"a=group:BUNDLE {' '.join(next_bundled)}" if next_bundled else line)
+        else:
+            new_session.append(line)
+
+    out_lines = [*new_session, *(line for sec in restored for line in sec["lines"])]
+    return eol.join(out_lines) + eol
+
+
+def _restore_data_channel_candidate(candidate_body, plan):
+    """Map trickle ICE candidate sdpMid/sdpMLineIndex back to the TV's original m-line layout."""
+    if not plan:
+        return candidate_body
+    updated = dict(candidate_body)
+    mid = updated.get("sdpMid")
+    mline = updated.get("sdpMLineIndex")
+    if plan["synthetic_audio_mid"] is not None and mid == plan["synthetic_audio_mid"]:
+        updated["sdpMid"] = plan["tv_first_mid"]
+        if mline is not None:
+            updated["sdpMLineIndex"] = 0
+        return updated
+    if mid is not None and mid in plan["tv_index_by_mid"]:
+        if mline is not None:
+            updated["sdpMLineIndex"] = plan["tv_index_by_mid"][mid]
+        return updated
+    if mid is None and isinstance(mline, int) and 0 <= mline < len(plan["offer_kinds"]):
+        kind = plan["offer_kinds"][mline]
+        if kind in plan["tv_index_by_kind"]:
+            updated["sdpMLineIndex"] = plan["tv_index_by_kind"][kind]
+        else:
+            updated["sdpMid"] = plan["tv_first_mid"]
+            updated["sdpMLineIndex"] = 0
+    return updated
 
 
 def store_for(hass, unique_id):
@@ -774,6 +1078,23 @@ def _error_summary(err):
     return f"{kind} (HTTP {status})" if isinstance(status, int) else kind
 
 
+def _error_hint(err):
+    """Return a fixed operator hint for known upstream WebRTC API errors, or None.
+
+    Never echoes exception text, URLs, credentials, project IDs, or device IDs.
+    """
+    text = str(err)
+    if not text and getattr(err, "__cause__", None) is not None:
+        text = str(err.__cause__)
+    if not text:
+        return None
+    lower = text.lower()
+    for needles, hint in _ERROR_HINTS:
+        if any(needle in lower for needle in needles):
+            return hint
+    return None
+
+
 def _has_native_webrtc(entity):
     """True when the camera overrides HA's base WebRTC offer handler instead of using a provider."""
     return (
@@ -816,18 +1137,28 @@ async def handle_offer(box, token, entry, attempt, run):
 
     async def fail_attempt(err):
         summary = _error_summary(err)
+        hint = _error_hint(err)
         if st is not None:
             st["offer_failures"] += 1
             st["last_error"] = _safe_error_tag(err, None)
-        warn_key = (entry["entity_id"], type(err).__name__, getattr(err, "status", None))
+        warn_key = (entry["entity_id"], type(err).__name__, getattr(err, "status", None), hint)
         if warn_key not in _OFFER_WARNED:
             _OFFER_WARNED.add(warn_key)
-            _LOGGER.warning(
-                "Herald WebRTC offer for %s (%s) failed: %s",
-                entry["entity_id"],
-                str(token)[:6],
-                summary,
-            )
+            if hint is not None:
+                _LOGGER.warning(
+                    "Herald WebRTC offer for %s (%s) failed: %s: %s",
+                    entry["entity_id"],
+                    str(token)[:6],
+                    summary,
+                    hint,
+                )
+            else:
+                _LOGGER.warning(
+                    "Herald WebRTC offer for %s (%s) failed: %s",
+                    entry["entity_id"],
+                    str(token)[:6],
+                    summary,
+                )
         _LOGGER.debug("Herald WebRTC offer for %s failed: %s", str(token)[:6], err)
         if not _current(box, token, entry, run):
             return
@@ -971,7 +1302,7 @@ async def handle_offer(box, token, entry, attempt, run):
                 if entry["session"] != fb_session:
                     _end(entity, fb_session, provider)
 
-        def make_sender(sid, is_native):
+        def make_sender(sid, is_native, sdp_plan=None):
             @callback
             def send_message(message):
                 nonlocal answered, native_error, native_valid
@@ -987,18 +1318,22 @@ async def handle_offer(box, token, entry, attempt, run):
                         st["answers"] += 1
                         st["last_error"] = None
                     span("provider_answer")
-                    queue.put_nowait({"answer": data["answer"]})
+                    answer = _restore_data_channel_answer(data["answer"], sdp_plan)
+                    queue.put_nowait({"answer": answer})
                     if is_native and pending_native_candidates:
                         for candidate in pending_native_candidates:
                             queue.put_nowait(candidate)
                         pending_native_candidates.clear()
                 elif kind == "candidate":
                     found = data.get("candidate") or {}
-                    candidate_body = {
-                        "candidate": found.get("candidate", ""),
-                        "sdpMid": found.get("sdpMid"),
-                        "sdpMLineIndex": found.get("sdpMLineIndex"),
-                    }
+                    candidate_body = _restore_data_channel_candidate(
+                        {
+                            "candidate": found.get("candidate", ""),
+                            "sdpMid": found.get("sdpMid"),
+                            "sdpMLineIndex": found.get("sdpMLineIndex"),
+                        },
+                        sdp_plan,
+                    )
                     # Hold pre-answer native candidates until the native answer succeeds, so
                     # candidates from a failed native session never leak into a fallback session.
                     if is_native and not answered:
@@ -1032,17 +1367,23 @@ async def handle_offer(box, token, entry, attempt, run):
         # Frigate's native WebRTC hands the offer to its go2rtc, so a muted card marks audio inactive
         # there too (PLAN-20261209-camera-icons-and-rtsp-setup T10); other native providers keep the SDP.
         mute_domain = "go2rtc" if has_native and _is_frigate(entity) else primary_domain
-        primary_sdp = _offer_sdp_for_provider(reply["sdp"], offer_muted, mute_domain)
+        sdp_plan = None
+        if _camera_data_channel(entity):
+            primary_sdp, sdp_plan = _adapt_data_channel_offer(reply["sdp"])
+            muted_rewritten = False
+        else:
+            primary_sdp = _offer_sdp_for_provider(reply["sdp"], offer_muted, mute_domain)
+            muted_rewritten = primary_sdp != reply["sdp"]
         if st is not None:
             st["last_path"] = "native" if has_native else "provider"
             st["last_provider"] = primary_domain
-            if primary_sdp != reply["sdp"]:
+            if muted_rewritten:
                 st["muted_audio_sdps"] += 1
         try:
             span("provider_call")
             try:
                 await entity.async_handle_async_webrtc_offer(
-                    primary_sdp, session_id, make_sender(session_id, has_native)
+                    primary_sdp, session_id, make_sender(session_id, has_native, sdp_plan)
                 )
             except Exception as err:  # noqa: BLE001 - try HA's registered WebRTC provider before failing
                 native_exc = err

@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.15.4
+
+<!-- release:v0.15.4 -->
+### Ten illustrated Pro Looks, clearer cards over video, and Herald Anywhere
+
+**New in 0.15.4**
+
+- **Google Nest WebRTC cameras (Android/Fire TV `0.15.4`, Samsung `0.6.7`, LG `0.5.4`, Home Assistant `0.15.4`).** Fixed WebRTC offer section ordering (`audio`, `video`, `application`) for cameras that require a data channel, such as Google Nest doorbells and cameras. Updated both the TV camera player (Android TV, LG webOS including software video mode, and Samsung Tizen) and the Home Assistant integration so older TV apps are covered too, and added a short safe hint to warning logs for known offer errors ([#25](https://github.com/iwinties/herald/issues/25)).
+- **Samsung Tizen 5.0–8.x startup hardening (`0.6.7`).** Hardened early startup on older Samsung TVs (such as 2020 QLED / Tizen 5.5 models) by removing native DNS-SD construction on API 4.0 in favor of the built-in LAN responder, pairing matching OpenSSL library families cleanly, deferring Chromium webview, text-to-speech and settings gallery initialization until after Herald opens and serves `/v1/info`, and recording safe local startup diagnostics.
+- **Samsung Tizen installer diagnostics & reliability (`0.1.8`).** Added privacy-safe TV version, launch status and port `7979` reachability diagnostics to TV checks and installs, preserved package installation outcomes when a TV rejects or times out on auto-launch, normalized prefixed Tizen platform strings across package selection and automatic updates, and tightened port and platform validation across the wizard and CLI.
+
+**Highlights from 0.15.2**
+
+**Ten new built-in Pro Looks**
+
+- Try `look: postcard` on a delivery alert for an airmail stamp and ticket-shaped buttons. Choose **Deep Sea** with **Look layout** in Quick Controls to turn your lights and shades into gauges.
+- [See all ten cards and matching panels](https://github.com/iwinties/herald/blob/v0.15.4/docs/STYLES.md#illustrated-looks). Preview and edit them for free in Studio. Using them on TV requires Pro and an updated receiver (`0.15.4`, Samsung `0.6.7`, LG `0.5.4`). They use no custom Look slots.
+
+| Notification | Quick Controls | Notification | Quick Controls |
+| --- | --- | --- | --- |
+| <img src="https://raw.githubusercontent.com/iwinties/herald/v0.15.4/docs/images/looks/monument.webp" width="224" alt="Monument notification"><br>**Monument** | <img src="https://raw.githubusercontent.com/iwinties/herald/v0.15.4/docs/images/looks/controls-monument.webp" width="112" alt="Monument Quick Controls"> | <img src="https://raw.githubusercontent.com/iwinties/herald/v0.15.4/docs/images/looks/matcha.webp" width="224" alt="Matcha notification"><br>**Matcha** | <img src="https://raw.githubusercontent.com/iwinties/herald/v0.15.4/docs/images/looks/controls-matcha.webp" width="112" alt="Matcha Quick Controls"> |
+| <img src="https://raw.githubusercontent.com/iwinties/herald/v0.15.4/docs/images/looks/signal-box.webp" width="224" alt="Signal Box notification"><br>**Signal Box** | <img src="https://raw.githubusercontent.com/iwinties/herald/v0.15.4/docs/images/looks/controls-signal-box.webp" width="112" alt="Signal Box Quick Controls"> | <img src="https://raw.githubusercontent.com/iwinties/herald/v0.15.4/docs/images/looks/postcard.webp" width="224" alt="Postcard notification"><br>**Postcard** | <img src="https://raw.githubusercontent.com/iwinties/herald/v0.15.4/docs/images/looks/controls-postcard.webp" width="112" alt="Postcard Quick Controls"> |
+| <img src="https://raw.githubusercontent.com/iwinties/herald/v0.15.4/docs/images/looks/deep-sea.webp" width="224" alt="Deep Sea notification"><br>**Deep Sea** | <img src="https://raw.githubusercontent.com/iwinties/herald/v0.15.4/docs/images/looks/controls-deep-sea.webp" width="112" alt="Deep Sea Quick Controls"> | <img src="https://raw.githubusercontent.com/iwinties/herald/v0.15.4/docs/images/looks/lilac-press.webp" width="224" alt="Lilac Press notification"><br>**Lilac Press** | <img src="https://raw.githubusercontent.com/iwinties/herald/v0.15.4/docs/images/looks/controls-lilac-press.webp" width="112" alt="Lilac Press Quick Controls"> |
+| <img src="https://raw.githubusercontent.com/iwinties/herald/v0.15.4/docs/images/looks/speedway.webp" width="224" alt="Speedway notification"><br>**Speedway** | <img src="https://raw.githubusercontent.com/iwinties/herald/v0.15.4/docs/images/looks/controls-speedway.webp" width="112" alt="Speedway Quick Controls"> | <img src="https://raw.githubusercontent.com/iwinties/herald/v0.15.4/docs/images/looks/rosewater.webp" width="224" alt="Rosewater notification"><br>**Rosewater** | <img src="https://raw.githubusercontent.com/iwinties/herald/v0.15.4/docs/images/looks/controls-rosewater.webp" width="112" alt="Rosewater Quick Controls"> |
+| <img src="https://raw.githubusercontent.com/iwinties/herald/v0.15.4/docs/images/looks/nocturne.webp" width="224" alt="Nocturne notification"><br>**Nocturne** | <img src="https://raw.githubusercontent.com/iwinties/herald/v0.15.4/docs/images/looks/controls-nocturne.webp" width="112" alt="Nocturne Quick Controls"> | <img src="https://raw.githubusercontent.com/iwinties/herald/v0.15.4/docs/images/looks/ink-wash.webp" width="224" alt="Ink Wash notification"><br>**Ink Wash** | <img src="https://raw.githubusercontent.com/iwinties/herald/v0.15.4/docs/images/looks/controls-ink-wash.webp" width="112" alt="Ink Wash Quick Controls"> |
+
+**Herald Anywhere**
+
+- **Message your TV from away, without a VPN or a Herald account.** Herald Anywhere is now live for Android TV, Fire TV, Samsung Tizen and LG webOS with Herald TV Companion `1.2.0`, included with the monthly and yearly plans while active. Messages and remote replies travel end-to-end encrypted and stay off until you turn them on at home. [How Herald Anywhere works](https://github.com/iwinties/herald/blob/v0.15.4/docs/ANYWHERE.md)
+
+**Look legibility, Home Assistant & receivers**
+
+- **Clearer cards and matching Quick Controls across TVs.** Improved contrast over bright video across the built-in Look catalog and aligned card and Quick Controls styling across Android TV (`0.15.4`), Samsung (`0.6.7`), LG (`0.5.4`) and Design Studio.
+- **Google TV replacement remotes now work with Remote buttons.** Herald used to skip a remote that Android calls a "Keyboard". Thanks [@djevrek](https://github.com/djevrek) ([#24](https://github.com/iwinties/herald/issues/24)).
+- **Reliability fixes across receivers, Home Assistant and installers.** Fixed ADB permission/restart checks, household license persistence and usage-statistics opt-out handling in Home Assistant; receiver stability and display fixes on Android TV (`0.15.4`), Samsung (`0.6.7`) and LG (`0.5.4`); Samsung Tizen installer `0.1.8` (including `cert capture`, browser DevTools paste formats, CA lookup hardening, and launch/reachability diagnostics); and LG webOS installer `0.1.11` (stricter `.ipk` control validation).
+
+**Updating** · Update the TV app and Home Assistant integration to `0.15.4` in any order, restart Home Assistant, and update the Samsung (`0.1.8`) or LG (`0.1.11`) installer if you use one. Eligible TVs with [daily auto-updates](https://github.com/iwinties/herald/blob/v0.15.4/docs/SETUP.md#automatic-tv-updates) (**Keep Herald updated daily, including prereleases** is on by default for eligible TVs and may briefly interrupt Herald) pick up `0.15.4` / Samsung `0.6.7` / LG `0.5.4` automatically; Google Play updates on its own schedule.
+<!-- /release -->
+
 ## 0.15.3
 
 <!-- release:v0.15.3 -->

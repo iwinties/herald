@@ -95,6 +95,7 @@ public sealed class MockSdbdServer : IAsyncDisposable, IDisposable
     public bool RejectTrailingColonOnCapability { get; set; }
     public string? SyncFailMessage { get; set; }
     public Func<string, string>? CustomShellHandler { get; set; }
+    public Func<string, CancellationToken, Task<string?>>? CustomAppId2PidHandler { get; set; }
 
     public ConcurrentDictionary<string, byte[]> PushedFiles { get; } = new(StringComparer.Ordinal);
     public ConcurrentDictionary<string, int> PushedFileModes { get; } = new(StringComparer.Ordinal);
@@ -262,6 +263,29 @@ public sealed class MockSdbdServer : IAsyncDisposable, IDisposable
                             Encoding.UTF8.GetBytes(output),
                             negotiatedMax,
                             ct).ConfigureAwait(false);
+                    }
+                    else if (destination.StartsWith("appid2pid:", StringComparison.Ordinal) &&
+                             CustomAppId2PidHandler is not null)
+                    {
+                        string appId = destination.Substring("appid2pid:".Length);
+                        string? response = await CustomAppId2PidHandler(appId, ct).ConfigureAwait(false);
+                        if (response is null)
+                        {
+                            await SdbProtocol.WriteMessageAsync(
+                                stream,
+                                new SdbMessage(SdbCommand.CLSE, serverRemoteId, clientLocalId),
+                                ct).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            await SendStreamPayloadAndCloseAsync(
+                                stream,
+                                serverRemoteId,
+                                clientLocalId,
+                                Encoding.UTF8.GetBytes(response),
+                                negotiatedMax,
+                                ct).ConfigureAwait(false);
+                        }
                     }
                     else
                     {

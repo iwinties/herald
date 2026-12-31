@@ -168,7 +168,7 @@ Sideloaded Fire TV APKs activate Herald Pro through web checkout at `herald.tbrk
 
 ## Samsung Tizen
 
-**Preview** · Tizen 4.0 or later (2018+) · Herald `0.6.6` · Installer `0.1.7`
+**Preview** · Tizen 4.0 or later (2018+) · Herald `0.6.7` · Installer `0.1.8`
 
 You’ll need a free Samsung account and a TV on the same network as the installer.
 
@@ -237,7 +237,7 @@ Some sets can decode only one video stream at a time. If an image freezes when y
 
 <a id="lg-webos-preview"></a>
 
-**Preview** · webOS TV 22 or later · Herald `0.5.3` · Installer `0.1.11`
+**Preview** · webOS TV 22 or later · Herald `0.5.4` · Installer `0.1.11`
 
 Use the **Overlay** package for alerts, cameras and pairing. It’s the default. **Store Preview** is a separate gallery that replaces the receiver and can’t receive alerts.
 
@@ -334,9 +334,9 @@ Check that the fingerprint matches the one on the TV before you enter the six-di
 Update in place to keep your pairings, settings and [original Free limits](MIGRATION.md#keep-your-original-free-limits).
 
 - Use the installer for [Samsung](#update-samsung) or [LG](#update-lg). [Check daily updates](#samsung-tizen-and-lg-webos-installers).
-- Update the **Home Assistant** integration to `0.15.3` in **Settings → Updates** (2026.11+) or HACS (2026.10), then restart Home Assistant. Updating the integration alone leaves your TV app unchanged.
+- Update the **Home Assistant** integration to `0.15.4` in **Settings → Updates** (2026.11+) or HACS (2026.10), then restart Home Assistant. Updating the integration alone leaves your TV app unchanged.
 
-[What changed in 0.15.3](../CHANGELOG.md#0153)
+[What changed in 0.15.4](../CHANGELOG.md#0154)
 
 ### Android and Fire TV updates
 

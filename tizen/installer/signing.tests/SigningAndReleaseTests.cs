@@ -105,6 +105,12 @@ public static class SigningAndReleaseTests
         AssertEqual(TvVersionCompatibility.Unknown, TizenPackageInspector.CheckTvVersionCompatibility("", "9.0"), "empty vs 9.0");
         AssertEqual(TvVersionCompatibility.Unknown, TizenPackageInspector.CheckTvVersionCompatibility("Tizen 9.0", "9.0"), "non-numeric vs 9.0");
         AssertEqual(TvVersionCompatibility.Unknown, TizenPackageInspector.CheckTvVersionCompatibility("9.0", null), "9.0 vs null");
+        AssertEqual(TvVersionCompatibility.Compatible, TizenPackageInspector.CheckTvVersionCompatibility("tizen_5.5", "4.0"), "tizen_5.5 vs 4.0");
+        AssertEqual(TvVersionCompatibility.Unknown, TizenPackageInspector.CheckTvVersionCompatibility("5.5 not supported", "4.0"), "numeric-leading prose vs 4.0");
+        AssertEqual(TvVersionCompatibility.Unknown, TizenPackageInspector.CheckTvVersionCompatibility("tizen-5.5 invalid version", "4.0"), "prefixed trailing prose vs 4.0");
+        AssertEqual(true, HeraldReleaseClient.PrefersTizen40Package("tizen_5.5"), "tizen_5.5 prefers tizen40");
+        AssertEqual(false, HeraldReleaseClient.PrefersTizen40Package("5.5 not supported"), "numeric-leading prose does not match tizen40");
+        AssertEqual(false, HeraldReleaseClient.PrefersTizen40Package("tizen_9.0"), "tizen_9.0 prefers 9.0");
     }
 
     private static void TestZipSafetyRejections()
@@ -656,6 +662,21 @@ public static class SigningAndReleaseTests
             rejectedMissingEdition = ex.Message.Contains("tizen40", StringComparison.OrdinalIgnoreCase);
         }
         AssertTrue(rejectedMissingEdition, "Missing tizen40 edition in tagged release must fail closed");
+
+        // Explicitly malformed platform strings must fail closed instead of guessing api9.
+        foreach (string badPlatform in new[] { "5.5 not supported", "tizen-5.5 invalid version", "Tizen 9.0" })
+        {
+            bool rejectedBadPlatform = false;
+            try
+            {
+                await client.FetchLatestTizenReleaseAsync(targetTvPlatformVersion: badPlatform).ConfigureAwait(false);
+            }
+            catch (InvalidDataException)
+            {
+                rejectedBadPlatform = true;
+            }
+            AssertTrue(rejectedBadPlatform, $"Malformed platform '{badPlatform}' must fail closed before package selection");
+        }
     }
 
     private static async Task TestReleaseClientSha256MismatchFailsClosedAsync()

@@ -440,14 +440,13 @@ public static class TizenPackageInspector
     private static bool TryParseNumericVersion(string? raw, out int[] parts)
     {
         parts = Array.Empty<int>();
-        if (string.IsNullOrWhiteSpace(raw))
+        if (!HeraldReleaseClient.TryNormalizePlatformVersion(raw, out string normalized))
             return false;
 
-        string trimmed = raw.Trim();
-        if (!NumericVersionPattern.IsMatch(trimmed))
+        if (!NumericVersionPattern.IsMatch(normalized))
             return false;
 
-        string[] tokens = trimmed.Split('.');
+        string[] tokens = normalized.Split('.');
         int[] parsed = new int[4];
         for (int i = 0; i < tokens.Length; i++)
         {

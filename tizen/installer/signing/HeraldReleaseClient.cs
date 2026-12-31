@@ -144,18 +144,56 @@ public sealed class HeraldReleaseClient : IDisposable
         !string.IsNullOrWhiteSpace(assetName) && Tizen40AssetPattern.IsMatch(assetName);
 
     /// <summary>
+    /// Normalizes supported Tizen platform version tokens (e.g. <c>"5.5"</c>, <c>"tizen_5.5"</c>,
+    /// <c>"tizen-4.0"</c>) to a dotted numeric version string. Rejects prose or malformed values.
+    /// </summary>
+    public static bool TryNormalizePlatformVersion(string? raw, out string normalized)
+    {
+        normalized = string.Empty;
+        if (string.IsNullOrWhiteSpace(raw) || raw.Length > 32)
+            return false;
+
+        string token = raw.Trim();
+        if (token.StartsWith("tizen_", StringComparison.OrdinalIgnoreCase) ||
+            token.StartsWith("tizen-", StringComparison.OrdinalIgnoreCase))
+        {
+            token = token[6..];
+        }
+
+        if (token.Length == 0)
+            return false;
+
+        string[] segments = token.Split('.');
+        if (segments.Length == 0 || segments.Length > 4)
+            return false;
+
+        for (int i = 0; i < segments.Length; i++)
+        {
+            if (segments[i].Length == 0 ||
+                !int.TryParse(
+                    segments[i],
+                    System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out _))
+                return false;
+        }
+
+        normalized = string.Join(".", segments);
+        return true;
+    }
+
+    /// <summary>
     /// Returns <see langword="true"/> when a Samsung TV's reported <c>platform_version</c> is in
     /// the Tizen 4.0–8.x range and should receive the ElmSharp <c>tizen40</c> receiver package
     /// instead of the Tizen 9.0+ NUI package.
     /// </summary>
     public static bool PrefersTizen40Package(string? tvPlatformVersion)
     {
-        if (string.IsNullOrWhiteSpace(tvPlatformVersion))
+        if (!TryNormalizePlatformVersion(tvPlatformVersion, out string normalized))
             return false;
 
-        string trimmed = tvPlatformVersion.Trim();
-        int cut = trimmed.IndexOfAny(new[] { '.', ' ', '-', '_', '+' });
-        string majorToken = cut > 0 ? trimmed[..cut] : trimmed;
+        int dot = normalized.IndexOf('.');
+        string majorToken = dot > 0 ? normalized[..dot] : normalized;
         return int.TryParse(
                    majorToken,
                    System.Globalization.NumberStyles.None,
@@ -174,6 +212,12 @@ public sealed class HeraldReleaseClient : IDisposable
     {
         ValidateRepoSegment(owner, nameof(owner));
         ValidateRepoSegment(repo, nameof(repo));
+        if (!string.IsNullOrWhiteSpace(targetTvPlatformVersion) &&
+            !TryNormalizePlatformVersion(targetTvPlatformVersion, out _))
+        {
+            throw new InvalidDataException(
+                $"Unrecognized TV Tizen platform version '{targetTvPlatformVersion.Trim()}'; cannot select a compatible receiver package.");
+        }
 
         string baseStr = _apiBaseUri.ToString().TrimEnd('/');
         var releasesUri = new Uri($"{baseStr}/repos/{owner}/{repo}/releases");

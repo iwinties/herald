@@ -470,11 +470,17 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
                 {
                     timeoutSec = Math.Clamp(tVal, 1.0, 20.0);
                 }
-                restPort = TryGetInt(doc.RootElement, "restPort") ?? restPort;
-                heraldPort = TryGetInt(doc.RootElement, "heraldPort") ?? heraldPort;
-                sdbPort = TryGetInt(doc.RootElement, "sdbPort") ?? sdbPort;
+                restPort = ReadOptionalPort(doc.RootElement, "restPort", restPort, request);
+                heraldPort = ReadOptionalPort(doc.RootElement, "heraldPort", heraldPort, request);
+                sdbPort = ReadOptionalPort(doc.RootElement, "sdbPort", sdbPort, request);
                 requiredApi = TryGetString(doc.RootElement, "requiredApiVersion");
             }
+        }
+        else
+        {
+            restPort = ParseOptionalPort(GetSingleRawQueryParam(request.Url?.Query, "restPort"), "restPort", restPort);
+            heraldPort = ParseOptionalPort(GetSingleRawQueryParam(request.Url?.Query, "heraldPort"), "heraldPort", heraldPort);
+            sdbPort = ParseOptionalPort(GetSingleRawQueryParam(request.Url?.Query, "sdbPort"), "sdbPort", sdbPort);
         }
 
         IReadOnlyList<string> hostIps = _options.LocalLanIpsOverride ?? TvDiscovery.GetLocalLanAddresses();
@@ -497,9 +503,9 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
         JsonElement root = doc.RootElement;
         string ip = TryGetString(root, "ip") ?? throw new ArgumentException("Missing required 'ip' field.");
         bool probeSdb = TryGetBool(root, "probeSdb") ?? true;
-        int restPort = TryGetInt(root, "restPort") ?? _options.DefaultRestPort;
-        int heraldPort = TryGetInt(root, "heraldPort") ?? _options.DefaultHeraldPort;
-        int sdbPort = TryGetInt(root, "sdbPort") ?? _options.DefaultSdbPort;
+        int restPort = ReadOptionalPort(root, "restPort", _options.DefaultRestPort, request);
+        int heraldPort = ReadOptionalPort(root, "heraldPort", _options.DefaultHeraldPort, request);
+        int sdbPort = ReadOptionalPort(root, "sdbPort", _options.DefaultSdbPort, request);
         string? requiredApi = TryGetString(root, "requiredApiVersion");
 
         IReadOnlyList<string> hostIps = _options.LocalLanIpsOverride ?? TvDiscovery.GetLocalLanAddresses();
@@ -658,7 +664,7 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
         bool useCaptured = TryGetBool(root, "useCaptured") ?? string.IsNullOrWhiteSpace(callbackInput);
         bool allowAuthorRotation = TryGetBool(root, "allowAuthorRotation") ?? false;
         string? tvIp = TryGetString(root, "tvIp");
-        int sdbPort = TryGetInt(root, "sdbPort") ?? _options.DefaultSdbPort;
+        int sdbPort = ReadOptionalPort(root, "sdbPort", _options.DefaultSdbPort, request);
 
         string privilegeRaw = TryGetString(root, "privilege") ?? "public";
         SamsungPrivilegeLevel privilege = privilegeRaw.Equals("partner", StringComparison.OrdinalIgnoreCase)
@@ -962,9 +968,9 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
                 reinstallOnMismatch = TryGetBool(root, "reinstallOnAuthorMismatch") ?? false;
                 enableBootstrap = TryGetBool(root, "bootstrap") ?? false;
                 bootstrapClient = TryGetString(root, "bootstrapClient");
-                sdbPort = TryGetInt(root, "sdbPort") ?? sdbPort;
-                restPort = TryGetInt(root, "restPort") ?? restPort;
-                heraldPort = TryGetInt(root, "heraldPort") ?? heraldPort;
+                sdbPort = ReadOptionalPort(root, "sdbPort", sdbPort, request);
+                restPort = ReadOptionalPort(root, "restPort", restPort, request);
+                heraldPort = ReadOptionalPort(root, "heraldPort", heraldPort, request);
             }
             else
             {
@@ -1000,9 +1006,24 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
                 reinstallOnMismatch = string.Equals(GetParam("reinstallOnAuthorMismatch"), "true", StringComparison.OrdinalIgnoreCase);
                 enableBootstrap = string.Equals(GetParam("bootstrap"), "true", StringComparison.OrdinalIgnoreCase);
                 bootstrapClient = GetParam("bootstrapClient");
-                sdbPort = ParseOptionalInt(GetParam("sdbPort"), sdbPort);
-                restPort = ParseOptionalInt(GetParam("restPort"), restPort);
-                heraldPort = ParseOptionalInt(GetParam("heraldPort"), heraldPort);
+                string? GetRawPortParam(string key)
+                {
+                    List<string> queryVals = GetAllRawQueryParams(request.Url?.Query, key);
+                    if (queryVals.Count > 1)
+                    {
+                        throw new ArgumentException($"Duplicate '{key}' query parameters are not permitted.");
+                    }
+                    bool hasField = fields.TryGetValue(key, out string? fieldVal);
+                    if (hasField && queryVals.Count == 1)
+                    {
+                        throw new ArgumentException($"Ambiguous '{key}': specified in both form field and query string.");
+                    }
+                    return hasField ? fieldVal : (queryVals.Count == 1 ? queryVals[0] : null);
+                }
+
+                sdbPort = ParseOptionalPort(GetRawPortParam("sdbPort"), "sdbPort", sdbPort);
+                restPort = ParseOptionalPort(GetRawPortParam("restPort"), "restPort", restPort);
+                heraldPort = ParseOptionalPort(GetRawPortParam("heraldPort"), "heraldPort", heraldPort);
 
                 uploadedTempDir = InstallerWorkflow.CreatePrivateTempDirectory();
                 uploadedTpkPath = Path.Combine(uploadedTempDir, "uploaded.tpk");
@@ -1013,6 +1034,10 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
             {
                 throw new ArgumentException("Missing required 'tvIp' parameter.");
             }
+
+            ValidatePort(sdbPort, "sdbPort");
+            ValidatePort(restPort, "restPort");
+            ValidatePort(heraldPort, "heraldPort");
 
             string normalizedTvIp = tvIp.Trim();
             string tvLockKey = CanonicalizeTvLockKey(normalizedTvIp, sdbPort);
@@ -1061,7 +1086,7 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
                         installOptions,
                         onProgress: evt => jobState.AddEvent(evt.Stage, evt.Percent, evt.Message),
                         ct: _cts?.Token ?? CancellationToken.None).ConfigureAwait(false);
-                    if (result.Success)
+                    if (result.Success || result.PackageInstalled)
                     {
                         string status;
                         try { status = Updates.AfterInstall(installOptions, result, autoUpdates); }
@@ -1125,7 +1150,7 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
         string tvIp = TryGetString(root, "tvIp") ?? TryGetString(root, "ip")
             ?? throw new ArgumentException("Missing required 'tvIp' field.");
         string appId = TryGetString(root, "appId") ?? CliCommandRouter.DefaultAppId;
-        int sdbPort = TryGetInt(root, "sdbPort") ?? _options.DefaultSdbPort;
+        int sdbPort = ReadOptionalPort(root, "sdbPort", _options.DefaultSdbPort, request);
 
         await using var sdb = new SdbClient(tvIp.Trim(), sdbPort, authKeyProvider: _sdbAuthKeyProvider);
         await sdb.ConnectAsync(ct).ConfigureAwait(false);
@@ -1142,7 +1167,7 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
         string tvIp = TryGetString(root, "tvIp") ?? TryGetString(root, "ip")
             ?? throw new ArgumentException("Missing required 'tvIp' field.");
         string packageId = TryGetString(root, "packageId") ?? TryGetString(root, "pkgId") ?? CliCommandRouter.DefaultPackageId;
-        int sdbPort = TryGetInt(root, "sdbPort") ?? _options.DefaultSdbPort;
+        int sdbPort = ReadOptionalPort(root, "sdbPort", _options.DefaultSdbPort, request);
 
         string key = CanonicalizeTvLockKey(tvIp, sdbPort);
         if (!_activeTvJobs.TryAdd(key, "uninstall")) throw new ConflictException("TV is busy.");
@@ -1548,10 +1573,13 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
                 }
                 else if (!string.IsNullOrWhiteSpace(name))
                 {
-                    if (string.Equals(name, "sha256", StringComparison.OrdinalIgnoreCase) &&
+                    if ((string.Equals(name, "sha256", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(name, "sdbPort", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(name, "restPort", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(name, "heraldPort", StringComparison.OrdinalIgnoreCase)) &&
                         formFields.ContainsKey(name))
                     {
-                        throw new ArgumentException("Duplicate 'sha256' multipart form fields are not permitted.");
+                        throw new ArgumentException($"Duplicate '{name}' multipart form fields are not permitted.");
                     }
                     formFields[name] = Encoding.UTF8.GetString(rawBody, bodyStart, bodyLen).Trim();
                 }
@@ -1731,14 +1759,6 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
         return values;
     }
 
-    private static int ParseOptionalInt(string? raw, int fallback)
-    {
-        return !string.IsNullOrWhiteSpace(raw) &&
-               int.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int v)
-            ? v
-            : fallback;
-    }
-
     private static string? TryGetString(JsonElement obj, string name) =>
         obj.ValueKind == JsonValueKind.Object &&
         obj.TryGetProperty(name, out JsonElement el) &&
@@ -1753,13 +1773,87 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
             ? el.GetBoolean()
             : null;
 
-    private static int? TryGetInt(JsonElement obj, string name) =>
-        obj.ValueKind == JsonValueKind.Object &&
-        obj.TryGetProperty(name, out JsonElement el) &&
-        el.ValueKind == JsonValueKind.Number &&
-        el.TryGetInt32(out int v)
-            ? v
-            : null;
+    private static string? GetSingleRawQueryParam(string? rawQuery, string key)
+    {
+        List<string> vals = GetAllRawQueryParams(rawQuery, key);
+        if (vals.Count > 1)
+        {
+            throw new ArgumentException($"Duplicate '{key}' query parameters are not permitted.");
+        }
+        return vals.Count == 1 ? vals[0] : null;
+    }
+
+    private static int ReadOptionalPort(JsonElement obj, string name, int fallback, HttpListenerRequest? request = null)
+    {
+        string? queryVal = request is not null ? GetSingleRawQueryParam(request.Url?.Query, name) : null;
+        int jsonPropCount = 0;
+        JsonElement el = default;
+        if (obj.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty prop in obj.EnumerateObject())
+            {
+                if (string.Equals(prop.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    jsonPropCount++;
+                    el = prop.Value;
+                }
+            }
+        }
+
+        if (jsonPropCount > 1)
+        {
+            throw new ArgumentException($"Duplicate '{name}' properties in JSON body are not permitted.");
+        }
+
+        if (jsonPropCount == 1)
+        {
+            if (queryVal is not null)
+            {
+                throw new ArgumentException($"Ambiguous '{name}': specified in both JSON body and query string.");
+            }
+
+            if (el.ValueKind != JsonValueKind.Number || !el.TryGetInt32(out int v))
+            {
+                throw new ArgumentException($"Invalid '{name}' value: port must be an integer between 1 and 65535.");
+            }
+
+            ValidatePort(v, name);
+            return v;
+        }
+
+        if (queryVal is not null)
+        {
+            return ParseOptionalPort(queryVal, name, fallback);
+        }
+
+        return fallback;
+    }
+
+    private static int ParseOptionalPort(string? raw, string name, int fallback)
+    {
+        if (raw is null)
+        {
+            return fallback;
+        }
+
+        string trimmed = raw.Trim();
+        if (trimmed.Length == 0 ||
+            !int.TryParse(trimmed, NumberStyles.None, CultureInfo.InvariantCulture, out int v))
+        {
+            throw new ArgumentException($"Invalid '{name}' value: port must be an integer between 1 and 65535.");
+        }
+
+        ValidatePort(v, name);
+        return v;
+    }
+
+    private static void ValidatePort(int port, string name)
+    {
+        if (port is < 1 or > 65535)
+        {
+            throw new ArgumentException($"Invalid '{name}' value {port}: port must be between 1 and 65535.");
+        }
+    }
 
     private static int AllocateFreeLoopbackPort()
     {

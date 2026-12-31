@@ -726,7 +726,7 @@ public sealed class SdbClient : IAsyncDisposable, IDisposable
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static readonly Regex PidExplicitRegex = new(
-        @"\bpid\s*[:=\[]\s*(\d{1,9})",
+        @"\bpid\s*(?:\[\s*(\d{1,9})\s*\]|[:=]\s*(\d{1,9})(?=\s|\)|,|;|$))",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly Regex PidBareLineRegex = new(
@@ -735,6 +735,18 @@ public sealed class SdbClient : IAsyncDisposable, IDisposable
 
     private static readonly Regex LaunchFailureRegex = new(
         @"\b(?:not|no|never|unsuccessful(?:ly)?|unable|cannot|can't|couldn't|wasn't|isn't|didn't|doesn't|won't|fail(?:ed|ure|ing|s)?|error(?:s)?|denied|invalid|refused|unknown|missing|abort(?:ed)?|exception)\b|val\s*\[\s*(?:fail|err|false|no|ng)\b",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex LaunchBracketPairStatusRegex = new(
+        @"\[\s*([+-]?\d+)\s*,\s*([+-]?\d+)\s*\]",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex LaunchCmdRetStatusRegex = new(
+        @"\bcmd_ret\s*[:=]\s*([+-]?\d+)\b",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex LaunchReturnCodeStatusRegex = new(
+        @"\b(?:ret|rc|err(?:or)?_?code)\s*[:=]\s*([+-]?\d+)\b",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private readonly SemaphoreSlim _streamGate = new(1, 1);
@@ -1603,12 +1615,7 @@ public sealed class SdbClient : IAsyncDisposable, IDisposable
         string output = await RunShellAsync($"0 execute {appId}", onOutput: null, ControlTimeout, cancellationToken)
             .ConfigureAwait(false);
 
-        bool hasFailureIndicator =
-            string.IsNullOrWhiteSpace(output) ||
-            output.Contains("WAS_FALSE", StringComparison.OrdinalIgnoreCase) ||
-            LaunchFailureRegex.IsMatch(output);
-
-        if (hasFailureIndicator)
+        if (HasLaunchFailureIndicator(output))
         {
             throw new SdbException($"Failed to launch app '{appId}': {output.Trim()}");
         }
@@ -1632,6 +1639,82 @@ public sealed class SdbClient : IAsyncDisposable, IDisposable
         return null;
     }
 
+    internal static bool HasLaunchFailureIndicator(string? output)
+    {
+        return string.IsNullOrWhiteSpace(output) ||
+               output.Contains("WAS_FALSE", StringComparison.OrdinalIgnoreCase) ||
+               HasLaunchNumericFailure(output) ||
+               LaunchFailureRegex.IsMatch(output);
+    }
+
+    internal static bool HasLaunchNumericFailure(string output)
+    {
+        foreach (Match match in LaunchBracketPairStatusRegex.Matches(output))
+        {
+            if (!int.TryParse(match.Groups[2].Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int code) ||
+                code < 0)
+            {
+                return true;
+            }
+        }
+
+        foreach (Match match in LaunchCmdRetStatusRegex.Matches(output))
+        {
+            if (!int.TryParse(match.Groups[1].Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int code) ||
+                code != 0)
+            {
+                return true;
+            }
+        }
+
+        foreach (Match match in LaunchReturnCodeStatusRegex.Matches(output))
+        {
+            if (!int.TryParse(match.Groups[1].Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int code) ||
+                code < 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Best-effort passive PID lookup via the SDB <c>appid2pid:&lt;appId&gt;</c> service.
+    /// Returns <see langword="null"/> when unsupported, empty, refused, or unrecognized.
+    /// </summary>
+    public async Task<int?> TryGetRunningPidAsync(string appId, CancellationToken cancellationToken = default)
+    {
+        ValidateIdentifier(appId, nameof(appId));
+
+        TimeSpan passiveLimit = TimeSpan.FromSeconds(2);
+        TimeSpan timeout = ControlTimeout > TimeSpan.Zero && ControlTimeout < passiveLimit
+            ? ControlTimeout
+            : passiveLimit;
+        using CancellationTokenSource timeoutCts = CreateLinkedTimeout(timeout, cancellationToken);
+        try
+        {
+            await using SdbStream stream = await OpenStreamAsync($"appid2pid:{appId}", timeoutCts.Token)
+                .ConfigureAwait(false);
+            string output = await stream.ReadAllUtf8Async(maxBytes: 4096, cancellationToken: timeoutCts.Token)
+                .ConfigureAwait(false);
+            if (HasLaunchFailureIndicator(output))
+            {
+                return null;
+            }
+
+            return TryParseLaunchedPid(output, out int pid) ? pid : null;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     /// <summary>
     /// Parses a launched process ID from <c>shell:0 execute</c> output when present.
     /// </summary>
@@ -1644,12 +1727,17 @@ public sealed class SdbClient : IAsyncDisposable, IDisposable
         }
 
         Match explicitMatch = PidExplicitRegex.Match(output);
-        if (explicitMatch.Success &&
-            int.TryParse(explicitMatch.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int parsed) &&
-            parsed > 0)
+        if (explicitMatch.Success)
         {
-            pid = parsed;
-            return true;
+            string digits = explicitMatch.Groups[1].Success
+                ? explicitMatch.Groups[1].Value
+                : explicitMatch.Groups[2].Value;
+            if (int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out int parsed) &&
+                parsed > 0)
+            {
+                pid = parsed;
+                return true;
+            }
         }
 
         string[] lines = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
@@ -1657,10 +1745,10 @@ public sealed class SdbClient : IAsyncDisposable, IDisposable
         {
             Match bareMatch = PidBareLineRegex.Match(line);
             if (bareMatch.Success &&
-                int.TryParse(bareMatch.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out parsed) &&
-                parsed > 0)
+                int.TryParse(bareMatch.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int bareParsed) &&
+                bareParsed > 0)
             {
-                pid = parsed;
+                pid = bareParsed;
                 return true;
             }
         }

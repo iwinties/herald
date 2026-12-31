@@ -27,7 +27,7 @@ public sealed record CliRuntimeOptions
 /// </summary>
 public static class CliCommandRouter
 {
-    public const string AppVersion = "0.1.7";
+    public const string AppVersion = "0.1.8";
     public const string DefaultAppId = "co.tbrkr.herald.tv";
     public const string DefaultPackageId = "co.tbrkr.herald";
 
@@ -211,6 +211,10 @@ public static class CliCommandRouter
         if (tv.HeraldInfo is not null)
         {
             rt.Out.WriteLine($"Herald Receiver: v{tv.HeraldInfo.Version ?? "?"} (TLS {tv.HeraldInfo.GroupedFingerprint})");
+        }
+        else if (tv.HeraldProbe is not null && tv.HeraldProbe.Outcome != HeraldProbeOutcome.Skipped)
+        {
+            rt.Out.WriteLine($"Herald Receiver: not responding on :{heraldPort} ({tv.HeraldProbe.Outcome})");
         }
         if (tv.Readiness.Instructions.Count > 0)
         {
@@ -727,12 +731,20 @@ public static class CliCommandRouter
             }
             rt.Error.WriteLine("Note: keep this secret out of logs; paste it into Home Assistant's Pairing secret field.");
         }
+        else if (result.Success && result.HeraldInfo is null && !string.IsNullOrWhiteSpace(result.Diagnostics?.Summary))
+        {
+            rt.Out.WriteLine($"Diagnostics: {result.Diagnostics.Summary}");
+        }
         else if (!result.Success)
         {
             rt.Error.WriteLine($"Install failed ({result.Blocker ?? "Error"}): {result.Error}");
             if (!string.IsNullOrWhiteSpace(result.Guidance))
             {
                 rt.Error.WriteLine($"Guidance: {result.Guidance}");
+            }
+            if (!string.IsNullOrWhiteSpace(result.Diagnostics?.Summary))
+            {
+                rt.Error.WriteLine($"Diagnostics: {result.Diagnostics.Summary}");
             }
         }
 

@@ -297,7 +297,7 @@ A TV with the [original Free limits](MIGRATION.md#keep-your-original-free-limits
 
 ### WebRTC cameras
 
-For cameras without a stream URL, such as Ring, Home Assistant can negotiate WebRTC through the paired TV connection. The TV must list `webrtc` in `video_transports`. Cloud cameras still need internet access.
+For cameras without a stream URL, such as Ring and WebRTC-only Nest cameras, Home Assistant can negotiate WebRTC through the paired TV connection. The TV must list `webrtc` in `video_transports`. Cloud cameras still need internet access.
 
 Set `transport` inside a card’s `video` or on a monitor source. With `auto`, a timed card can include an image backup. If the TV supports `stream_push_v1` and `fallback`, Home Assistant can send JPEGs over the paired connection even when the TV can’t reach Home Assistant.
 

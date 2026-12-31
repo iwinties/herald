@@ -1,7 +1,9 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -45,6 +47,35 @@ public sealed record HeraldReceiverInfo(
     bool? Busy = null);
 
 /// <summary>
+/// Normalized, privacy-safe classification codes for probing Herald's HTTPS <c>:7979/v1/info</c> endpoint.
+/// </summary>
+public static class HeraldProbeOutcome
+{
+    public const string Ok = "ok";
+    public const string ConnectionRefused = "connection_refused";
+    public const string Timeout = "timeout";
+    public const string Unreachable = "unreachable";
+    public const string Reset = "reset";
+    public const string TlsError = "tls_error";
+    public const string HttpError = "http_error";
+    public const string InvalidJson = "invalid_json";
+    public const string WrongApp = "wrong_app";
+    public const string CertMismatch = "cert_mismatch";
+    public const string Oversize = "oversize";
+    public const string Skipped = "skipped";
+    public const string Unknown = "unknown";
+}
+
+/// <summary>
+/// Typed outcome of probing a TV's Herald HTTPS <c>/v1/info</c> endpoint.
+/// </summary>
+public sealed record HeraldProbeResult(
+    HeraldReceiverInfo? Info,
+    string Outcome,
+    int? HttpStatus = null,
+    int ElapsedMs = 0);
+
+/// <summary>
 /// Combined discovery, capability, Herald receiver, and Developer Mode readiness snapshot for a single TV host.
 /// </summary>
 public sealed record DiscoveredTv(
@@ -53,7 +84,8 @@ public sealed record DiscoveredTv(
     SdbCapabilities? SdbCapabilities,
     HeraldReceiverInfo? HeraldInfo,
     TvReadinessReport Readiness,
-    string? SdbError = null)
+    string? SdbError = null,
+    HeraldProbeResult? HeraldProbe = null)
 {
     public string DisplayName => RestInfo?.Name ?? HeraldInfo?.Name ?? SdbCapabilities?.ModelName ?? Ip;
     public string? Duid => SdbCapabilities?.Duid;
@@ -621,11 +653,12 @@ public static class TvDiscovery
         }
 
         Task<TvRestInfo?> restTask = ProbeRestInfoAsync(targetIp, restPort, ct);
-        Task<HeraldReceiverInfo?> heraldTask = ProbeHeraldInfoAsync(targetIp, heraldPort, ct);
+        Task<HeraldProbeResult> heraldTask = ProbeHeraldDetailedAsync(targetIp, heraldPort, HeraldProbeTimeout, ct);
         await Task.WhenAll(restTask, heraldTask).ConfigureAwait(false);
 
         TvRestInfo? restInfo = await restTask.ConfigureAwait(false);
-        HeraldReceiverInfo? heraldInfo = await heraldTask.ConfigureAwait(false);
+        HeraldProbeResult heraldProbe = await heraldTask.ConfigureAwait(false);
+        HeraldReceiverInfo? heraldInfo = heraldProbe.Info;
 
         SdbCapabilities? sdbCapabilities = null;
         string? sdbError = null;
@@ -678,7 +711,8 @@ public static class TvDiscovery
             SdbCapabilities: sdbCapabilities,
             HeraldInfo: heraldInfo,
             Readiness: readiness,
-            SdbError: sdbError);
+            SdbError: sdbError,
+            HeraldProbe: heraldProbe);
     }
 
     /// <summary>
@@ -888,15 +922,27 @@ public static class TvDiscovery
     /// </summary>
     public static HeraldReceiverInfo? ParseAndVerifyHeraldInfoJson(string json, string? observedLeafCertSha256)
     {
-        if (string.IsNullOrWhiteSpace(json) || string.IsNullOrWhiteSpace(observedLeafCertSha256))
+        return ParseAndVerifyHeraldInfoDetailed(json, observedLeafCertSha256).Info;
+    }
+
+    internal static (HeraldReceiverInfo? Info, string Outcome) ParseAndVerifyHeraldInfoDetailed(
+        string json,
+        string? observedLeafCertSha256)
+    {
+        if (string.IsNullOrWhiteSpace(json))
         {
-            return null;
+            return (null, HeraldProbeOutcome.InvalidJson);
+        }
+
+        if (string.IsNullOrWhiteSpace(observedLeafCertSha256))
+        {
+            return (null, HeraldProbeOutcome.CertMismatch);
         }
 
         string expectedHex = observedLeafCertSha256.Trim().ToLowerInvariant();
         if (expectedHex.Length != 64 || !IsLowerHex(expectedHex))
         {
-            return null;
+            return (null, HeraldProbeOutcome.CertMismatch);
         }
 
         try
@@ -905,13 +951,13 @@ public static class TvDiscovery
             JsonElement root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
             {
-                return null;
+                return (null, HeraldProbeOutcome.InvalidJson);
             }
 
             string? app = ReadJsonStringOrScalar(root, "app");
             if (!string.Equals(app, "herald", StringComparison.Ordinal))
             {
-                return null;
+                return (null, HeraldProbeOutcome.WrongApp);
             }
 
             string? claimedCertSha = ReadJsonStringOrScalar(root, "cert_sha256")?.Trim().ToLowerInvariant();
@@ -919,10 +965,10 @@ public static class TvDiscovery
                 claimedCertSha.Length != 64 ||
                 !string.Equals(claimedCertSha, expectedHex, StringComparison.Ordinal))
             {
-                return null;
+                return (null, HeraldProbeOutcome.CertMismatch);
             }
 
-            return new HeraldReceiverInfo(
+            var info = new HeraldReceiverInfo(
                 App: app!,
                 Version: ReadJsonStringOrScalar(root, "version"),
                 Edition: ReadJsonStringOrScalar(root, "edition"),
@@ -936,10 +982,11 @@ public static class TvDiscovery
                 CompanionV1: ReadJsonBool(root, "companion_v1"),
                 GroupedFingerprint: FormatGroupedFingerprint(expectedHex),
                 Busy: ReadJsonBool(root, "busy"));
+            return (info, HeraldProbeOutcome.Ok);
         }
         catch (JsonException)
         {
-            return null;
+            return (null, HeraldProbeOutcome.InvalidJson);
         }
     }
 
@@ -984,12 +1031,25 @@ public static class TvDiscovery
         }
     }
 
-    private static async Task<HeraldReceiverInfo?> ProbeHeraldInfoAsync(string ip, int heraldPort, CancellationToken ct)
+    /// <summary>
+    /// Probes Herald's HTTPS <c>/v1/info</c> endpoint and returns a typed, privacy-safe outcome
+    /// distinguishing connection refusal, timeouts, TLS failures, HTTP errors, and verification mismatches.
+    /// </summary>
+    public static async Task<HeraldProbeResult> ProbeHeraldDetailedAsync(
+        string ip,
+        int heraldPort,
+        TimeSpan? timeout = null,
+        CancellationToken ct = default)
     {
         if (heraldPort is < 1 or > 65535)
         {
-            return null;
+            return new HeraldProbeResult(null, HeraldProbeOutcome.Skipped, null, 0);
         }
+
+        TimeSpan effectiveTimeout = timeout.HasValue && timeout.Value > TimeSpan.Zero
+            ? timeout.Value
+            : HeraldProbeTimeout;
+        var sw = Stopwatch.StartNew();
 
         string? observedLeafSha256 = null;
         using var handler = new HttpClientHandler
@@ -1014,9 +1074,9 @@ public static class TvDiscovery
             }
         };
 
-        using var http = new HttpClient(handler) { Timeout = HeraldProbeTimeout };
+        using var http = new HttpClient(handler) { Timeout = effectiveTimeout };
         using var reqCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        reqCts.CancelAfter(HeraldProbeTimeout);
+        reqCts.CancelAfter(effectiveTimeout);
 
         try
         {
@@ -1024,23 +1084,101 @@ public static class TvDiscovery
             using HttpResponseMessage response = await http
                 .GetAsync(url, HttpCompletionOption.ResponseHeadersRead, reqCts.Token)
                 .ConfigureAwait(false);
+            int statusCode = (int)response.StatusCode;
             if (!response.IsSuccessStatusCode)
             {
-                return null;
+                return new HeraldProbeResult(null, HeraldProbeOutcome.HttpError, statusCode, (int)sw.ElapsedMilliseconds);
             }
 
-            string? body = await ReadBoundedUtf8Async(response.Content, MaxHeraldResponseBytes, reqCts.Token)
+            (string? body, bool exceededLimit) = await ReadBoundedUtf8DetailedAsync(
+                    response.Content,
+                    MaxHeraldResponseBytes,
+                    reqCts.Token)
                 .ConfigureAwait(false);
-            return body is null ? null : ParseAndVerifyHeraldInfoJson(body, observedLeafSha256);
+            if (exceededLimit)
+            {
+                return new HeraldProbeResult(null, HeraldProbeOutcome.Oversize, statusCode, (int)sw.ElapsedMilliseconds);
+            }
+
+            if (body is null)
+            {
+                return new HeraldProbeResult(null, HeraldProbeOutcome.InvalidJson, statusCode, (int)sw.ElapsedMilliseconds);
+            }
+
+            (HeraldReceiverInfo? info, string outcome) = ParseAndVerifyHeraldInfoDetailed(body, observedLeafSha256);
+            return new HeraldProbeResult(info, outcome, statusCode, (int)sw.ElapsedMilliseconds);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            return null;
+            string outcome = ClassifyHeraldProbeException(ex, ct.IsCancellationRequested);
+            return new HeraldProbeResult(null, outcome, null, (int)sw.ElapsedMilliseconds);
         }
+    }
+
+    internal static string ClassifyHeraldProbeException(Exception ex, bool callerCancelled)
+    {
+        if (ex is OperationCanceledException && !callerCancelled)
+        {
+            return HeraldProbeOutcome.Timeout;
+        }
+
+        for (Exception? cur = ex; cur is not null; cur = cur.InnerException)
+        {
+            if (cur is AuthenticationException)
+            {
+                return HeraldProbeOutcome.TlsError;
+            }
+
+            if (cur is SocketException sock)
+            {
+                return sock.SocketErrorCode switch
+                {
+                    SocketError.ConnectionRefused => HeraldProbeOutcome.ConnectionRefused,
+                    SocketError.TimedOut => HeraldProbeOutcome.Timeout,
+                    SocketError.ConnectionReset or SocketError.ConnectionAborted or SocketError.Shutdown => HeraldProbeOutcome.Reset,
+                    SocketError.HostUnreachable or SocketError.NetworkUnreachable or SocketError.HostNotFound or SocketError.NoData => HeraldProbeOutcome.Unreachable,
+                    _ => HeraldProbeOutcome.Unknown
+                };
+            }
+
+            if (cur is HttpRequestException httpEx)
+            {
+                if (httpEx.HttpRequestError == HttpRequestError.SecureConnectionError)
+                {
+                    return HeraldProbeOutcome.TlsError;
+                }
+
+                if (httpEx.HttpRequestError == HttpRequestError.NameResolutionError)
+                {
+                    return HeraldProbeOutcome.Unreachable;
+                }
+
+                if (httpEx.HttpRequestError == HttpRequestError.ResponseEnded)
+                {
+                    return HeraldProbeOutcome.Reset;
+                }
+            }
+        }
+
+        string msg = ex.ToString();
+        if (msg.Contains("SSL", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("TLS", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("handshake", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("certificate", StringComparison.OrdinalIgnoreCase))
+        {
+            return HeraldProbeOutcome.TlsError;
+        }
+
+        if (ex is TaskCanceledException or TimeoutException)
+        {
+            return HeraldProbeOutcome.Timeout;
+        }
+
+        return HeraldProbeOutcome.Unknown;
     }
 
     private static async Task CollectSsdpCandidatesAsync(
@@ -1210,9 +1348,18 @@ public static class TvDiscovery
         int maxBytes,
         CancellationToken ct)
     {
+        (string? body, _) = await ReadBoundedUtf8DetailedAsync(content, maxBytes, ct).ConfigureAwait(false);
+        return body;
+    }
+
+    private static async Task<(string? Body, bool ExceededLimit)> ReadBoundedUtf8DetailedAsync(
+        HttpContent content,
+        int maxBytes,
+        CancellationToken ct)
+    {
         if (content.Headers.ContentLength is long cl && cl > maxBytes)
         {
-            return null;
+            return (null, true);
         }
 
         await using Stream stream = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
@@ -1232,13 +1379,13 @@ public static class TvDiscovery
             total += n;
             if (total > maxBytes)
             {
-                return null;
+                return (null, true);
             }
 
             ms.Write(buffer, 0, n);
         }
 
-        return Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+        return (Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length), false);
     }
 
     private static byte[] EncodeDnsName(string fqdn)

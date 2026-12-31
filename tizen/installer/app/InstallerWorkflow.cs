@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -41,6 +42,7 @@ public sealed record InstallProgressEvent(
 public sealed record InstallResult
 {
     public required bool Success { get; init; }
+    public bool PackageInstalled { get; init; }
     public string? Blocker { get; init; }
     public string? Error { get; init; }
     public string? Guidance { get; init; }
@@ -62,6 +64,7 @@ public sealed record InstallResult
     public string? BootstrapSecret { get; init; }
     public int? BootstrapExpiresInSeconds { get; init; }
     public string? BootstrapClient { get; init; }
+    public InstallDiagnostics? Diagnostics { get; init; }
 }
 
 public sealed class InstallJobState
@@ -223,6 +226,7 @@ public sealed partial class InstallerWorkflow
     public const string BlockerSdbError = "SdbError";
     public const string BlockerSignatureVerificationFailed = "SignatureVerificationFailed";
     public const string BlockerInstallFailed = "InstallFailed";
+    public const string BlockerLaunchRejected = "LaunchRejected";
 
     private const string DefaultRemoteToolDir = "/home/owner/share/tmp/sdk_tools";
 
@@ -252,6 +256,21 @@ public sealed partial class InstallerWorkflow
         if (string.IsNullOrWhiteSpace(options.TvIp))
         {
             throw new ArgumentException("Target TV IP is required.", nameof(options));
+        }
+
+        if (options.SdbPort is < 1 or > 65535)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "SDB port must be between 1 and 65535.");
+        }
+
+        if (options.RestPort is < 1 or > 65535)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "REST port must be between 1 and 65535.");
+        }
+
+        if (options.HeraldPort is < 1 or > 65535)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "Herald port must be between 1 and 65535.");
         }
 
         string tvIp = options.TvIp.Trim();
@@ -314,8 +333,9 @@ public sealed partial class InstallerWorkflow
                 $"Connected to {caps.ModelName ?? tvIp} (Tizen {tvPlatformVersion ?? "unknown"}, DUID {duid}).");
 
             if (options.Automatic is { } check && (duid != check.Target.Duid || !check.StillEnabled() ||
-                !Version.TryParse(tvPlatformVersion, out var platform) || platform.Major < 4 ||
-                AutomaticUpdates.Candidate(check.Release, tvPlatformVersion) != check.Candidate))
+                !HeraldReleaseClient.TryNormalizePlatformVersion(tvPlatformVersion, out string normalizedPlatform) ||
+                !Version.TryParse(normalizedPlatform, out var platform) || platform.Major < 4 ||
+                AutomaticUpdates.Candidate(check.Release, tvPlatformVersion!) != check.Candidate))
                 throw new InvalidDataException("TV or enrollment changed during update.");
 
             // 2. Check certificate profile covers this TV DUID and is not expired.
@@ -756,27 +776,206 @@ public sealed partial class InstallerWorkflow
 
             Emit("sdb_install", 91, $"Installed {pkgInfo.PackageId} v{pkgInfo.Version} successfully.");
 
-            // 8. Launch app unless --no-launch was set.
+            // 8. Launch app unless --no-launch was set. Preserve package-install success if TV rejects or times out launch.
             int? launchedPid = null;
+            string launchOutcome = InstallDiagnostics.LaunchSkipped;
+            bool launchFailed = false;
+            bool launchTimedOut = false;
             if (!options.NoLaunch)
             {
                 Emit("sdb_launch", 94, $"Launching {pkgInfo.AppId} on TV...");
-                launchedPid = await sdb.LaunchAppAsync(pkgInfo.AppId, ct).ConfigureAwait(false);
-                Emit("sdb_launch", 96, launchedPid.HasValue
-                    ? $"Launched {pkgInfo.AppId} (PID {launchedPid.Value})."
-                    : $"Launched {pkgInfo.AppId}.");
+                try
+                {
+                    launchedPid = await sdb.LaunchAppAsync(pkgInfo.AppId, ct).ConfigureAwait(false);
+                    launchOutcome = launchedPid.HasValue
+                        ? InstallDiagnostics.LaunchPidState
+                        : InstallDiagnostics.LaunchAcceptedNoPid;
+                    Emit("sdb_launch", 96, launchedPid.HasValue
+                        ? $"Launched {pkgInfo.AppId} (PID {launchedPid.Value})."
+                        : $"Launched {pkgInfo.AppId}.");
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (ex is OperationCanceledException or TimeoutException)
+                {
+                    launchOutcome = InstallDiagnostics.LaunchTimeout;
+                    launchFailed = true;
+                    launchTimedOut = true;
+                    Emit("sdb_launch", 96, $"Installed {pkgInfo.PackageId} v{pkgInfo.Version}, but launching on TV timed out. Open Herald from Apps on your TV.");
+                }
+                catch (Exception ex) when (ex is SdbException or IOException or InvalidDataException)
+                {
+                    launchOutcome = InstallDiagnostics.LaunchRejected;
+                    launchFailed = true;
+                    Emit("sdb_launch", 96, $"Installed {pkgInfo.PackageId} v{pkgInfo.Version}, but TV rejected automatic launch. Open Herald from Apps on your TV.");
+                }
             }
 
-            // 9. Probe Herald's verified HTTPS :7979/v1/info endpoint (bounded retry loop).
-            Emit("herald_probe", 97, $"Checking Herald receiver at https://{tvIp}:{options.HeraldPort}/v1/info...");
-            HeraldReceiverInfo? heraldInfo = await PollHeraldReceiverAsync(
-                tvIp,
-                options.RestPort,
-                options.HeraldPort,
-                options.SdbPort,
-                options.HeraldProbeTimeout,
-                options.HeraldProbePollInterval,
-                ct).ConfigureAwait(false);
+            // 9. Probe Herald's verified HTTPS :7979/v1/info endpoint (bounded HTTPS-only retry loop).
+            HeraldReceiverInfo? heraldInfo = null;
+            string probeOutcome = HeraldProbeOutcome.Skipped;
+            string? firstProbeOutcome = null;
+            int? probeHttpStatus = null;
+            int probeAttempts = 0;
+            int probeElapsedMs = 0;
+            if (!launchFailed)
+            {
+                Emit("herald_probe", 97, $"Checking Herald receiver at https://{tvIp}:{options.HeraldPort}/v1/info...");
+                HeraldPollSummary poll = await PollHeraldReceiverDetailedAsync(
+                    tvIp,
+                    options.HeraldPort,
+                    options.HeraldProbeTimeout,
+                    options.HeraldProbePollInterval,
+                    ct).ConfigureAwait(false);
+                heraldInfo = poll.Info;
+                probeOutcome = poll.LastOutcome;
+                firstProbeOutcome = poll.FirstOutcome;
+                probeHttpStatus = poll.HttpStatus;
+                probeAttempts = poll.Attempts;
+                probeElapsedMs = poll.ElapsedMs;
+            }
+
+            // 9b. When a foreground user install launched Herald and :7979 did not answer,
+            // gather one bounded post-probe liveness signal (passive appid2pid first, else one
+            // bounded diagnostic execute check + short HTTPS recheck) without altering install outcome.
+            int? recheckPid = null;
+            string liveness = InstallDiagnostics.LivenessSkipped;
+            string livenessMethod = InstallDiagnostics.LivenessMethodNone;
+            if (heraldInfo is null &&
+                !options.NoLaunch &&
+                !launchFailed &&
+                options.Automatic is null &&
+                options.HeraldProbeTimeout > TimeSpan.Zero &&
+                probeAttempts > 0 &&
+                !string.Equals(probeOutcome, HeraldProbeOutcome.Skipped, StringComparison.Ordinal) &&
+                sdb.IsConnected)
+            {
+                liveness = InstallDiagnostics.LivenessUnknown;
+                try
+                {
+                    bool supportsAppId2Pid = caps.Raw.TryGetValue("appid2pid_support", out string? capVal) &&
+                                             string.Equals(capVal, "enabled", StringComparison.OrdinalIgnoreCase);
+                    if (supportsAppId2Pid)
+                    {
+                        recheckPid = await sdb.TryGetRunningPidAsync(pkgInfo.AppId, ct).ConfigureAwait(false);
+                        if (recheckPid.HasValue)
+                        {
+                            livenessMethod = InstallDiagnostics.LivenessMethodAppId2Pid;
+                        }
+                    }
+
+                    if (!recheckPid.HasValue)
+                    {
+                        Emit("herald_probe", 98, "Receiver did not answer on :7979; checking launch status over SDB...");
+                        livenessMethod = InstallDiagnostics.LivenessMethodExecute;
+                        TimeSpan activeRecheckLimit = options.SdbControlTimeout > TimeSpan.Zero && options.SdbControlTimeout < TimeSpan.FromSeconds(3)
+                            ? options.SdbControlTimeout
+                            : TimeSpan.FromSeconds(3);
+                        using var activeRecheckCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        activeRecheckCts.CancelAfter(activeRecheckLimit);
+                        recheckPid = await sdb.LaunchAppAsync(pkgInfo.AppId, activeRecheckCts.Token).ConfigureAwait(false);
+
+                        // Give a freshly restarted process one brief final HTTPS recheck.
+                        HeraldProbeResult recheckProbe = await TvDiscovery.ProbeHeraldDetailedAsync(
+                            tvIp,
+                            options.HeraldPort,
+                            TimeSpan.FromMilliseconds(1500),
+                            ct).ConfigureAwait(false);
+                        probeAttempts++;
+                        probeElapsedMs += recheckProbe.ElapsedMs;
+                        firstProbeOutcome ??= probeOutcome;
+                        probeOutcome = recheckProbe.Outcome;
+                        probeHttpStatus = recheckProbe.HttpStatus;
+                        if (recheckProbe.Info is not null)
+                        {
+                            heraldInfo = recheckProbe.Info;
+                        }
+                    }
+
+                    if (recheckPid.HasValue)
+                    {
+                        if (launchedPid.HasValue)
+                        {
+                            liveness = recheckPid.Value == launchedPid.Value
+                                ? InstallDiagnostics.LivenessSamePid
+                                : InstallDiagnostics.LivenessPidChanged;
+                        }
+                        else
+                        {
+                            liveness = InstallDiagnostics.LivenessRunningPid;
+                        }
+                    }
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception)
+                {
+                    // Diagnostic liveness probing must never fail an already-completed package install.
+                }
+            }
+
+            InstallDiagnostics diagnostics = InstallDiagnostics.Create(
+                installerVersion: CliCommandRouter.AppVersion,
+                platform: tvPlatformVersion,
+                model: caps.ModelName,
+                arch: caps.CpuArch,
+                packageVersion: pkgInfo.Version,
+                packageApiVersion: pkgInfo.ApiVersion,
+                releaseTag: releaseTag,
+                unsignedSha256: unsignedSha256,
+                launch: launchOutcome,
+                launchPid: launchedPid,
+                recheckPid: recheckPid,
+                probe: probeOutcome,
+                firstProbe: firstProbeOutcome,
+                httpStatus: probeHttpStatus,
+                attempts: probeAttempts,
+                elapsedMs: probeElapsedMs,
+                liveness: liveness,
+                livenessMethod: livenessMethod,
+                runningVersion: heraldInfo?.Version,
+                excludeDuid: duid);
+
+            if (launchFailed)
+            {
+                string launchErr = launchTimedOut
+                    ? $"Herald {pkgInfo.Version} was installed on the TV, but automatic launch timed out."
+                    : $"Herald {pkgInfo.Version} was installed on the TV, but the TV rejected automatic launch.";
+                string launchGuidance = launchTimedOut
+                    ? $"Herald {pkgInfo.Version} is installed on the TV, but automatic launch timed out. Open Herald from Apps on your TV to complete pairing."
+                    : $"Herald {pkgInfo.Version} is installed on the TV, but automatic launch was rejected. Open Herald from Apps on your TV to complete pairing.";
+                Emit("failed", 96, launchGuidance);
+                return new InstallResult
+                {
+                    Success = false,
+                    PackageInstalled = true,
+                    Blocker = BlockerLaunchRejected,
+                    Error = launchErr,
+                    Guidance = launchGuidance,
+                    TvIp = tvIp,
+                    Duid = duid,
+                    TvPlatformVersion = tvPlatformVersion,
+                    PackageId = pkgInfo.PackageId,
+                    AppId = pkgInfo.AppId,
+                    PackageVersion = pkgInfo.Version,
+                    PackageApiVersion = pkgInfo.ApiVersion,
+                    ReleaseTag = releaseTag,
+                    UnsignedSha256 = unsignedSha256,
+                    LaunchedPid = null,
+                    ReinstalledAfterAuthorMismatch = reinstalledOnMismatch,
+                    CertExpiringSoon = certExpiringSoon,
+                    HeraldInfo = null,
+                    SdbInstall = installResult,
+                    BootstrapSecret = bootstrapSecret,
+                    BootstrapExpiresInSeconds = bootstrapTtlSeconds,
+                    BootstrapClient = normalizedBootstrapClient,
+                    Diagnostics = diagnostics
+                };
+            }
 
             string doneMessage = heraldInfo is not null
                 ? $"Herald v{heraldInfo.Version ?? pkgInfo.Version} is live! TLS fingerprint: {heraldInfo.GroupedFingerprint}"
@@ -786,6 +985,7 @@ public sealed partial class InstallerWorkflow
             return new InstallResult
             {
                 Success = true,
+                PackageInstalled = true,
                 Guidance = doneMessage,
                 TvIp = tvIp,
                 Duid = duid,
@@ -803,7 +1003,8 @@ public sealed partial class InstallerWorkflow
                 SdbInstall = installResult,
                 BootstrapSecret = bootstrapSecret,
                 BootstrapExpiresInSeconds = bootstrapTtlSeconds,
-                BootstrapClient = normalizedBootstrapClient
+                BootstrapClient = normalizedBootstrapClient,
+                Diagnostics = diagnostics
             };
         }
         catch (OperationCanceledException)
@@ -878,59 +1079,83 @@ public sealed partial class InstallerWorkflow
         return (secret, utf8);
     }
 
-    private static async Task<HeraldReceiverInfo?> PollHeraldReceiverAsync(
+    private sealed record HeraldPollSummary(
+        HeraldReceiverInfo? Info,
+        string LastOutcome,
+        string? FirstOutcome,
+        int? HttpStatus,
+        int Attempts,
+        int ElapsedMs);
+
+    private static async Task<HeraldPollSummary> PollHeraldReceiverDetailedAsync(
         string tvIp,
-        int restPort,
         int heraldPort,
-        int sdbPort,
         TimeSpan timeout,
         TimeSpan pollInterval,
         CancellationToken ct)
     {
-        if (timeout <= TimeSpan.Zero)
+        if (timeout <= TimeSpan.Zero || heraldPort is < 1 or > 65535)
         {
-            return null;
+            return new HeraldPollSummary(null, HeraldProbeOutcome.Skipped, null, null, 0, 0);
         }
 
-        DateTimeOffset deadline = DateTimeOffset.UtcNow + timeout;
+        var sw = Stopwatch.StartNew();
         TimeSpan effectivePoll = pollInterval <= TimeSpan.Zero ? TimeSpan.FromMilliseconds(250) : pollInterval;
+        TimeSpan maxPerRequest = TimeSpan.FromMilliseconds(2500);
+        TimeSpan minUsefulAttempt = TimeSpan.FromMilliseconds(250);
+        int attempts = 0;
+        string? firstOutcome = null;
+        string lastOutcome = HeraldProbeOutcome.Timeout;
+        int? lastHttpStatus = null;
+        bool hasMeaningfulOutcome = false;
 
         while (true)
         {
             ct.ThrowIfCancellationRequested();
-            try
+            TimeSpan remaining = timeout - sw.Elapsed;
+            if (remaining <= TimeSpan.Zero || (attempts > 0 && remaining < minUsefulAttempt))
             {
-                DiscoveredTv probe = await TvDiscovery.ProbeHostAsync(
-                    tvIp,
-                    restPort: restPort,
-                    heraldPort: heraldPort,
-                    sdbPort: sdbPort,
-                    probeSdb: false,
-                    localLanAddresses: Array.Empty<string>(),
-                    requiredApiVersion: null,
-                    ct: ct).ConfigureAwait(false);
+                return new HeraldPollSummary(null, lastOutcome, firstOutcome, lastHttpStatus, attempts, (int)sw.ElapsedMilliseconds);
+            }
 
-                if (probe.HeraldInfo is not null)
+            TimeSpan reqTimeout = remaining < maxPerRequest ? remaining : maxPerRequest;
+            attempts++;
+            HeraldProbeResult probe = await TvDiscovery.ProbeHeraldDetailedAsync(
+                tvIp,
+                heraldPort,
+                reqTimeout,
+                ct).ConfigureAwait(false);
+
+            firstOutcome ??= probe.Outcome;
+            bool truncatedTimeout = probe.Outcome == HeraldProbeOutcome.Timeout && reqTimeout < maxPerRequest;
+            if (!truncatedTimeout || !hasMeaningfulOutcome)
+            {
+                lastOutcome = probe.Outcome;
+                lastHttpStatus = probe.HttpStatus;
+                if (probe.Outcome is not HeraldProbeOutcome.Timeout and not HeraldProbeOutcome.Unknown)
                 {
-                    return probe.HeraldInfo;
+                    hasMeaningfulOutcome = true;
                 }
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+
+            if (probe.Info is not null)
             {
-                throw;
-            }
-            catch
-            {
-                // Keep retrying until deadline.
+                return new HeraldPollSummary(probe.Info, HeraldProbeOutcome.Ok, firstOutcome, probe.HttpStatus, attempts, (int)sw.ElapsedMilliseconds);
             }
 
-            TimeSpan remaining = deadline - DateTimeOffset.UtcNow;
-            if (remaining <= TimeSpan.Zero)
+            remaining = timeout - sw.Elapsed;
+            if (remaining < minUsefulAttempt)
             {
-                return null;
+                return new HeraldPollSummary(null, lastOutcome, firstOutcome, lastHttpStatus, attempts, (int)sw.ElapsedMilliseconds);
             }
 
-            TimeSpan delay = remaining < effectivePoll ? remaining : effectivePoll;
+            TimeSpan maxDelay = remaining - minUsefulAttempt;
+            if (maxDelay <= TimeSpan.Zero)
+            {
+                return new HeraldPollSummary(null, lastOutcome, firstOutcome, lastHttpStatus, attempts, (int)sw.ElapsedMilliseconds);
+            }
+
+            TimeSpan delay = maxDelay < effectivePoll ? maxDelay : effectivePoll;
             await Task.Delay(delay, ct).ConfigureAwait(false);
         }
     }
@@ -942,14 +1167,13 @@ public sealed partial class InstallerWorkflow
     /// </summary>
     public static bool RequiresDeviceProfileXml(string? tvPlatformVersion)
     {
-        if (string.IsNullOrWhiteSpace(tvPlatformVersion))
+        if (!HeraldReleaseClient.TryNormalizePlatformVersion(tvPlatformVersion, out string normalized))
         {
             return false;
         }
 
-        string trimmed = tvPlatformVersion.Trim();
-        int dot = trimmed.IndexOf('.');
-        string majorStr = dot >= 0 ? trimmed[..dot] : trimmed;
+        int dot = normalized.IndexOf('.');
+        string majorStr = dot >= 0 ? normalized[..dot] : normalized;
         return int.TryParse(majorStr, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int major)
             && major > 0
             && major < 5;

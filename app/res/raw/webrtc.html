@@ -666,8 +666,10 @@ async function startSlot(slot, gen, kind, url, servers, channel, muted, diagnost
     if (diagnostics) { beginDiagnostics(s, p, v); phase(s, 'peer'); }
     var hasTransceiver = typeof p.addTransceiver === 'function';
     if (hasTransceiver) {
+      // Cameras that require a data channel (e.g. Nest SDM) require audio, video, application in order.
+      if (channel) p.addTransceiver('audio', {direction: 'recvonly'});
       var videoTransceiver = p.addTransceiver('video', {direction: 'recvonly'});
-      if (!soft) p.addTransceiver('audio', {direction: 'recvonly'});
+      if (!soft && !channel) p.addTransceiver('audio', {direction: 'recvonly'});
     }
     if (soft && !limitToH264(videoTransceiver)) {
       failOnce(s, 'soft_unsupported');

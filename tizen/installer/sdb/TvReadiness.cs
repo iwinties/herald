@@ -385,27 +385,59 @@ public static class TvReadinessEvaluator
         return 0;
     }
 
-    private static bool TryParseNumericVersion(string? raw, out int[] parts)
+    /// <summary>
+    /// Normalizes supported Tizen platform version tokens (e.g. <c>"5.5"</c>, <c>"4.0.1"</c>,
+    /// <c>"tizen_5.5"</c>, <c>"tizen-5.5"</c>) into a dotted numeric version string.
+    /// Returns <see langword="false"/> for prose or malformed values.
+    /// </summary>
+    public static bool TryNormalizeTizenPlatformVersion(string? raw, out string normalized)
     {
-        parts = Array.Empty<int>();
-        if (string.IsNullOrWhiteSpace(raw))
+        normalized = string.Empty;
+        if (string.IsNullOrWhiteSpace(raw) || raw.Length > 32)
         {
             return false;
         }
 
         string token = raw.Trim();
-        int cut = token.IndexOfAny(new[] { ' ', '-', '_', '+' });
-        if (cut > 0)
+        if (token.StartsWith("tizen_", StringComparison.OrdinalIgnoreCase) ||
+            token.StartsWith("tizen-", StringComparison.OrdinalIgnoreCase))
         {
-            token = token.Substring(0, cut);
+            token = token.Substring(6);
         }
 
-        string[] segments = token.Split('.', StringSplitOptions.RemoveEmptyEntries);
+        if (token.Length == 0)
+        {
+            return false;
+        }
+
+        string[] segments = token.Split('.');
         if (segments.Length == 0 || segments.Length > 4)
         {
             return false;
         }
 
+        for (int i = 0; i < segments.Length; i++)
+        {
+            if (segments[i].Length == 0 ||
+                !int.TryParse(segments[i], NumberStyles.None, CultureInfo.InvariantCulture, out _))
+            {
+                return false;
+            }
+        }
+
+        normalized = string.Join(".", segments);
+        return true;
+    }
+
+    private static bool TryParseNumericVersion(string? raw, out int[] parts)
+    {
+        parts = Array.Empty<int>();
+        if (!TryNormalizeTizenPlatformVersion(raw, out string normalized))
+        {
+            return false;
+        }
+
+        string[] segments = normalized.Split('.');
         int[] parsed = new int[segments.Length];
         for (int i = 0; i < segments.Length; i++)
         {

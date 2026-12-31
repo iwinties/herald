@@ -41,6 +41,7 @@ public static class AppAndWizardTests
             ("RemovalWarnings_MismatchOptInCliHelpAndInPlaceUpdates", TestRemovalWarningsAndNonDestructiveUpdatesAsync),
             ("SdbHardening_AuthEnrollmentReuseLazyKeyAndRtlProbeAsync", SdbHardening_AuthEnrollmentReuseLazyKeyAndRtlProbeAsync),
             ("RemoteOAuth_CertCaptureBareUrlErrorCopyAsCurlAndIngressLoopback", TestRemoteOAuthCaptureBareUrlAndIngressLoopbackAsync),
+            ("InstallDiagnostics_LivenessRecheckSummaryPrivacyAndNoLaunchGuard", TestInstallDiagnosticsAndLivenessAsync),
         };
 
         int passed = 0;
@@ -2489,6 +2490,513 @@ public static class AppAndWizardTests
         finally
         {
             blocker.Stop();
+        }
+    }
+
+    private static async Task TestInstallDiagnosticsAndLivenessAsync()
+    {
+        using var env = new TempTestDir();
+        await using var cert = new MockSamsungCertServer();
+        string data = Path.Combine(env.Dir, "data");
+        await ProvisionProfileAsync(data, "default", "DUID_DIAG_55", cert).ConfigureAwait(false);
+        string tpkPath = Path.Combine(env.Dir, "HeraldReceiver-0.5.0-tizen40-unsigned.tpk");
+        CreateSyntheticHeraldTpk(tpkPath, apiVersion: "4.0");
+
+        int closedHeraldPort;
+        using (var tmp = new TcpListener(IPAddress.Loopback, 0))
+        {
+            tmp.Start();
+            closedHeraldPort = ((IPEndPoint)tmp.LocalEndpoint).Port;
+        }
+
+        // 1. Foreground install where :7979 refuses -> performs one active liveness recheck and detects pid_changed.
+        int executeCalls = 0;
+        await using (var sdb = new MockSdbdServer())
+        {
+            sdb.Capabilities["duid"] = "DUID_DIAG_55";
+            sdb.Capabilities["platform_version"] = "5.5";
+            sdb.Capabilities["model_name"] = "QE65TEST00";
+            sdb.Capabilities["cpu_arch"] = "armv7";
+            sdb.Capabilities["appid2pid_support"] = "enabled";
+            sdb.CustomShellHandler = cmd =>
+            {
+                if (cmd.StartsWith("0 vd_appinstall ", StringComparison.Ordinal))
+                    return "was_install_app return WAS_TRUE\napp_id[co.tbrkr.herald] install completed\ncmd_ret:0\n";
+                if (cmd == "0 execute co.tbrkr.herald.tv")
+                {
+                    int n = Interlocked.Increment(ref executeCalls);
+                    return n == 1
+                        ? "... successfully launched pid = 1234 with debug 0\n"
+                        : "... successfully launched pid = 1280 with debug 0\n";
+                }
+                if (cmd.StartsWith("0 rmfile ", StringComparison.Ordinal))
+                    return "rmfile ok\n";
+                return "closed\n";
+            };
+
+            var workflow = new InstallerWorkflow(new CertificateProfileStore(data));
+            InstallResult res = await workflow.RunInstallAsync(new InstallOptions
+            {
+                TvIp = "127.0.0.1",
+                LocalTpkPath = tpkPath,
+                SdbPort = sdb.Port,
+                HeraldPort = closedHeraldPort,
+                HeraldProbeTimeout = TimeSpan.FromMilliseconds(400),
+                HeraldProbePollInterval = TimeSpan.FromMilliseconds(150)
+            }).ConfigureAwait(false);
+
+            AssertTrue(res.Success && res.PackageInstalled, "Install itself succeeded");
+            AssertTrue(res.HeraldInfo is null, "Herald did not answer on closed port");
+            AssertEqual(2, executeCalls, "Expected initial execute plus one bounded liveness execute");
+            AssertTrue(res.Diagnostics is not null, "Diagnostics should be populated");
+            AssertEqual("5.5", res.Diagnostics!.Platform, "Platform");
+            AssertEqual("QE65TEST00", res.Diagnostics.Model, "Model");
+            AssertEqual("armv7", res.Diagnostics.Arch, "Arch");
+            AssertEqual("0.5.0", res.Diagnostics.PackageVersion, "PackageVersion");
+            AssertEqual("4.0", res.Diagnostics.PackageApiVersion, "PackageApiVersion");
+            AssertEqual(1234, res.Diagnostics.LaunchPid, "LaunchPid");
+            AssertEqual(1280, res.Diagnostics.RecheckPid, "RecheckPid");
+            AssertEqual(HeraldProbeOutcome.ConnectionRefused, res.Diagnostics.Probe, "Probe outcome");
+            AssertEqual(InstallDiagnostics.LivenessPidChanged, res.Diagnostics.Liveness, "Liveness pid_changed");
+            AssertEqual(InstallDiagnostics.LivenessMethodExecute, res.Diagnostics.LivenessMethod, "Liveness method execute");
+            AssertTrue(res.Diagnostics.Summary.Contains("T5.5 QE65TEST00 armv7", StringComparison.Ordinal), $"Summary TV block: {res.Diagnostics.Summary}");
+            AssertTrue(res.Diagnostics.Summary.Contains("PID 1234>1280", StringComparison.Ordinal), $"Summary PID delta: {res.Diagnostics.Summary}");
+            AssertTrue(res.Diagnostics.Summary.Contains("7979 refused", StringComparison.Ordinal), $"Summary probe: {res.Diagnostics.Summary}");
+            AssertTrue(res.Diagnostics.Summary.Contains("pid_changed", StringComparison.Ordinal), $"Summary liveness: {res.Diagnostics.Summary}");
+            AssertTrue(!res.Diagnostics.Summary.Contains("127.0.0.1", StringComparison.Ordinal), "Summary must not include IP");
+            AssertTrue(!res.Diagnostics.Summary.Contains("DUID_DIAG_55", StringComparison.Ordinal), "Summary must not include DUID");
+        }
+
+        // 2. Same PID on recheck -> same_pid; --no-launch must NEVER call 0 execute; tight deadline never misclassifies refused as timeout.
+        int samePidCalls = 0;
+        await using (var sdb2 = new MockSdbdServer())
+        {
+            sdb2.Capabilities["duid"] = "DUID_DIAG_55";
+            sdb2.Capabilities["platform_version"] = "5.5";
+            sdb2.Capabilities["model_name"] = "Living Room TV"; // spaces -> rejected as user-assigned name
+            sdb2.CustomShellHandler = cmd =>
+            {
+                if (cmd.StartsWith("0 vd_appinstall ", StringComparison.Ordinal))
+                    return "was_install_app return WAS_TRUE\napp_id[co.tbrkr.herald] install completed\ncmd_ret:0\n";
+                if (cmd == "0 execute co.tbrkr.herald.tv")
+                {
+                    Interlocked.Increment(ref samePidCalls);
+                    return "... successfully launched pid = 5500 with debug 0\n";
+                }
+                if (cmd.StartsWith("0 rmfile ", StringComparison.Ordinal))
+                    return "rmfile ok\n";
+                return "closed\n";
+            };
+
+            var workflow = new InstallerWorkflow(new CertificateProfileStore(data));
+            InstallResult sameRes = await workflow.RunInstallAsync(new InstallOptions
+            {
+                TvIp = "127.0.0.1",
+                LocalTpkPath = tpkPath,
+                SdbPort = sdb2.Port,
+                HeraldPort = closedHeraldPort,
+                HeraldProbeTimeout = TimeSpan.FromMilliseconds(520),
+                HeraldProbePollInterval = TimeSpan.FromMilliseconds(250)
+            }).ConfigureAwait(false);
+            AssertEqual(InstallDiagnostics.LivenessSamePid, sameRes.Diagnostics!.Liveness, "Same PID must report same_pid");
+            AssertEqual(HeraldProbeOutcome.ConnectionRefused, sameRes.Diagnostics.Probe, "Closed port near deadline must stay connection_refused");
+            AssertTrue(sameRes.Diagnostics.Model is null && !sameRes.Diagnostics.Summary.Contains("Living Room", StringComparison.Ordinal),
+                "Space-containing user TV names must be excluded from sanitized Model/Summary");
+
+            int beforeNoLaunch = samePidCalls;
+            InstallResult noLaunchRes = await workflow.RunInstallAsync(new InstallOptions
+            {
+                TvIp = "127.0.0.1",
+                LocalTpkPath = tpkPath,
+                SdbPort = sdb2.Port,
+                HeraldPort = closedHeraldPort,
+                NoLaunch = true,
+                HeraldProbeTimeout = TimeSpan.Zero
+            }).ConfigureAwait(false);
+            AssertEqual(beforeNoLaunch, samePidCalls, "--no-launch must never execute app or run liveness execute");
+            AssertEqual(InstallDiagnostics.LaunchSkipped, noLaunchRes.Diagnostics!.Launch, "LaunchSkipped");
+            AssertEqual(InstallDiagnostics.LivenessSkipped, noLaunchRes.Diagnostics.Liveness, "LivenessSkipped");
+            AssertEqual(HeraldProbeOutcome.Skipped, noLaunchRes.Diagnostics.Probe, "ProbeSkipped");
+        }
+
+        // 3. Initial launch rejection ([118,-11]) preserves PackageInstalled=true, reports BlockerLaunchRejected + Diagnostics,
+        //    and never leaks raw SDB output or triggers a second execute.
+        int rejectedExecCalls = 0;
+        await using (var sdbReject = new MockSdbdServer())
+        {
+            sdbReject.Capabilities["duid"] = "DUID_DIAG_55";
+            sdbReject.Capabilities["platform_version"] = "tizen_5.5";
+            sdbReject.Capabilities["model_name"] = "DUID_DIAG_55"; // echoed DUID must be stripped
+            sdbReject.Capabilities["cpu_arch"] = "armv7l";
+            sdbReject.CustomShellHandler = cmd =>
+            {
+                if (cmd.StartsWith("0 vd_appinstall ", StringComparison.Ordinal))
+                    return "was_install_app return WAS_TRUE\napp_id[co.tbrkr.herald] install completed\ncmd_ret:0\n";
+                if (cmd == "0 execute co.tbrkr.herald.tv")
+                {
+                    Interlocked.Increment(ref rejectedExecCalls);
+                    return "launched [118,-11] RAW_SDB_SECRET_DETAIL\n";
+                }
+                if (cmd.StartsWith("0 rmfile ", StringComparison.Ordinal))
+                    return "rmfile ok\n";
+                return "closed\n";
+            };
+
+            var workflow = new InstallerWorkflow(new CertificateProfileStore(data));
+            InstallResult rejRes = await workflow.RunInstallAsync(new InstallOptions
+            {
+                TvIp = "127.0.0.1",
+                LocalTpkPath = tpkPath,
+                SdbPort = sdbReject.Port,
+                HeraldPort = closedHeraldPort,
+                HeraldProbeTimeout = TimeSpan.FromMilliseconds(400)
+            }).ConfigureAwait(false);
+
+            AssertTrue(!rejRes.Success, "Launch rejection should not report full live success");
+            AssertTrue(rejRes.PackageInstalled, "PackageInstalled must remain true when launch is rejected");
+            AssertEqual(InstallerWorkflow.BlockerLaunchRejected, rejRes.Blocker, "BlockerLaunchRejected");
+            AssertEqual(1, rejectedExecCalls, "Launch rejection must not issue a second execute");
+            AssertTrue(rejRes.SdbInstall is { Success: true }, "SdbInstall success preserved");
+            AssertTrue(rejRes.Diagnostics is not null, "Diagnostics populated on launch rejection");
+            AssertEqual(InstallDiagnostics.LaunchRejected, rejRes.Diagnostics!.Launch, "Launch diagnostics state");
+            AssertEqual("5.5", rejRes.Diagnostics.Platform, "Normalized tizen_5.5 platform");
+            AssertTrue(rejRes.Diagnostics.Model is null, "DUID echoed in model_name must be rejected");
+            AssertTrue(!rejRes.Diagnostics.Summary.Contains("DUID_DIAG_55", StringComparison.Ordinal), "Summary excludes echoed DUID");
+            AssertTrue(!(rejRes.Error ?? string.Empty).Contains("RAW_SDB_SECRET_DETAIL", StringComparison.Ordinal) &&
+                       !(rejRes.Guidance ?? string.Empty).Contains("RAW_SDB_SECRET_DETAIL", StringComparison.Ordinal),
+                "Launch rejection error/guidance must be sanitized");
+        }
+
+        // 4. Semantic diagnostics field sanitizer rejects identifying values and oversized inputs without truncating first.
+        InstallDiagnostics dirty = InstallDiagnostics.Create(
+            installerVersion: "192.0.2.10",
+            platform: "192.0.2.10",
+            model: "UN55ABCD1234",
+            arch: "custom_secret_arch",
+            packageVersion: "198.51.100.1",
+            packageApiVersion: "203.0.113.5",
+            releaseTag: "AA-BB-CC-DD-EE-FF",
+            unsignedSha256: "abcdef01not64hex",
+            launch: InstallDiagnostics.LaunchPidState,
+            launchPid: 1234,
+            recheckPid: null,
+            probe: HeraldProbeOutcome.ConnectionRefused,
+            firstProbe: null,
+            httpStatus: null,
+            attempts: 1,
+            elapsedMs: 1000,
+            liveness: InstallDiagnostics.LivenessSkipped,
+            livenessMethod: InstallDiagnostics.LivenessMethodNone,
+            runningVersion: "v192.0.2.99",
+            excludeDuid: "UN55ABCD1234");
+        AssertEqual("unknown", dirty.InstallerVersion, "IPv4 installer version rejected");
+        AssertTrue(dirty.Platform is null, "IPv4 platform rejected");
+        AssertTrue(dirty.Model is null, "Model matching DUID rejected");
+        AssertTrue(dirty.Arch is null, "Unknown arch rejected");
+        AssertTrue(dirty.PackageVersion is null, "IPv4 package version rejected");
+        AssertTrue(dirty.PackageApiVersion is null, "IPv4 API version rejected");
+        AssertTrue(dirty.ReleaseTag is null, "Hyphenated MAC tag rejected");
+        AssertTrue(dirty.Artifact is null, "Non-64-hex artifact rejected");
+        AssertTrue(dirty.RunningVersion is null, "v-prefixed IPv4 runningVersion rejected");
+
+        foreach (string badModel in new[] { "Bedroom", "192.0.2.10", "AA-BB-CC-DD-EE-FF", "AA:BB:CC:DD:EE:FF", "SHCA2HLYZ4U7W", "UN55" + new string('A', 40) })
+        {
+            InstallDiagnostics m = InstallDiagnostics.Create(
+                "0.1.8", "5.5", badModel, "armv7", "0.6.7", "4.0", "v0.15.4", null,
+                InstallDiagnostics.LaunchPidState, 100, null, HeraldProbeOutcome.ConnectionRefused,
+                null, null, 1, 500, InstallDiagnostics.LivenessSkipped, InstallDiagnostics.LivenessMethodNone, null);
+            AssertTrue(m.Model is null, $"Non-hardware model '{badModel}' must be rejected");
+        }
+
+        // 4b. DUID-bearing prerelease version tags and oversized padded SHA inputs are rejected across all fields.
+        InstallDiagnostics duidInVer = InstallDiagnostics.Create(
+            installerVersion: "0.1.8-QE65TEST00",
+            platform: "5.5",
+            model: "QE65TEST00",
+            arch: "armv7",
+            packageVersion: "0.5.0-QE65TEST00",
+            packageApiVersion: "4.0",
+            releaseTag: "v0.15.4-QE65TEST00",
+            unsignedSha256: new string(' ', 40) + new string('a', 64) + new string(' ', 40),
+            launch: InstallDiagnostics.LaunchPidState,
+            launchPid: 1234,
+            recheckPid: null,
+            probe: HeraldProbeOutcome.Ok,
+            firstProbe: null,
+            httpStatus: 200,
+            attempts: 1,
+            elapsedMs: 500,
+            liveness: InstallDiagnostics.LivenessSkipped,
+            livenessMethod: InstallDiagnostics.LivenessMethodNone,
+            runningVersion: "0.5.0-QE65TEST00",
+            excludeDuid: "QE65TEST00");
+        AssertEqual("unknown", duidInVer.InstallerVersion, "Non-convention prerelease installerVersion rejected");
+        AssertTrue(duidInVer.Model is null, "DUID model rejected");
+        AssertTrue(duidInVer.PackageVersion is null, "DUID-bearing prerelease packageVersion rejected");
+        AssertTrue(duidInVer.ReleaseTag is null, "DUID-bearing prerelease releaseTag rejected");
+        AssertTrue(duidInVer.Artifact is null, "Oversized raw SHA-256 rejected before trim");
+        AssertTrue(duidInVer.RunningVersion is null, "DUID-bearing runningVersion rejected");
+        AssertTrue(!duidInVer.Summary.Contains("QE65TEST00", StringComparison.Ordinal), "DUID must never appear anywhere in summary");
+
+        InstallDiagnostics validPre = InstallDiagnostics.Create(
+            "0.1.8", "5.5", "QE65Q77TATXXC", "armv7", "0.6.7-rc.1", "4.0", "v0.15.4-rc.1", new string('b', 64),
+            InstallDiagnostics.LaunchTimeout, null, null, HeraldProbeOutcome.Skipped,
+            null, null, 0, 0, InstallDiagnostics.LivenessSkipped, InstallDiagnostics.LivenessMethodNone, "0.6.7-rc.1", "SHCA2HLYZ4U7W");
+        AssertEqual("0.6.7-rc.1", validPre.PackageVersion, "Convention -rc.1 prerelease accepted");
+        AssertEqual("v0.15.4-rc.1", validPre.ReleaseTag, "Convention tag -rc.1 accepted");
+        AssertTrue(validPre.Summary.Contains("L:timeout | 7979 skipped", StringComparison.Ordinal), $"Timeout summary: {validPre.Summary}");
+
+        // 4c. Numeric DUID matching PID and oversized whitespace-padded state fields are rejected.
+        InstallDiagnostics numericDuid = InstallDiagnostics.Create(
+            installerVersion: "0.1.8",
+            platform: "5.5",
+            model: null,
+            arch: "armv7",
+            packageVersion: "0.6.7",
+            packageApiVersion: "4.0",
+            releaseTag: null,
+            unsignedSha256: null,
+            launch: new string(' ', 50) + InstallDiagnostics.LaunchPidState,
+            launchPid: 12345678,
+            recheckPid: 12345678,
+            probe: new string(' ', 50) + HeraldProbeOutcome.ConnectionRefused,
+            firstProbe: new string(' ', 50) + HeraldProbeOutcome.Timeout,
+            httpStatus: null,
+            attempts: 1,
+            elapsedMs: 500,
+            liveness: new string(' ', 50) + InstallDiagnostics.LivenessSamePid,
+            livenessMethod: new string(' ', 50) + InstallDiagnostics.LivenessMethodExecute,
+            runningVersion: null,
+            excludeDuid: "12345678");
+        AssertTrue(numericDuid.LaunchPid is null && numericDuid.RecheckPid is null, "PID matching numeric DUID must be stripped");
+        AssertTrue(!numericDuid.Summary.Contains("12345678", StringComparison.Ordinal), "Numeric DUID must not appear in summary");
+        AssertEqual(InstallDiagnostics.LaunchUnknown, numericDuid.Launch, "Oversized padded launch falls back to unknown");
+        AssertEqual(HeraldProbeOutcome.Unknown, numericDuid.Probe, "Oversized padded probe falls back to unknown");
+        AssertEqual(InstallDiagnostics.LivenessUnknown, numericDuid.Liveness, "Oversized padded liveness falls back to unknown");
+        AssertEqual(InstallDiagnostics.LivenessMethodNone, numericDuid.LivenessMethod, "Oversized padded livenessMethod falls back to none");
+
+        // 5. AutomaticUpdates eligibility normalizes tizen_5.5 and tizen-5.5 consistently while rejecting prose and Tizen 3.0.
+        var eligibleInfo = new HeraldReceiverInfo(
+            App: "herald",
+            Version: "0.6.7",
+            Edition: "tizen",
+            Api: 2,
+            CertSha256: new string('a', 64),
+            PinSha256: null,
+            DeviceId: "dev-1",
+            Name: "TV",
+            Model: "QE65TEST00",
+            PairingAllowed: true,
+            CompanionV1: true,
+            GroupedFingerprint: "AAAA AAAA AAAA AAAA");
+        AssertTrue(AutomaticUpdates.Eligible(eligibleInfo, "5.5"), "5.5 eligible");
+        AssertTrue(AutomaticUpdates.Eligible(eligibleInfo, "tizen_5.5"), "tizen_5.5 eligible");
+        AssertTrue(AutomaticUpdates.Eligible(eligibleInfo, "tizen-5.5"), "tizen-5.5 eligible");
+        AssertTrue(!AutomaticUpdates.Eligible(eligibleInfo, "tizen_3.0"), "tizen_3.0 ineligible");
+        AssertTrue(!AutomaticUpdates.Eligible(eligibleInfo, "Tizen 5.5"), "prose Tizen 5.5 ineligible");
+        AssertTrue(!AutomaticUpdates.Eligible(eligibleInfo, "5.5 not supported"), "numeric-leading prose ineligible");
+        AssertTrue(!AutomaticUpdates.Eligible(eligibleInfo, "tizen-5.5 invalid version"), "prefixed trailing prose ineligible");
+
+        // 5b. Initial execute timeout preserves PackageInstalled=true, reports BlockerLaunchRejected + L:timeout,
+        //     and explicit opt-out / local TPK still removes existing auto-update subscriptions on LaunchRejected.
+        await using (var sdbTimeout = new MockSdbdServer())
+        {
+            sdbTimeout.Capabilities["duid"] = "DUID_DIAG_55";
+            sdbTimeout.Capabilities["platform_version"] = "5.5";
+            sdbTimeout.CustomShellHandler = cmd =>
+            {
+                if (cmd.StartsWith("0 vd_appinstall ", StringComparison.Ordinal))
+                    return "was_install_app return WAS_TRUE\napp_id[co.tbrkr.herald] install completed\ncmd_ret:0\n";
+                if (cmd == "0 execute co.tbrkr.herald.tv")
+                {
+                    Thread.Sleep(900);
+                    return "successfully launched pid = 7777\n";
+                }
+                if (cmd.StartsWith("0 rmfile ", StringComparison.Ordinal))
+                    return "rmfile ok\n";
+                return "closed\n";
+            };
+            var wfTimeout = new InstallerWorkflow(new CertificateProfileStore(data));
+            InstallResult timeoutRes = await wfTimeout.RunInstallAsync(new InstallOptions
+            {
+                TvIp = "127.0.0.1",
+                LocalTpkPath = tpkPath,
+                SdbPort = sdbTimeout.Port,
+                HeraldPort = closedHeraldPort,
+                SdbControlTimeout = TimeSpan.FromMilliseconds(350),
+                HeraldProbeTimeout = TimeSpan.FromMilliseconds(300)
+            }).ConfigureAwait(false);
+            AssertTrue(!timeoutRes.Success && timeoutRes.PackageInstalled, "Launch timeout preserves PackageInstalled=true");
+            AssertEqual(InstallerWorkflow.BlockerLaunchRejected, timeoutRes.Blocker, "Launch timeout blocker");
+            AssertEqual(InstallDiagnostics.LaunchTimeout, timeoutRes.Diagnostics!.Launch, "Launch timeout diagnostics state");
+            AssertTrue(timeoutRes.Diagnostics.Summary.Contains("L:timeout | 7979 skipped", StringComparison.Ordinal), timeoutRes.Diagnostics.Summary);
+        }
+
+        // 5c. Active diagnostic recheck is bounded at <= 3s even when SdbControlTimeout == TimeSpan.Zero.
+        int stallExecCalls = 0;
+        await using (var sdbRecheckStall = new MockSdbdServer())
+        {
+            sdbRecheckStall.Capabilities["duid"] = "DUID_DIAG_55";
+            sdbRecheckStall.Capabilities["platform_version"] = "5.5";
+            sdbRecheckStall.CustomShellHandler = cmd =>
+            {
+                if (cmd.StartsWith("0 vd_appinstall ", StringComparison.Ordinal))
+                    return "was_install_app return WAS_TRUE\napp_id[co.tbrkr.herald] install completed\ncmd_ret:0\n";
+                if (cmd == "0 execute co.tbrkr.herald.tv")
+                {
+                    int n = Interlocked.Increment(ref stallExecCalls);
+                    if (n == 1) return "... successfully launched pid = 6100 with debug 0\n";
+                    Thread.Sleep(5000);
+                    return "... successfully launched pid = 6101 with debug 0\n";
+                }
+                if (cmd.StartsWith("0 rmfile ", StringComparison.Ordinal))
+                    return "rmfile ok\n";
+                return "closed\n";
+            };
+            var wfBounded = new InstallerWorkflow(new CertificateProfileStore(data));
+            var swBounded = System.Diagnostics.Stopwatch.StartNew();
+            using var outerTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            InstallResult boundedRes = await wfBounded.RunInstallAsync(new InstallOptions
+            {
+                TvIp = "127.0.0.1",
+                LocalTpkPath = tpkPath,
+                SdbPort = sdbRecheckStall.Port,
+                HeraldPort = closedHeraldPort,
+                SdbControlTimeout = TimeSpan.Zero,
+                HeraldProbeTimeout = TimeSpan.FromMilliseconds(300)
+            }, ct: outerTimeout.Token).ConfigureAwait(false);
+            swBounded.Stop();
+            AssertTrue(boundedRes.Success && boundedRes.PackageInstalled, "Stalled active recheck must not fail install");
+            AssertTrue(!outerTimeout.IsCancellationRequested && swBounded.Elapsed < TimeSpan.FromSeconds(6),
+                $"Active diagnostic recheck with SdbControlTimeout=0 must stay bounded (~3s), elapsed={swBounded.ElapsedMilliseconds}ms");
+        }
+
+        // 5d. Explicit autoUpdates=false opt-out is honored when PackageInstalled=true and launch is rejected.
+        {
+            string optData = Path.Combine(env.Dir, "optout-launch-reject");
+            await ProvisionProfileAsync(optData, "default", "DUID_DIAG_55", cert).ConfigureAwait(false);
+            await using var heraldLive = new MockHeraldHttpsServer("0.4.2");
+            await using var sdbOpt = new MockSdbdServer();
+            sdbOpt.Capabilities["duid"] = "DUID_DIAG_55";
+            sdbOpt.Capabilities["platform_version"] = "5.5";
+            sdbOpt.CustomShellHandler = cmd =>
+            {
+                if (cmd.StartsWith("0 vd_appinstall ", StringComparison.Ordinal))
+                    return "was_install_app return WAS_TRUE\napp_id[co.tbrkr.herald] install completed\ncmd_ret:0\n";
+                if (cmd == "0 execute co.tbrkr.herald.tv")
+                    return "launched [118,-11]\n";
+                if (cmd.StartsWith("0 rmfile ", StringComparison.Ordinal))
+                    return "rmfile ok\n";
+                return "closed\n";
+            };
+            await using var optWizard = new WebWizardServer(new WebWizardOptions
+            {
+                BindAddress = "127.0.0.1",
+                Port = 0,
+                DataDir = optData,
+                DefaultSdbPort = sdbOpt.Port,
+                DefaultHeraldPort = heraldLive.Port,
+                HeraldProbeTimeout = TimeSpan.FromMilliseconds(300)
+            });
+            optWizard.Start();
+            await optWizard.Updates.ConfigureAsync("127.0.0.1", "default", enabled: true, CancellationToken.None).ConfigureAwait(false);
+            AssertEqual(1, optWizard.Updates.List().Length, "TV enrolled prior to opt-out install");
+
+            var rejectedOptOutResult = new InstallResult
+            {
+                Success = false,
+                PackageInstalled = true,
+                Blocker = InstallerWorkflow.BlockerLaunchRejected,
+                TvIp = "127.0.0.1",
+                Duid = "DUID_DIAG_55",
+                PackageId = CliCommandRouter.DefaultPackageId,
+                AppId = CliCommandRouter.DefaultAppId,
+                PackageVersion = "0.5.0"
+            };
+            string afterOptOut = optWizard.Updates.AfterInstall(new InstallOptions
+            {
+                TvIp = "127.0.0.1",
+                ProfileName = "default",
+                SdbPort = sdbOpt.Port,
+                HeraldPort = heraldLive.Port
+            }, rejectedOptOutResult, autoUpdates: false);
+            AssertEqual("off", afterOptOut, "Explicit autoUpdates=false on LaunchRejected must opt out");
+            AssertEqual(0, optWizard.Updates.List().Length, "Active subscription removed on LaunchRejected opt-out");
+            AssertEqual(1, optWizard.Updates.DisabledTvs().Length, "Disabled opt-out persisted on LaunchRejected");
+        }
+
+        // 6. Invalid ports (0, negative, overflow, float, string, null) are rejected up front with HTTP 400.
+        var workflowPortCheck = new InstallerWorkflow(new CertificateProfileStore(data));
+        bool threwPort = false;
+        try
+        {
+            _ = await workflowPortCheck.RunInstallAsync(new InstallOptions
+            {
+                TvIp = "127.0.0.1",
+                LocalTpkPath = tpkPath,
+                HeraldPort = 0
+            }).ConfigureAwait(false);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            threwPort = true;
+        }
+        AssertTrue(threwPort, "InstallerWorkflow must reject HeraldPort=0 before starting");
+
+        await using (var wizard = new WebWizardServer(new WebWizardOptions
+        {
+            BindAddress = "127.0.0.1",
+            Port = 0,
+            DataDir = Path.Combine(env.Dir, "wiz-port"),
+            HeraldProbeTimeout = TimeSpan.Zero
+        }))
+        {
+            wizard.Start();
+            using var http = new HttpClient();
+            string[] badPortBodies =
+            {
+                "{\"tvIp\":\"127.0.0.1\",\"heraldPort\":0}",
+                "{\"tvIp\":\"127.0.0.1\",\"heraldPort\":2147483648}",
+                "{\"tvIp\":\"127.0.0.1\",\"heraldPort\":0.5}",
+                "{\"tvIp\":\"127.0.0.1\",\"heraldPort\":0.0}",
+                "{\"tvIp\":\"127.0.0.1\",\"heraldPort\":\"0\"}",
+                "{\"tvIp\":\"127.0.0.1\",\"heraldPort\":null}",
+                "{\"tvIp\":\"127.0.0.1\",\"heraldPort\":0,\"heraldPort\":7979}"
+            };
+            foreach (string rawJson in badPortBodies)
+            {
+                using var badPortReq = new HttpRequestMessage(HttpMethod.Post, $"{wizard.BaseUrl}/api/install")
+                {
+                    Content = new StringContent(rawJson, Encoding.UTF8, "application/json")
+                };
+                badPortReq.Headers.Add(WebWizardServer.WizardCsrfHeader, "1");
+                using HttpResponseMessage badPortResp = await http.SendAsync(badPortReq).ConfigureAwait(false);
+                AssertEqual(HttpStatusCode.BadRequest, badPortResp.StatusCode, $"WebWizardServer must reject {rawJson} with HTTP 400");
+            }
+
+            // Conflicting JSON body port + query port returns HTTP 400.
+            using (var conflictReq = new HttpRequestMessage(HttpMethod.Post, $"{wizard.BaseUrl}/api/install?heraldPort=0")
+            {
+                Content = new StringContent("{\"tvIp\":\"127.0.0.1\",\"heraldPort\":7979}", Encoding.UTF8, "application/json")
+            })
+            {
+                conflictReq.Headers.Add(WebWizardServer.WizardCsrfHeader, "1");
+                using HttpResponseMessage conflictResp = await http.SendAsync(conflictReq).ConfigureAwait(false);
+                AssertEqual(HttpStatusCode.BadRequest, conflictResp.StatusCode, "JSON + query heraldPort conflict must return HTTP 400");
+            }
+
+            // Duplicate multipart heraldPort field returns HTTP 400.
+            using (var mpContent = new MultipartFormDataContent("----HeraldDupPortTest"))
+            {
+                mpContent.Add(new StringContent("127.0.0.1"), "tvIp");
+                mpContent.Add(new StringContent("0"), "heraldPort");
+                mpContent.Add(new StringContent("7979"), "heraldPort");
+                mpContent.Add(new ByteArrayContent(new byte[] { 1, 2, 3, 4 }), "file", "test.tpk");
+                using var mpReq = new HttpRequestMessage(HttpMethod.Post, $"{wizard.BaseUrl}/api/install") { Content = mpContent };
+                mpReq.Headers.Add(WebWizardServer.WizardCsrfHeader, "1");
+                using HttpResponseMessage mpResp = await http.SendAsync(mpReq).ConfigureAwait(false);
+                AssertEqual(HttpStatusCode.BadRequest, mpResp.StatusCode, "Duplicate multipart heraldPort must return HTTP 400");
+            }
         }
     }
 

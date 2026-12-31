@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.8
+
+- Add privacy-safe TV version, launch status, and port 7979 reachability diagnostics to TV checks and installs so startup issues on older Samsung models are easier to diagnose.
+- Preserve successful package installation outcomes when a TV rejects or times out on automatic launch, and apply automatic-update opt-outs and local package exclusions consistently.
+- Normalize prefixed Tizen platform versions (such as `tizen-5.5` and `tizen_5.5`) across package selection and automatic updates, and tighten port and platform validation.
+
 ## 0.1.7
 
 - Prefer Samsung's `binary/cert-add-on_*.zip` CA bundle fallback before other archive paths.

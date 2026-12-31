@@ -8,7 +8,7 @@ Web edition: [herald.tbrkr.co/smart-home](https://herald.tbrkr.co/smart-home) ·
 
 | Ecosystem | Doorbell & alert popups on TV | Live cameras on TV | Notes |
 |---|---|---|---|
-| **Google Home** | Works today | Via local bridge | Mirror Google Home app alerts with Android Companion rules (channel + keyword filters → TV Categories). Direct Nest camera APIs are restricted; bridge Nest SDM via Home Assistant / `go2rtc` into Herald's WHEP player. |
+| **Google Home** | Works today | Via Home Assistant or `go2rtc` | Mirror Google Home app alerts with Android Companion rules (channel + keyword filters → TV Categories). Direct Nest camera APIs are restricted; play Nest SDM WebRTC cameras through Home Assistant's Nest integration, or bridge Nest SDM via `go2rtc` into Herald's WHEP player. |
 | **Apple Home** | Works today | Via Scrypted / `go2rtc` | Forward Home app notifications with iOS Shortcuts (*Forward a Phone Notification* or *Show a Camera*). HomeKit Secure Video never exposes raw stream URLs to third-party apps; use Scrypted, Homebridge, or `go2rtc` for local RTSP/WHEP feeds. |
 | **Scrypted / `go2rtc` / MediaMTX / NVRs** | Works today | Native on TV | Herald TV natively plays **WebRTC (WHEP)**, **RTSP / RTSPS** (with TLS pinning), **MJPEG**, and **HTTP snapshots**. Save profiles on the TV or manage them from a **Manager** phone. |
 | **Home Assistant / MQTT / ntfy** | Full control | Native + replies | Adds TV Quick Controls, remote-key triggers, multi-camera walls, Follow motion, and two-way doorbell replies. |
@@ -71,5 +71,5 @@ To avoid typing camera URLs with a TV remote, pair the owner's phone as **Manage
 ## Platform limits
 
 - **Apple HomeKit Secure Video:** iOS `HomeKit` (`HMCameraProfile` / `HMCameraStreamControl`) keeps video inside Apple's encrypted HAP/SRTP pipeline and never exposes raw RTSP, HLS, or WebRTC URLs to third-party apps. Herald Companion cannot extract and re-stream a HomeKit-only camera to Android TV. Use a local bridge (Scrypted, Homebridge, `go2rtc`, or Home Assistant) for cameras that support local streaming, or mirror Home notifications onto TV Categories.
-- **Google Home & Nest cameras:** Google's Home APIs restrict camera stream types (`GoogleCameraDevice` / `WebRtcLiveView`) to approved commercial hardware partners, and legacy Nest RTSP sunsets in January 2027. Nest owners can mirror Google Home doorbell/person/package notifications today via Android Companion, or bridge Nest SDM WebRTC streams through Home Assistant / `go2rtc` into Herald TV's WHEP player.
+- **Google Home & Nest cameras:** Google's Home APIs restrict camera stream types (`GoogleCameraDevice` / `WebRtcLiveView`) to approved commercial hardware partners, and legacy Nest RTSP sunsets in January 2027. Nest owners can mirror Google Home doorbell/person/package notifications today via Android Companion, play Nest SDM WebRTC cameras directly through Home Assistant's Nest integration, or bridge Nest SDM via `go2rtc` into Herald TV's WHEP player.
 - **Matter 1.5 cameras:** Local WebRTC bridges that expose standard WHEP endpoints work directly with Herald TV's `whep` camera profile type.
