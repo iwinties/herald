@@ -31,7 +31,7 @@ To pair without reading a code from the screen, add `--bootstrap` on a TV that h
 ```bash
 set -eo pipefail
 serial=192.0.2.10:5555
-version=0.15.5  # Set this to the release you downloaded.
+version=0.15.6  # Set this to the release you downloaded.
 apk="herald-$version.apk"  # Or herald-$version-remote-shortcut.apk
 (cd out && sha256sum -c "$apk.sha256")
 tools/adb.sh start
@@ -58,15 +58,15 @@ The container sees the host’s `out/herald-<version>.apk` as `/apk/herald-<vers
 ```bash
 set -eo pipefail
 serial=192.0.2.10:5555
-version=0.15.5  # Set this to the release you downloaded.
+version=0.15.6  # Set this to the release you downloaded.
 apk="herald-$version.apk"  # Or herald-$version-remote-shortcut.apk
 sha256sum -c "$apk.sha256"
 adb connect "$serial"
 adb -s "$serial" install -r "$apk"
-adb -s "$serial" shell appops set co.tbrkr.herald SYSTEM_ALERT_WINDOW allow
+adb -s "$serial" shell appops set --user 0 co.tbrkr.herald SYSTEM_ALERT_WINDOW allow
 adb -s "$serial" shell cmd appops write-settings
 adb -s "$serial" shell dumpsys deviceidle whitelist +co.tbrkr.herald
-adb -s "$serial" shell cmd appops set co.tbrkr.herald android:auto_start allow || true  # TCL only
+adb -s "$serial" shell cmd appops set --user 0 co.tbrkr.herald android:auto_start allow || true  # TCL only
 adb -s "$serial" shell am start -W -n co.tbrkr.herald/.SettingsActivity
 result=$(adb -s "$serial" shell am broadcast -a co.tbrkr.herald.action.ENABLE_RECEIVING \
   -n co.tbrkr.herald/.ShellReceiver)

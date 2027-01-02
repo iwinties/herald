@@ -1164,7 +1164,7 @@ async def exercise(hass, a, b, root):
             sent = [cmd for op, cmd in commands if op == "shell"]
             installed = next(i for i, cmd in enumerate(sent) if cmd.startswith("pm install"))
             assert list(adb_updater.KEEP_RUNNING_COMMANDS) == [
-                "cmd appops set co.tbrkr.herald android:auto_start allow", "dumpsys deviceidle whitelist +co.tbrkr.herald"]
+                "cmd appops set --user 0 co.tbrkr.herald android:auto_start allow", "dumpsys deviceidle whitelist +co.tbrkr.herald"]
             assert all(cmd in sent[installed:] for cmd in adb_updater.KEEP_RUNNING_COMMANDS), sent
             # A card, camera or speech on the TV holds an automatic update, also when it starts during the transfer.
             for busy, pushed in (([True], False), ([False, True], False), ([False, False, True], True)):
@@ -1468,10 +1468,11 @@ async def exercise(hass, a, b, root):
             commands.clear()
             await adb_updater.grant_overlay_over_adb(
                 hass, "127.0.0.1", 5555, key_path, device_factory=lambda h, p: OverlayAdb(h, p))
+            # Always pass --user 0 so multi-profile / Kids-profile TVs target the primary user.
             assert commands == [
-                ("shell", "appops set co.tbrkr.herald SYSTEM_ALERT_WINDOW allow"),
+                ("shell", "appops set --user 0 co.tbrkr.herald SYSTEM_ALERT_WINDOW allow"),
                 ("shell", "cmd appops write-settings"),
-                ("shell", "appops get co.tbrkr.herald SYSTEM_ALERT_WINDOW"),
+                ("shell", "appops get --user 0 co.tbrkr.herald SYSTEM_ALERT_WINDOW"),
             ], commands
             OverlayAdb.flush_fails = True
             await adb_updater.grant_overlay_over_adb(
@@ -1621,9 +1622,9 @@ async def exercise(hass, a, b, root):
                 hass, "127.0.0.1", 5555, key_path, device_factory=lambda h, p: UsageStatsAdb(h, p)
             )
             assert commands == [
-                ("shell", "appops set co.tbrkr.herald GET_USAGE_STATS allow"),
+                ("shell", "appops set --user 0 co.tbrkr.herald GET_USAGE_STATS allow"),
                 ("shell", "cmd appops write-settings"),
-                ("shell", "appops get co.tbrkr.herald GET_USAGE_STATS"),
+                ("shell", "appops get --user 0 co.tbrkr.herald GET_USAGE_STATS"),
             ], commands
             UsageStatsAdb.flush_fails = True
             await adb_updater.grant_usage_stats_over_adb(

@@ -5,6 +5,7 @@ import android.app.Dialog;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.widget.FrameLayout;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
@@ -31,6 +32,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Space;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.nio.charset.StandardCharsets;
@@ -52,6 +54,7 @@ public final class SettingsActivity extends Activity {
     private static final int GOLD_STROKE = 0xffffeba8, GOLD_INK = 0xff1b1203, GOLD_TEXT = 0xfff5d46e;
     private static final int GREEN = 0xff66bb6a, GREEN_BG = 0x2666bb6a;
     private static final int AMBER = 0xffffb74d, AMBER_BG = 0x26ffb74d;
+    private static final int HEART = 0xffff4d5e, HEART_TEXT = 0xffffa9b1;
     private static final int RED = 0xffe57373, RED_BG = 0x24e57373;
     private static final String COLORS = "#4FC3F7 #FFB74D #81C784 #E57373 #BA68C8 #FFF176 #90A4AE #B0BEC5 #4DB6AC #F06292 #000000 #FFFFFF";
     private final Handler main = new Handler(android.os.Looper.getMainLooper());
@@ -105,6 +108,10 @@ public final class SettingsActivity extends Activity {
     private FreePolicy settingsPolicy = FreePolicy.CURRENT;
     private PlayStore playStore;
     private String playPrice;
+    private String supporterPrice;
+    /** The code on the page was requested for Supporter Edition. */
+    private boolean proSupporter;
+    private boolean playLoaded;
     private String playStatus;
     private boolean playUnavailable;
     private boolean playActivating;
@@ -319,6 +326,8 @@ public final class SettingsActivity extends Activity {
                 proPollToken = savedTok;
                 proUrl = savedUrl;
                 proPrice = state.getString("proPrice");
+                supporterPrice = state.getString("supporterPrice");
+                proSupporter = state.getBoolean("proSupporter");
                 proDeadlineElapsedMs = savedDeadline;
                 proMaxDeadlineElapsedMs = state.getLong("proMaxDeadlineElapsedMs", savedDeadline);
             }
@@ -502,6 +511,8 @@ public final class SettingsActivity extends Activity {
             state.putString("proPollToken", proPollToken);
             state.putString("proUrl", proUrl);
             state.putString("proPrice", proPrice);
+            state.putString("supporterPrice", supporterPrice);
+            state.putBoolean("proSupporter", proSupporter);
             state.putLong("proDeadlineElapsedMs", proDeadlineElapsedMs);
             state.putLong("proMaxDeadlineElapsedMs", proMaxDeadlineElapsedMs);
         }
@@ -556,10 +567,12 @@ public final class SettingsActivity extends Activity {
         playStore = loaded;
         playUnavailable = false;
         loaded.start(this, new PlayStore.Listener() {
-            @Override public void onReady(String formattedPrice) {
+            @Override public void onReady(String proPrice, String supporter) {
                 if (playStore != loaded) return;
                 playUnavailable = false;
-                playPrice = formattedPrice;
+                playLoaded = true;
+                playPrice = proPrice;
+                supporterPrice = supporter;
                 if (isHeraldProSection()) render(rows.indexOfChild(rows.getFocusedChild()));
             }
 
@@ -569,6 +582,7 @@ public final class SettingsActivity extends Activity {
                 closeDemo();
                 playUnavailable = true;
                 playPrice = null;
+                supporterPrice = null;
                 playRestoreRequested = false;
                 if (isHeraldProSection()) render(rows.indexOfChild(rows.getFocusedChild()));
             }
@@ -1483,7 +1497,7 @@ public final class SettingsActivity extends Activity {
         TextView price = new TextView(this);
         price.setText(Entitlements.isPlayBuild()
                 ? getString(R.string.play_once)
-                : proPriceText() + " · " + getString(R.string.pro_offline));
+                : priceText(proPrice) + " · " + getString(R.string.pro_offline));
         price.setTextColor(MUTED);
         price.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0185f));
         price.setLineSpacing(0f, 1.25f);
@@ -3721,7 +3735,7 @@ public final class SettingsActivity extends Activity {
         section = proTab;
         if (contentScroll != null) contentScroll.scrollTo(0, 0);
         if (!Entitlements.isPlayBuild()) {
-            startProActivation(screen);
+            startProActivation(screen, false);
         } else {
             render(0);
         }
@@ -3823,6 +3837,50 @@ public final class SettingsActivity extends Activity {
         watchPreview(dialog);
     }
 
+    private String[][] proFeatures() {
+        return new String[][]{
+                {"mdi:monitor-dashboard", getString(R.string.pro_dash), getString(R.string.pro_dash_info)},
+                {"mdi:camera", getString(R.string.pro_camera), getString(R.string.pro_camera_info)},
+                {"mdi:view-grid", getString(R.string.pro_controls), getString(R.string.pro_controls_info)},
+                {"mdi:remote", getString(R.string.pro_remote), getString(R.string.pro_remote_info)},
+                {"mdi:auto-fix", getString(R.string.pro_looks), getString(R.string.pro_looks_info)},
+                {"mdi:home-automation", getString(R.string.pro_whole), getString(R.string.pro_whole_info)}
+        };
+    }
+
+    private FrameLayout proFeatureIcon(String name, boolean unlocked) {
+        FrameLayout circle = new FrameLayout(this);
+        GradientDrawable fill = new GradientDrawable();
+        fill.setShape(GradientDrawable.OVAL);
+        fill.setColor(unlocked ? GREEN_BG : 0x24e5b83b);
+        circle.setBackground(fill);
+        View icon = IconViews.make(this, name, sh(.022f), unlocked ? GREEN : GOLD_TEXT, null);
+        if (icon != null) circle.addView(icon, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+        return circle;
+    }
+
+    /** The feature names in one row. The last one repeats the page title and stays out. */
+    private void addProFeatureStrip() {
+        LinearLayout strip = new LinearLayout(this);
+        strip.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, -2);
+        slp.topMargin = sh(.032f);
+        slp.bottomMargin = sh(.012f);
+        rows.addView(strip, slp);
+        String[][] features = proFeatures();
+        for (int i = 0; i < features.length - 1; i++) {
+            LinearLayout column = new LinearLayout(this);
+            column.setOrientation(LinearLayout.VERTICAL);
+            column.setGravity(Gravity.CENTER_HORIZONTAL);
+            column.addView(proFeatureIcon(features[i][0], false), new LinearLayout.LayoutParams(sh(.044f), sh(.044f)));
+            TextView title = heading(column, features[i][1], .0185f, TEXT, false);
+            title.setGravity(Gravity.CENTER_HORIZONTAL);
+            title.setMaxLines(2);
+            title.setPadding(sh(.008f), sh(.010f), sh(.008f), 0);
+            strip.addView(column, new LinearLayout.LayoutParams(0, -2, 1f));
+        }
+    }
+
     private void addProFeatureGrid(boolean unlocked) {
         if (!unlocked) {
             LinearLayout previewRow = new LinearLayout(this);
@@ -3840,14 +3898,7 @@ public final class SettingsActivity extends Activity {
             bindLeftToRail(sampleRoom);
             sampleRoom.setOnClickListener(v -> demoRoom());
         }
-        String[][] features = new String[][]{
-                {"mdi:monitor-dashboard", getString(R.string.pro_dash), getString(R.string.pro_dash_info)},
-                {"mdi:camera", getString(R.string.pro_camera), getString(R.string.pro_camera_info)},
-                {"mdi:view-grid", getString(R.string.pro_controls), getString(R.string.pro_controls_info)},
-                {"mdi:remote", getString(R.string.pro_remote), getString(R.string.pro_remote_info)},
-                {"mdi:auto-fix", getString(R.string.pro_looks), getString(R.string.pro_looks_info)},
-                {"mdi:home-automation", getString(R.string.pro_whole), getString(R.string.pro_whole_info)}
-        };
+        String[][] features = proFeatures();
         int gap = sh(.014f);
         for (int r = 0; r < 2; r++) {
             LinearLayout row = new LinearLayout(this);
@@ -3865,13 +3916,7 @@ public final class SettingsActivity extends Activity {
                 LinearLayout top = new LinearLayout(this);
                 top.setOrientation(LinearLayout.HORIZONTAL);
                 top.setGravity(Gravity.CENTER_VERTICAL);
-                FrameLayout iconCircle = new FrameLayout(this);
-                GradientDrawable icBg = new GradientDrawable();
-                icBg.setShape(GradientDrawable.OVAL);
-                icBg.setColor(unlocked ? GREEN_BG : 0x24e5b83b);
-                iconCircle.setBackground(icBg);
-                View ic = IconViews.make(this, f[0], sh(.022f), unlocked ? GREEN : GOLD_TEXT, null);
-                if (ic != null) iconCircle.addView(ic, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+                FrameLayout iconCircle = proFeatureIcon(f[0], unlocked);
                 LinearLayout.LayoutParams iclp = new LinearLayout.LayoutParams(sh(.038f), sh(.038f));
                 iclp.rightMargin = sh(.012f);
                 top.addView(iconCircle, iclp);
@@ -3976,89 +4021,42 @@ public final class SettingsActivity extends Activity {
             }
             return;
         }
-        if (service != null && service.showcase != null && ShowcasePolicy.ENABLED) {
-            ShowcasePolicy tips = service.showcase;
-            action(getString(tips.reminders() ? R.string.tips_never : R.string.tips_enable), () -> {
-                if (!tips.setReminders(!tips.reminders())) feedback(getString(R.string.tips_failed));
-                else if (tips.reminders()) feedback(getString(R.string.tips_enabled));
-                render(0);
-            });
-        }
         if (Entitlements.isPlayBuild()) {
-            LinearLayout hero = new LinearLayout(this);
-            hero.setOrientation(LinearLayout.VERTICAL);
-            hero.setBackground(cardBox(0xff1e2431, 0xff141923, 0x77e5b83b, .018f));
-            hero.setPadding(sh(.028f), sh(.024f), sh(.028f), sh(.024f));
-            LinearLayout top = new LinearLayout(this);
-            top.setOrientation(LinearLayout.HORIZONTAL);
-            top.setGravity(Gravity.CENTER_VERTICAL);
-            heading(top, "Herald", .034f, TEXT, true);
-            TextView pb = proBadge(false);
-            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, -2);
-            plp.leftMargin = sh(.012f);
-            top.addView(pb, plp);
-            if (!playUnavailable) {
-                View sp = new View(this);
-                top.addView(sp, new LinearLayout.LayoutParams(0, 1, 1f));
-                String priceText = playPrice != null
-                        ? getString(R.string.pro_price, playPrice)
-                        : getString(R.string.play_check);
-                top.addView(statusPill(priceText, GOLD_TEXT, 0x26e5b83b, 0x66e5b83b));
-            }
-            hero.addView(top);
+            heading(rows, getString(R.string.pro_home), .034f, TEXT, true);
+            String line = playUnavailable ? getString(R.string.play_unavailable)
+                    : playStatus != null ? playStatus : getString(R.string.pro_offline);
+            heading(rows, line, .021f, MUTED, false).setPadding(0, sh(.006f), 0, 0);
             if (playUnavailable) {
-                heading(hero, getString(R.string.play_unavailable), .021f, MUTED, false)
-                        .setPadding(0, sh(.010f), 0, 0);
-                rows.addView(hero, new LinearLayout.LayoutParams(-1, -2));
                 addProFeatureGrid(false);
                 addProFreeFooter(policy);
+                tipsAction();
                 return;
             }
-            heading(hero, getString(R.string.play_once),
-                    .021f, MUTED, false).setPadding(0, sh(.012f), 0, 0);
-            if (playStatus != null) {
-                heading(hero, playStatus, .0195f, MUTED, false).setPadding(0, sh(.010f), 0, 0);
+
+            LinearLayout plans = buttonRow(.024f);
+            String checking = getString(R.string.play_check);
+            Button buyPro = planCard(plans, "mdi:crown", GOLD_MID, GOLD_TEXT, GOLD_INK, "Herald Pro",
+                    playPrice == null ? checking : playPrice, playPrice != null,
+                    getString(R.string.pro_plan), getString(R.string.buy_pro));
+            buyPro.setTag(BUY_TAG);
+            bindLeftToRail(buyPro);
+            buyPro.setOnClickListener(v -> afterBuy(playStore != null && playStore.buy(this, PlayStore.PRODUCT_ID)));
+            if (supporterPrice != null || !playLoaded) {
+                Button support = planCard(plans, "mdi:heart", HEART, HEART_TEXT, Color.WHITE,
+                        getString(R.string.supporter_title),
+                        supporterPrice == null ? checking : supporterPrice, supporterPrice != null,
+                        getString(R.string.supporter_info), getString(R.string.buy_supporter));
+                support.setOnClickListener(v -> afterBuy(playStore != null && playStore.buy(this, PlayStore.SUPPORTER_ID)));
             }
-            rows.addView(hero, new LinearLayout.LayoutParams(-1, -2));
 
-            LinearLayout btnRow = new LinearLayout(this);
-            btnRow.setOrientation(LinearLayout.HORIZONTAL);
-            btnRow.setClipChildren(false);
-            LinearLayout.LayoutParams brp = new LinearLayout.LayoutParams(-1, -2);
-            brp.topMargin = sh(.020f);
-            rows.addView(btnRow, brp);
+            LinearLayout more = buttonRow(.022f);
+            bindLeftToRail(quietButton(more, R.string.restore, () -> restorePlay()));
+            quietButton(more, R.string.preview_pro, () -> previewProShowcase(0, ProClient.SCREEN_PRO_PAGE));
+            quietButton(more, R.string.demo_try, this::demoRoom);
 
-            Button buyBtn = button(btnRow, getString(R.string.buy_pro));
-            buyBtn.setTag(BUY_TAG);
-            buyBtn.setGravity(Gravity.CENTER);
-            buyBtn.setPadding(sh(.028f), 0, sh(.028f), 0);
-            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, sh(.056f));
-            blp.rightMargin = sh(.014f);
-            buyBtn.setLayoutParams(blp);
-            bindLeftToRail(buyBtn);
-            buyBtn.setOnClickListener(v -> {
-                if (playStore == null || !playStore.buy(this)) {
-                    playStatus = getString(R.string.play_later);
-                    render(0);
-                }
-            });
-
-            Button restoreBtn = button(btnRow, getString(R.string.restore));
-            restoreBtn.setGravity(Gravity.CENTER);
-            restoreBtn.setPadding(sh(.028f), 0, sh(.028f), 0);
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-2, sh(.056f));
-            rlp.rightMargin = sh(.014f);
-            restoreBtn.setLayoutParams(rlp);
-            restoreBtn.setOnClickListener(v -> restorePlay());
-
-            Button previewBtn = button(btnRow, getString(R.string.preview_pro));
-            previewBtn.setGravity(Gravity.CENTER);
-            previewBtn.setPadding(sh(.028f), 0, sh(.028f), 0);
-            previewBtn.setLayoutParams(new LinearLayout.LayoutParams(-2, sh(.056f)));
-            previewBtn.setOnClickListener(v -> previewProShowcase(0, ProClient.SCREEN_PRO_PAGE));
-
-            addProFeatureGrid(false);
+            addProFeatureStrip();
             addProFreeFooter(policy);
+            tipsAction();
             return;
         }
         if (proBusy) {
@@ -4085,30 +4083,34 @@ public final class SettingsActivity extends Activity {
             return;
         }
         if (proCode != null && proUrl != null) {
+            int accent = proSupporter ? HEART : GOLD_MID, accentText = proSupporter ? HEART_TEXT : GOLD_TEXT;
             LinearLayout hdr = new LinearLayout(this);
             hdr.setOrientation(LinearLayout.HORIZONTAL);
             hdr.setGravity(Gravity.CENTER_VERTICAL);
-            View crown = IconViews.make(this, "mdi:crown", sh(.032f), GOLD_LIGHT, null);
+            View crown = IconViews.make(this, proSupporter ? "mdi:heart" : "mdi:crown", sh(.032f),
+                    proSupporter ? HEART : GOLD_LIGHT, null);
             if (crown != null) {
                 LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(sh(.036f), sh(.036f));
                 clp.rightMargin = sh(.010f);
                 hdr.addView(crown, clp);
             }
-            heading(hdr, getString(R.string.pro_activate), .034f, TEXT, true);
-            TextView pb = proBadge(false);
-            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, -2);
-            plp.leftMargin = sh(.012f);
-            hdr.addView(pb, plp);
+            heading(hdr, getString(proSupporter ? R.string.supporter_title : R.string.pro_activate), .034f, TEXT, true);
+            if (!proSupporter) {
+                LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, -2);
+                plp.leftMargin = sh(.012f);
+                hdr.addView(proBadge(false), plp);
+            }
             View sp = new View(this);
             hdr.addView(sp, new LinearLayout.LayoutParams(0, 1, 1f));
-            hdr.addView(statusPill(proPriceText(), GOLD_TEXT, 0x26e5b83b, 0x66e5b83b));
+            hdr.addView(statusPill(priceText(proSupporter ? supporterPrice : proPrice), accentText,
+                    alpha(accent, 0x26), alpha(accent, 0x66)));
             hdr.setPadding(0, 0, 0, sh(.016f));
             rows.addView(hdr, new LinearLayout.LayoutParams(-1, -2));
 
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.HORIZONTAL);
             card.setGravity(Gravity.CENTER_VERTICAL);
-            card.setBackground(cardBox(0xff182230, 0xff121924, 0x66e5b83b, .020f));
+            card.setBackground(cardBox(0xff182230, 0xff121924, alpha(accent, 0x66), .020f));
             int pad = sh(.028f);
             card.setPadding(pad, pad, pad, pad);
 
@@ -4138,7 +4140,7 @@ public final class SettingsActivity extends Activity {
             codeBox.setBackground(cardBox(0xff101824, 0xff0d131d, 0x443ba3e0, .014f));
             codeBox.setPadding(sh(.020f), sh(.014f), sh(.020f), sh(.014f));
             heading(codeBox, getString(R.string.pro_manual), .0185f, MUTED, false);
-            TextView codeText = heading(codeBox, proCode, .040f, GOLD_TEXT, true);
+            TextView codeText = heading(codeBox, proCode, .040f, accentText, true);
             codeText.setLetterSpacing(0.14f);
             codeText.setPadding(0, sh(.004f), 0, 0);
             info.addView(codeBox, new LinearLayout.LayoutParams(-1, -2));
@@ -4178,7 +4180,7 @@ public final class SettingsActivity extends Activity {
             flp.rightMargin = sh(.014f);
             fresh.setLayoutParams(flp);
             bindLeftToRail(fresh);
-            fresh.setOnClickListener(v -> act(() -> startProActivation(ProClient.SCREEN_PRO_PAGE)));
+            fresh.setOnClickListener(v -> act(() -> startProActivation(ProClient.SCREEN_PRO_PAGE, proSupporter)));
 
             Button cancel = button(btnRow, getString(R.string.cancel));
             cancel.setGravity(Gravity.CENTER);
@@ -4186,89 +4188,164 @@ public final class SettingsActivity extends Activity {
             cancel.setPadding(sh(.028f), 0, sh(.028f), 0);
             cancel.setLayoutParams(new LinearLayout.LayoutParams(-2, sh(.056f)));
             cancel.setOnClickListener(v -> { stopProPoll(); render(0); });
+            stayOnDown(btnRow);
             return;
         }
 
-        LinearLayout hero = new LinearLayout(this);
-        hero.setOrientation(LinearLayout.VERTICAL);
-        hero.setBackground(cardBox(0xff1d2534, 0xff131924, 0x88e5b83b, .018f));
-        hero.setPadding(sh(.028f), sh(.024f), sh(.028f), sh(.024f));
-        hero.setClipChildren(false);
+        heading(rows, getString(R.string.pro_home), .034f, TEXT, true);
+        heading(rows, getString(R.string.pro_offline), .021f, MUTED, false).setPadding(0, sh(.006f), 0, 0);
+        if (proError != null) heading(rows, proError, .021f, RED, false).setPadding(0, sh(.010f), 0, 0);
 
-        LinearLayout heroTop = new LinearLayout(this);
-        heroTop.setOrientation(LinearLayout.HORIZONTAL);
-        heroTop.setGravity(Gravity.CENTER_VERTICAL);
-        View crown = IconViews.make(this, "mdi:crown", sh(.034f), GOLD_LIGHT, null);
-        if (crown != null) {
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(sh(.038f), sh(.038f));
-            clp.rightMargin = sh(.010f);
-            heroTop.addView(crown, clp);
-        }
-        heading(heroTop, "Herald", .036f, TEXT, true);
-        TextView pb = proBadge(false);
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, -2);
-        plp.leftMargin = sh(.012f);
-        heroTop.addView(pb, plp);
-        View sp = new View(this);
-        heroTop.addView(sp, new LinearLayout.LayoutParams(0, 1, 1f));
-        heroTop.addView(statusPill(proPriceText(), GOLD_TEXT, 0x26e5b83b, 0x66e5b83b));
-        hero.addView(heroTop);
+        // Both cards open the QR code. The person pays on the phone, and the amounts come with the code.
+        LinearLayout plans = buttonRow(.024f);
+        String once = getString(R.string.plan_once);
+        Button buyPro = planCard(plans, "mdi:crown", GOLD_MID, GOLD_TEXT, GOLD_INK, "Herald Pro",
+                proPrice == null ? once : proPrice, proPrice != null,
+                getString(R.string.pro_plan), getString(R.string.buy_pro));
+        bindLeftToRail(buyPro);
+        buyPro.setOnClickListener(v -> startProActivation(ProClient.SCREEN_PRO_PAGE, false));
+        planCard(plans, "mdi:heart", HEART, HEART_TEXT, Color.WHITE, getString(R.string.supporter_title),
+                supporterPrice == null ? once : supporterPrice, supporterPrice != null,
+                getString(R.string.supporter_info), getString(R.string.buy_supporter))
+                .setOnClickListener(v -> startProActivation(ProClient.SCREEN_PRO_PAGE, true));
 
-        heading(hero, getString(R.string.pro_home), .026f, TEXT, true)
-                .setPadding(0, sh(.012f), 0, sh(.005f));
-        heading(hero, getString(R.string.pro_offline),
-                .0195f, MUTED, false);
+        centered(R.string.pro_qr_help, .022f);
+        LinearLayout more = buttonRow(.016f);
+        bindLeftToRail(quietButton(more, R.string.activate_phone,
+                () -> startProActivation(ProClient.SCREEN_PRO_PAGE, false)));
+        quietButton(more, R.string.preview_pro, () -> previewProShowcase(0, ProClient.SCREEN_PRO_PAGE));
+        quietButton(more, R.string.demo_try, this::demoRoom);
 
+        addProFeatureStrip();
         if ("standard".equals(HeraldService.detectEdition(this)) && !RemoteShortcutHost.supportedByBuildOrAddon(this)) {
-            heading(hero, getString(R.string.pro_keys),
-                    .019f, MUTED, false);
+            centered(R.string.pro_keys, .008f);
         }
-        if (proError != null) {
-            TextView err = heading(hero, proError, .0195f, RED, false);
-            err.setPadding(0, sh(.010f), 0, 0);
-        }
-
-        LinearLayout ctaRow = new LinearLayout(this);
-        ctaRow.setOrientation(LinearLayout.HORIZONTAL);
-        ctaRow.setGravity(Gravity.CENTER_VERTICAL);
-        ctaRow.setClipChildren(false);
-        LinearLayout.LayoutParams crp = new LinearLayout.LayoutParams(-1, -2);
-        crp.topMargin = sh(.018f);
-        hero.addView(ctaRow, crp);
-
-        LinearLayout cta = accentCtaButton(ctaRow, "mdi:qrcode-scan", getString(R.string.activate_phone), true,
-                () -> startProActivation(ProClient.SCREEN_PRO_PAGE));
-        LinearLayout.LayoutParams ctaLp = new LinearLayout.LayoutParams(-2, sh(.058f));
-        ctaLp.rightMargin = sh(.014f);
-        cta.setLayoutParams(ctaLp);
-        bindLeftToRail(cta);
-
-        Button previewBtn = button(ctaRow, getString(R.string.preview_pro));
-        previewBtn.setGravity(Gravity.CENTER);
-        previewBtn.setPadding(sh(.024f), 0, sh(.024f), 0);
-        previewBtn.setLayoutParams(new LinearLayout.LayoutParams(-2, sh(.058f)));
-        previewBtn.setOnClickListener(v -> previewProShowcase(0, ProClient.SCREEN_PRO_PAGE));
-
-        TextView zeroTyping = new TextView(this);
-        zeroTyping.setText(getString(R.string.pro_qr_help));
-        zeroTyping.setTextColor(MUTED);
-        zeroTyping.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0185f));
-        zeroTyping.setLineSpacing(0f, 1.2f);
-        zeroTyping.setPadding(sh(.020f), 0, 0, 0);
-        ctaRow.addView(zeroTyping, new LinearLayout.LayoutParams(0, -2, 1f));
-
-        rows.addView(hero, new LinearLayout.LayoutParams(-1, -2));
-
-        addProFeatureGrid(false);
         addProFreeFooter(policy);
+        tipsAction();
+        if (service == null) stayOnDown(more); // No reminder button below.
+    }
+
+    private void centered(int text, float top) {
+        TextView line = heading(rows, getString(text), .0195f, MUTED, false);
+        line.setGravity(Gravity.CENTER_HORIZONTAL);
+        line.setPadding(0, sh(top), 0, 0);
+    }
+
+    private void afterBuy(boolean purchaseSheetOpened) {
+        if (purchaseSheetOpened) return;
+        playStatus = getString(R.string.play_later);
+        render(0);
+    }
+
+    private void tipsAction() {
+        if (service == null || service.showcase == null || !ShowcasePolicy.ENABLED) return;
+        ShowcasePolicy tips = service.showcase;
+        action(getString(tips.reminders() ? R.string.tips_never : R.string.tips_enable), () -> {
+            if (!tips.setReminders(!tips.reminders())) feedback(getString(R.string.tips_failed));
+            else if (tips.reminders()) feedback(getString(R.string.tips_enabled));
+            render(0);
+        });
+    }
+
+    private LinearLayout buttonRow(float topMargin) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_HORIZONTAL);
+        row.setClipChildren(false);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = sh(topMargin);
+        rows.addView(row, params);
+        return row;
+    }
+
+    /** Down on the last row would otherwise jump to the menu on the left and open another page. */
+    private static void stayOnDown(LinearLayout row) {
+        for (int i = 0; i < row.getChildCount(); i++) {
+            View button = row.getChildAt(i);
+            button.setId(View.generateViewId());
+            button.setNextFocusDownId(button.getId());
+        }
+    }
+
+    private Button quietButton(LinearLayout row, int label, Runnable run) {
+        Button button = button(row, getString(label));
+        button.setGravity(Gravity.CENTER);
+        button.setPadding(sh(.024f), 0, sh(.024f), 0);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, sh(.052f));
+        if (row.getChildCount() > 1) params.leftMargin = sh(.014f);
+        button.setLayoutParams(params);
+        button.setOnClickListener(v -> run.run());
+        return button;
+    }
+
+    private static int alpha(int color, int alpha) { return color & 0xffffff | alpha << 24; }
+
+    /** One offer with its own color. The card lights up and its icon beats once when the Buy button gets focus. */
+    private Button planCard(LinearLayout plans, String icon, int accent, int accentText, int ink,
+                            String name, String price, boolean priced, String info, String buy) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        card.setClipChildren(false);
+        card.setPadding(sh(.028f), sh(.020f), sh(.028f), sh(.030f));
+        GradientDrawable idle = cardBox(alpha(accent, 0x1f), alpha(accent, 0x08), alpha(accent, 0x55), .024f);
+        GradientDrawable lit = cardBox(alpha(accent, 0x42), alpha(accent, 0x12), accent, .024f);
+        card.setBackground(idle);
+
+        FrameLayout mark = new FrameLayout(this);
+        GradientDrawable glow = new GradientDrawable();
+        glow.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+        glow.setGradientRadius(sh(.056f));
+        glow.setColors(new int[]{alpha(accent, 0x70), alpha(accent, 0)});
+        mark.setBackground(glow);
+        View symbol = IconViews.make(this, icon, sh(.062f), accent, null);
+        if (symbol != null) mark.addView(symbol, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+        card.addView(mark, new LinearLayout.LayoutParams(sh(.112f), sh(.112f)));
+
+        heading(card, name, .029f, TEXT, true).setGravity(Gravity.CENTER_HORIZONTAL);
+        TextView amount = heading(card, price, priced ? .050f : .026f, accentText, true);
+        amount.setSingleLine(true);
+        amount.setGravity(Gravity.CENTER_HORIZONTAL);
+        amount.setPadding(0, sh(.006f), 0, sh(.006f));
+        TextView text = heading(card, info, .021f, MUTED, false);
+        text.setGravity(Gravity.CENTER_HORIZONTAL);
+        // Keeps both buttons level when one text needs more lines.
+        card.addView(new Space(this), new LinearLayout.LayoutParams(0, 0, 1f));
+
+        Button button = button(card, buy);
+        button.setGravity(Gravity.CENTER);
+        button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        button.setMinWidth(sh(.36f));
+        button.setPadding(sh(.028f), 0, sh(.028f), 0);
+        StateListDrawable fill = new StateListDrawable();
+        fill.addState(new int[]{android.R.attr.state_focused}, shapeStroke(accent, 0));
+        fill.addState(new int[0], shapeStroke(alpha(accent, 0x2b), alpha(accent, 0x80)));
+        button.setBackground(fill);
+        button.setTextColor(new ColorStateList(new int[][]{{android.R.attr.state_focused}, {}}, new int[]{ink, accentText}));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, sh(.060f));
+        blp.topMargin = sh(.020f);
+        button.setLayoutParams(blp);
+        button.setOnFocusChangeListener((v, focused) -> {
+            scale(v, focused);
+            card.setBackground(focused ? lit : idle);
+            mark.animate().cancel();
+            if (focused) mark.animate().scaleX(1.2f).scaleY(1.2f).setDuration(150)
+                    .withEndAction(() -> mark.animate().scaleX(1f).scaleY(1f).setDuration(240));
+            else mark.animate().scaleX(1f).scaleY(1f).setDuration(120);
+        });
+
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, -1, 1f);
+        if (plans.getChildCount() > 0) clp.leftMargin = sh(.022f);
+        plans.addView(card, clp);
+        return button;
     }
 
     /** The amount comes with the activation code, so that a TV never shows an old price. */
-    private String proPriceText() {
-        return proPrice == null ? getString(R.string.pro_once) : getString(R.string.pro_price, proPrice);
+    private String priceText(String price) {
+        return price == null ? getString(R.string.pro_once) : getString(R.string.pro_price, price);
     }
 
-    private void startProActivation(String screen) {
+    private void startProActivation(String screen, boolean supporter) {
         final int gen = ++proSessionGen;
         proBusy = true;
         proError = null;
@@ -4290,8 +4367,10 @@ public final class SettingsActivity extends Activity {
                     proBusy = false;
                     proCode = res.code;
                     proPollToken = res.pollToken;
-                    proUrl = res.url;
+                    proSupporter = supporter && res.supporterUrl != null;
+                    proUrl = proSupporter ? res.supporterUrl : res.url;
                     proPrice = res.price;
+                    supporterPrice = res.supporterPrice;
                     long now = SystemClock.elapsedRealtime();
                     proDeadlineElapsedMs = now + res.expiresIn * 1000L;
                     proMaxDeadlineElapsedMs = now + 35L * 60_000L;

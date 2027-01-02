@@ -1108,7 +1108,8 @@ async def exercise(hass, a, b, root):
                             assert not any(x in guidance for x in ("Supporter", "$", "USD", "19,99", "5,99"))
                         else:
                             assert pro_flow_url in guidance and buy in guidance, (lang, guidance)
-                            assert all(x in guidance for x in ("Herald Complete", "TV Pro", "HRLD1"))
+                            assert all(x in guidance for x in ("Supporter", "TV Pro", "HRLD1")), (lang, guidance)
+                            assert "Complete" not in guidance, (lang, guidance)
                         manager.async_abort(form["flow_id"])
             print("PASS localized HA purchase routes, Play-only restrictions, fallback and locale changes")
             tv_pro_menu = await manager.async_init(entry.entry_id)
@@ -1116,7 +1117,7 @@ async def exercise(hass, a, b, root):
             tv_pro_form = await manager.async_configure(tv_pro_menu["flow_id"], {"next_step_id": "pro"})
             tv_guidance = tv_pro_form["description_placeholders"]["pro_guidance"]
             assert pro_flow_url in tv_guidance, tv_guidance
-            assert "TV Pro" in tv_guidance and "Herald Complete" in tv_guidance, tv_guidance
+            assert "TV Pro" in tv_guidance and "Complete" not in tv_guidance, tv_guidance
             good_tv_token = sign_test_pro_token(test_priv, "ord_tv_entry_1")
             await manager.async_configure(tv_pro_form["flow_id"], {"license_key": good_tv_token})
             assert await herald_pro.async_stored_token(hass) == good_tv_token
@@ -1444,7 +1445,7 @@ async def exercise(hass, a, b, root):
         assert set(review["data_schema"].schema) == {"next_step_id"} and entry.options == old_options
         non_play_hint = review["description_placeholders"]["pro_hint"]
         assert pro_import_url in non_play_hint, non_play_hint
-        assert "TV Pro" in non_play_hint and "Herald Complete" in non_play_hint, non_play_hint
+        assert "TV Pro" in non_play_hint and "Complete" not in non_play_hint, non_play_hint
         flow = review["flow_id"]
         with patch.object(studio, "live_pro", side_effect=OSError):
             offline = await manager.async_configure(flow, {"next_step_id": "check_import"})

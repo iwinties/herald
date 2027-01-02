@@ -368,7 +368,7 @@
     "pro_saved": "Licenca za gospodinjstvo je shranjena. Sinhronizirala se bo, ko seznanite televizor.",
     "pro_empty": "Seznanjenih televizorjev še ni.",
     "pro_play": "V televizorju z Google Play odprite Herald in izberite Herald Pro, da kupite ali obnovite nakup. Home Assistant obstoječo licenco za gospodinjstvo brez povezave deli s seznanjenimi televizorji.",
-    "pro_purchase": "[Kupite Herald Supporter (vključuje mobilni Herald Complete) ali TV Pro z enkratnim plačilom]({url})",
+    "pro_purchase": "[Kupite Herald TV Pro ali Supporter z enkratnim plačilom]({url})",
     "pro_web": "Odklenite vse seznanjene televizorje brez povezave. {purchase}, nato spodaj prilepite kopirano licenco za gospodinjstvo HRLD1. Ali pa v televizorju z izdajo GitHub izberite Herald Pro → Aktiviraj s telefonom. Home Assistant deli licenco s seznanjenimi televizorji.",
     "pro_import_play": "Aktivirajte Herald Pro v televizorju, nato izberite **Znova preveri ta televizor**.",
     "pro_import_web": "{purchase}, nato spodaj izberite **Herald Pro** in prilepite kopirano licenco za gospodinjstvo HRLD1.",
@@ -571,7 +571,7 @@
           "camera_tours": "Ustvarite in upravljajte shranjene obhode kamer.",
           "studio": "Kopirajte YAML ali uvozite dizajn.",
           "tv_settings": "Upravljajte kontrolnike za ta televizor.",
-          "pro": "Upravljajte licenco za gospodinjstvo.",
+          "pro": "Upravljajte licenco za gospodinjstvo za shranjene plošče, načine gledanja, tipke daljinskega upravljalnika in obhode kamer.",
           "usage_stats": "Izbirno, privzeto izklopljeno."
         }
       },
@@ -1202,7 +1202,7 @@
         },
         "menu_option_descriptions": {
           "quick_controls": "Še naprej urejajte obstoječo brezplačno ploščo.",
-          "pro": "Upravljajte licenco za gospodinjstvo."
+          "pro": "Aktivirajte ali upravljajte licenco za gospodinjstvo."
         }
       },
       "panels_unavailable": {
@@ -1316,7 +1316,7 @@
         "menu_option_descriptions": {
           "tours_delete": "Odstranite shranjeni obhod, medtem ko Pro ni aktiven.",
           "tours_yaml": "Preglejte ID shranjenega obhoda in YAML za avtomatizacijo.",
-          "pro": "Upravljajte licenco za gospodinjstvo."
+          "pro": "Aktivirajte ali upravljajte licenco za gospodinjstvo."
         }
       },
       "tours_guest": {
@@ -1842,7 +1842,7 @@
     },
     "overlay_missing": {
       "title": "V napravi {name} manjka dovoljenje za prekrivanje",
-      "description": "Herald potrebuje dovoljenje za prekrivanje, da lahko prikazuje kartice in kamere v napravi {name}. V napravi Android TV v razdelku Herald → Priprava vklopite Prikaži kartice nad drugimi aplikacijami. V napravi Fire TV omogočite odpravljanje napak ADB in Konfiguriraj → Nastavitve televizorja → Posodobitve aplikacije na televizorju (ADB), nato uporabite popravilo tukaj. Lahko pa v računalniku zaženete adb shell appops set co.tbrkr.herald SYSTEM_ALERT_WINDOW allow."
+      "description": "Herald potrebuje dovoljenje za prekrivanje, da lahko prikazuje kartice in kamere v napravi {name}. V napravi Android TV v razdelku Herald → Priprava vklopite Prikaži kartice nad drugimi aplikacijami. V napravi Fire TV omogočite odpravljanje napak ADB in Konfiguriraj → Nastavitve televizorja → Posodobitve aplikacije na televizorju (ADB), nato uporabite popravilo tukaj. Lahko pa v računalniku zaženete adb shell appops set --user 0 co.tbrkr.herald SYSTEM_ALERT_WINDOW allow."
     },
     "overlay_missing_fix": {
       "title": "V napravi {name} manjka dovoljenje za prekrivanje",
@@ -1869,7 +1869,7 @@
         "step": {
           "init": {
             "title": "Želite dostop do podatkov o uporabi dovoliti prek ADB?",
-            "description": "Herald potrebuje dostop do podatkov o uporabi, da lahko sporoča trenutno aplikacijo. Home Assistant ga bo dodelil prek ADB. Zaženete lahko tudi adb shell appops set co.tbrkr.herald GET_USAGE_STATS allow."
+            "description": "Herald potrebuje dostop do podatkov o uporabi, da lahko sporoča trenutno aplikacijo. Home Assistant ga bo dodelil prek ADB. Zaženete lahko tudi adb shell appops set --user 0 co.tbrkr.herald GET_USAGE_STATS allow."
           }
         },
         "error": {

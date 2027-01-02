@@ -345,9 +345,9 @@ class FakeStlsDaemon:
             return CAPS.decode("utf-8")
         if "ENABLE_RECEIVING" in cmd:
             return "Broadcasting: Intent\nBroadcast completed: result=-1\n"
-        if "appops get co.tbrkr.herald SYSTEM_ALERT_WINDOW" in cmd:
+        if "appops get --user 0 co.tbrkr.herald SYSTEM_ALERT_WINDOW" in cmd:
             return "SYSTEM_ALERT_WINDOW: allow\n"
-        if "appops get co.tbrkr.herald GET_USAGE_STATS" in cmd:
+        if "appops get --user 0 co.tbrkr.herald GET_USAGE_STATS" in cmd:
             return "GET_USAGE_STATS: allow\n"
         if "enabled_notification_listeners" in cmd:
             return "co.tbrkr.herald/co.tbrkr.herald.TvStateNotificationListener\n"

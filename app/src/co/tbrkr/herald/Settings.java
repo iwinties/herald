@@ -335,6 +335,8 @@ final class Settings {
 
     synchronized boolean hasLook(String id) { return look(id) != null; }
 
+    synchronized boolean lockedLook(String id) { return !entitlements.isPro() && Entitlements.isProBuiltinLook(id); }
+
     /** A gallery scene owns its own display settings. It cannot persist or dispatch an action. */
     static Settings forLookPreview(Look look) {
         Settings scene = new Settings("Herald", null, null, null);

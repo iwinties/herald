@@ -37,13 +37,18 @@ final class ProClient {
         final String url;
         final int expiresIn;
         final String price; // as the website shows it, such as "$5.99", or null if absent
+        // The same code on a page that leads with Supporter Edition. Both null when it is not sold.
+        final String supporterUrl, supporterPrice;
 
-        StartResult(String code, String pollToken, String url, int expiresIn, String price) {
+        StartResult(String code, String pollToken, String url, int expiresIn, String price,
+                    String supporterUrl, String supporterPrice) {
             this.code = code;
             this.pollToken = pollToken;
             this.url = url;
             this.expiresIn = expiresIn;
             this.price = price;
+            this.supporterUrl = supporterUrl;
+            this.supporterPrice = supporterPrice;
         }
     }
 
@@ -130,15 +135,23 @@ final class ProClient {
         if (pollToken.length() < 16 || pollToken.length() > 128) {
             throw new IOException("invalid poll credential");
         }
-        if (!url.startsWith(Entitlements.PRO_BASE_URL + "/")
-                || url.getBytes(StandardCharsets.UTF_8).length > MAX_QR_URL_BYTES) {
-            throw new IOException("invalid activation URL");
-        }
+        if (!validUrl(url)) throw new IOException("invalid activation URL");
         int expires = expObj instanceof Number ? ((Number) expObj).intValue() : 600;
         expires = Math.max(60, Math.min(1800, expires));
-        Object priceObj = res.get("price");
-        String price = priceObj instanceof String && ((String) priceObj).matches("\\$\\d{1,3}\\.\\d{2}") ? (String) priceObj : null;
-        return new StartResult(code, pollToken, url, expires, price);
+        Object supporterUrl = res.get("supporter_url");
+        String supporterPrice = price(res.get("supporter_price"));
+        boolean supporter = supporterPrice != null && supporterUrl instanceof String && validUrl((String) supporterUrl);
+        return new StartResult(code, pollToken, url, expires, price(res.get("price")),
+                supporter ? (String) supporterUrl : null, supporter ? supporterPrice : null);
+    }
+
+    private static boolean validUrl(String url) {
+        return url.startsWith(Entitlements.PRO_BASE_URL + "/")
+                && url.getBytes(StandardCharsets.UTF_8).length <= MAX_QR_URL_BYTES;
+    }
+
+    private static String price(Object value) {
+        return value instanceof String && ((String) value).matches("\\$\\d{1,3}\\.\\d{2}") ? (String) value : null;
     }
 
     static PollResult pollDevice(String code, String pollToken) throws IOException {

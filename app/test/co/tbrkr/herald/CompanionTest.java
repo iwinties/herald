@@ -198,7 +198,11 @@ final class CompanionTest {
             eq(2,row.size(),"no appearance data or artwork");
             check(!Entitlements.isProBuiltinLook((String)row.get("id")),"no paid preset advertised");
         }
-        eq(402,call(sender,"POST",CARDS,"id","pro","title","Movie","look","aurora-glass").code,
+        ok(call(sender,"POST",CARDS,"id","pro","title","Movie","look","aurora-glass"));
+        Settings shown = new Settings("TV",null,json -> {},null);
+        shown.setEntitlements(free);
+        eq(new CardSpec(fields("title","Movie"),shown).style.fields,
+                new CardSpec(fields("title","Movie","look","aurora-glass"),shown).style.fields,
                 "TV protects paid Looks without a phone license check");
         ok(call(sender,"POST",CARDS,"id","free","title","Movie","buttons",List.of(
                 fields("id","a","label","A"),fields("id","b","label","B"),

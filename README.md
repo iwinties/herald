@@ -6,7 +6,7 @@ See who’s at the door without pausing your show. Send “Dinner’s ready” f
 
 [![Four Herald overlays on one TV (showing Herald Pro features): a package alert, a live porch camera, home energy readings and Quick Controls with a brightness slider.](docs/images/hero-showcase.webp)](docs/EXAMPLES.md)
 
-**[Unreleased](CHANGELOG.md#unreleased)** · On LG webOS, [compare camera playback modes](docs/HOME_ASSISTANT.md#test-a-camera-on-one-tv) in Home Assistant and save a setting for each camera on that TV.
+**[What’s new in 0.15.6](CHANGELOG.md#0156)** · Pro Look fallback on every TV, side-by-side Pro & Supporter screens, and multi-profile ADB `--user 0` fixes.
 
 ## Get started
 
@@ -51,9 +51,11 @@ Try “Dinner’s ready” with **On my way** as a reply. Select it with the TV 
 
 [![Open Herald in Home Assistant Marketplace or HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=iwinties&repository=herald&category=integration) [![Add Herald to Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=herald)
 
-### What’s new in 0.15.5
+### What’s new in 0.15.6
 
-LG webOS (`0.5.5`) and Home Assistant (`0.15.5`) add guided per-camera LG playback testing (**Automatic**, **Protect** and **Quality**), muted in-card WebRTC/WHEP previews while LG’s player starts (`#26`), startup/keyframe slowdown indicators, Nest WebRTC placeholder skipping in camera tests and backups, and background ADB update staging, alongside `0.15.4` (Google Nest WebRTC offer ordering `#25`, Samsung Tizen `0.6.7` startup hardening, Samsung installer `0.1.8` diagnostics) and `0.15.2` (ten built-in illustrated Pro Looks with matching Quick Controls, clearer card contrast over video, Google TV replacement-remote detection `#24`, LG installer `0.1.11`, and [Herald Anywhere](docs/ANYWHERE.md) with Companion `1.2.0`). [0.15.5 notes](CHANGELOG.md#0155)
+Every TV app (`0.15.6`, LG `0.5.6`, Samsung `0.6.8`) now falls back to a category’s Look (`look_replaced`) instead of refusing cards when Pro ends and shows Pro and Supporter Edition side by side with clear TV-only coverage; Home Assistant (`0.15.6`) targets `--user 0` on ADB permission grants and clarifies the **Herald Pro** menu summary across all 8 locales. [0.15.6 notes](CHANGELOG.md#0156)
+
+Since 0.15.5, LG webOS (`0.5.5+`) and Home Assistant add guided per-camera LG playback testing (**Automatic**, **Protect** and **Quality**), muted in-card WebRTC/WHEP previews while LG’s player starts (`#26`), Nest WebRTC offer ordering (`#25`) and placeholder skipping, and background ADB staging. [0.15.5 notes](CHANGELOG.md#0155)
 
 Since 0.15.1, Android TV and Fire TV expose **Sound** (`None` / `Chime` / custom clip), **Sound volume** and **Video sound** right inside **Categories**, and the TvOverlay listener accepts `ha-tvoverlay_ui`'s empty `POST /notify {}` connection check and numeric-string chip expirations. [0.15.1 notes](CHANGELOG.md#0151)
 
@@ -85,6 +87,15 @@ Keep your current edition when updating. Downloader codes: **`7352769`** (Standa
 - **Someone at the door?** [Show a live camera](https://herald.tbrkr.co/doorbell-camera-on-tv?ref=github) and reply with the remote (or from [your phone](docs/CAMERAS.md#ring-your-phones-too) with Pro), [move the camera to another TV](docs/CAMERAS.md#move-a-camera-to-another-tv) with Pro, or [auto-show the porch with Frigate](docs/CAMERAS.md#show-the-porch-while-someone-is-there). [LG playback settings](docs/HOME_ASSISTANT.md#camera-playback-on-lg-webos)
 - **Movie starting?** [Dim a light](docs/QUICK_CONTROLS.md) from Quick Controls, [toggle any card](examples/home-assistant.md#toggle-an-image-or-info-card) with one press, or pause routine alerts in [Viewing modes](docs/HOME_ASSISTANT.md#viewing-modes).
 - **Laundry running?** [Keep a countdown chip on screen](docs/HOME_ASSISTANT.md#blueprints) while you watch.
+
+### Can it do this?
+
+- **Live RTSP, WebRTC and H.265 cameras over live TV?** Yes. Herald streams RTSP/RTSPS, WebRTC/WHEP, HLS, MJPEG and snapshots over whatever is playing without switching inputs. Hardware decode retries software decoding automatically on Android TV and Fire TV, portrait doorbells keep their aspect ratio, and Free supports 20% to 100% card width plus a 4-camera wall.
+- **Keep, update or clear a card by ID?** Yes. Reuse `id:` on `herald.show_card` to update an open card in place (with no `"REST API"` label), add `toggle: true` to open and close with one button, or call `herald.clear_card` and `herald.clear_chip` when an event ends.
+- **Works without Home Assistant or alongside older tools?** Yes. Send alerts from iOS/Android Companion, MQTT, ntfy, Node-RED, Homey, openHAB, Gladys, Scrypted, Google or Apple Home, or local pinned HTTPS. Built-in compatibility accepts existing TvOverlay senders, and you can migrate PiPup and `nfandroidtv` automations one at a time.
+- **Setup from a browser, with no Accessibility needed for basic use?** Yes. Configure Quick Controls, Looks and camera tests from Home Assistant or your browser, and open the HUD or camera monitors from automations or launchers such as Projectivy without enabling Accessibility.
+- **Remote keys when TV firmware revokes Accessibility?** On Android TV and Fire TV, Herald Pro includes **Remote buttons (ADB)** in Home Assistant as a non-Accessibility option, and Home Assistant can re-enable Accessibility over local ADB when needed.
+- **One household license across brands?** One `$7.99` web purchase of Herald Pro covers every paired TV in your home across Android TV, Google TV, Fire TV (Fire OS 7/8), Samsung Tizen (Preview) and LG webOS (Preview), with no TV subscription.
 
 [Try TV recipes](https://herald.tbrkr.co/recipes) · [Design a Look](https://herald.tbrkr.co/editor?ref=github) · [Browse themes](https://herald.tbrkr.co/themes)
 

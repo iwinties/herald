@@ -1441,8 +1441,9 @@ async def _verify_paired_tv_identity(
 
 # TCL closes apps in the background and blocks their start at boot unless both are allowed.
 # Other brands know neither or only the second one, so the answers don't matter.
+# Pass --user 0 so multi-profile / Kids-profile TVs always target the primary user.
 KEEP_RUNNING_COMMANDS = (
-    f"cmd appops set {_PACKAGE_ID} android:auto_start allow",
+    f"cmd appops set --user 0 {_PACKAGE_ID} android:auto_start allow",
     f"dumpsys deviceidle whitelist +{_PACKAGE_ID}",
 )
 
@@ -1576,7 +1577,7 @@ async def enable_shortcut_over_adb(
         await dev.shell(command, read_timeout_s=15.0)
 
 
-OVERLAY_GRANT_COMMAND = f"appops set {_PACKAGE_ID} SYSTEM_ALERT_WINDOW allow"
+OVERLAY_GRANT_COMMAND = f"appops set --user 0 {_PACKAGE_ID} SYSTEM_ALERT_WINDOW allow"
 
 
 async def grant_overlay_over_adb(
@@ -1600,12 +1601,12 @@ async def grant_overlay_over_adb(
             await dev.shell("cmd appops write-settings", read_timeout_s=10.0)
         except Exception:
             pass
-        out = await dev.shell(f"appops get {_PACKAGE_ID} SYSTEM_ALERT_WINDOW", read_timeout_s=10.0)
+        out = await dev.shell(f"appops get --user 0 {_PACKAGE_ID} SYSTEM_ALERT_WINDOW", read_timeout_s=10.0)
         if "allow" not in (out or "").lower():
             raise AdbUpdateError("adb_grant_failed", "TV did not confirm SYSTEM_ALERT_WINDOW allow")
 
 
-USAGE_STATS_GRANT_COMMAND = f"appops set {_PACKAGE_ID} GET_USAGE_STATS allow"
+USAGE_STATS_GRANT_COMMAND = f"appops set --user 0 {_PACKAGE_ID} GET_USAGE_STATS allow"
 MEDIA_LISTENER_COMPONENT = f"{_PACKAGE_ID}/{_PACKAGE_ID}.TvStateNotificationListener"
 
 
@@ -1629,7 +1630,7 @@ async def grant_usage_stats_over_adb(
             await dev.shell("cmd appops write-settings", read_timeout_s=10.0)
         except Exception:
             pass
-        out = await dev.shell(f"appops get {_PACKAGE_ID} GET_USAGE_STATS", read_timeout_s=10.0)
+        out = await dev.shell(f"appops get --user 0 {_PACKAGE_ID} GET_USAGE_STATS", read_timeout_s=10.0)
         if "allow" not in (out or "").lower():
             raise AdbUpdateError("adb_grant_failed", "TV did not confirm GET_USAGE_STATS allow")
 

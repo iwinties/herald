@@ -1,11 +1,15 @@
 package co.tbrkr.herald;
 
+import java.util.List;
 import java.util.Map;
 
 /**
  * Pure request/response mapping for Google Play purchase verification via {@code /v1/play/verify}.
  */
 final class PlayVerify {
+    static final String PRO = "herald_pro";
+    static final String SUPPORTER = "herald_supporter";
+
     enum Outcome {
         ACTIVATED,
         PENDING,
@@ -56,6 +60,13 @@ final class PlayVerify {
             default:
                 return new Result(Outcome.RETRY, null, null);
         }
+    }
+
+    /** The product a purchase was sold under, or null when it is neither of the two. */
+    static String soldProduct(List<String> products) {
+        if (products == null) return null;
+        if (products.contains(PRO)) return PRO;
+        return products.contains(SUPPORTER) ? SUPPORTER : null;
     }
 
     static String message(Outcome outcome) {

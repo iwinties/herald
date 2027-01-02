@@ -368,7 +368,7 @@
     "pro_saved": "Huishoudlicentie opgeslagen. Deze wordt gesynchroniseerd zodra je een tv koppelt.",
     "pro_empty": "Nog geen tv’s gekoppeld.",
     "pro_play": "Open Herald op een tv met Google Play en kies Herald Pro om een aankoop te doen of te herstellen. Home Assistant deelt een bestaande offline huishoudlicentie met je gekoppelde tv’s.",
-    "pro_purchase": "[Koop Herald Supporter (inclusief Herald Complete voor mobiel) of TV Pro met één betaling]({url})",
+    "pro_purchase": "[Koop Herald TV Pro of Supporter met één betaling]({url})",
     "pro_web": "Ontgrendel alle gekoppelde tv’s offline. Kies {purchase} en plak hieronder je gekopieerde HRLD1-huishoudlicentie. Of kies op een tv met de GitHub-versie Herald Pro → Activeren via telefoon. Home Assistant deelt de licentie met je gekoppelde tv’s.",
     "pro_import_play": "Activeer Herald Pro op de tv en kies **Deze tv opnieuw controleren**.",
     "pro_import_web": "Kies {purchase} en dan hieronder **Herald Pro** om je gekopieerde HRLD1-huishoudlicentie te plakken.",
@@ -571,7 +571,7 @@
           "camera_tours": "Maak en beheer opgeslagen camerarondes.",
           "studio": "Kopieer YAML of importeer een ontwerp.",
           "tv_settings": "Beheer de bediening van deze tv.",
-          "pro": "Beheer je huishoudlicentie.",
+          "pro": "Beheer je huishoudlicentie voor opgeslagen panelen, kijkmodi, afstandsbedieningsknoppen en camerarondes.",
           "usage_stats": "Optioneel, standaard uit."
         }
       },
@@ -1202,7 +1202,7 @@
         },
         "menu_option_descriptions": {
           "quick_controls": "Bewerk je bestaande Free-paneel verder.",
-          "pro": "Beheer je huishoudlicentie."
+          "pro": "Activeer of beheer je huishoudlicentie."
         }
       },
       "panels_unavailable": {
@@ -1316,7 +1316,7 @@
         "menu_option_descriptions": {
           "tours_delete": "Verwijder een opgeslagen ronde terwijl Pro niet actief is.",
           "tours_yaml": "Bekijk de ID en de automatiserings-YAML van een opgeslagen ronde.",
-          "pro": "Beheer je huishoudlicentie."
+          "pro": "Activeer of beheer je huishoudlicentie."
         }
       },
       "tours_guest": {
@@ -1842,7 +1842,7 @@
     },
     "overlay_missing": {
       "title": "Toestemming voor weergave over andere apps ontbreekt op {name}",
-      "description": "Herald heeft deze toestemming nodig om kaarten en camera’s op {name} te tonen. Schakel op Android TV Kaarten over andere apps tonen in via Herald → Instellen. Zet op Fire TV ADB Debugging en Configureren → Tv-instellingen → Tv-app bijwerken (ADB) aan en gebruik deze reparatie. Of voer op een computer adb shell appops set co.tbrkr.herald SYSTEM_ALERT_WINDOW allow uit."
+      "description": "Herald heeft deze toestemming nodig om kaarten en camera’s op {name} te tonen. Schakel op Android TV Kaarten over andere apps tonen in via Herald → Instellen. Zet op Fire TV ADB Debugging en Configureren → Tv-instellingen → Tv-app bijwerken (ADB) aan en gebruik deze reparatie. Of voer op een computer adb shell appops set --user 0 co.tbrkr.herald SYSTEM_ALERT_WINDOW allow uit."
     },
     "overlay_missing_fix": {
       "title": "Toestemming voor weergave over andere apps ontbreekt op {name}",
@@ -1869,7 +1869,7 @@
         "step": {
           "init": {
             "title": "Toegang tot gebruiksgegevens toestaan via ADB?",
-            "description": "Herald heeft toegang tot gebruiksgegevens nodig om de huidige app te melden. Home Assistant verleent die toegang via ADB. Je kunt ook adb shell appops set co.tbrkr.herald GET_USAGE_STATS allow uitvoeren."
+            "description": "Herald heeft toegang tot gebruiksgegevens nodig om de huidige app te melden. Home Assistant verleent die toegang via ADB. Je kunt ook adb shell appops set --user 0 co.tbrkr.herald GET_USAGE_STATS allow uitvoeren."
           }
         },
         "error": {

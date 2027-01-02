@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.15.6
+
+<!-- release:v0.15.6 -->
+### Pro & Supporter TV screens, Pro Look fallback, and multi-profile ADB fixes
+
+- **Pro Look fallback (all TVs).** Cards that name a Pro Look after Pro ends still appear in their category’s Look (returning [`look_replaced`](https://github.com/iwinties/herald/blob/v0.15.6/docs/API.md#card-looks-without-pro)) instead of failing, and restore automatically when Pro returns.
+- **Updated Herald Pro screen (all TVs).** Herald Pro and Supporter Edition now appear side by side with clear TV-only coverage (Herald Complete is sold in the Companion phone app); Google Play TV sells both directly, and other TVs open a phone QR checkout.
+- **Home Assistant (`0.15.6`).** Overlay, usage-access, and TCL auto-start ADB grants now pass `--user 0` for multi-profile / Kids-profile TVs, and the **Configure → Herald Pro** menu summary is clearer across all 8 locales.
+
+**Updating** · Update Android/Fire TV and Home Assistant to `0.15.6` (LG webOS `0.5.6`, Samsung Tizen `0.6.8`; LG installer `0.1.11` and Samsung installer `0.1.8` unchanged), then restart Home Assistant. Eligible TVs with [daily auto-updates](https://github.com/iwinties/herald/blob/v0.15.6/docs/SETUP.md#automatic-tv-updates) (**Keep Herald updated daily, including prereleases** is on by default and may briefly interrupt Herald) pick up `0.15.6` automatically; Google Play updates on its own schedule.
+
+Like Herald? A [GitHub star](https://github.com/iwinties/herald) moves it up the Marketplace list.
+<!-- /release -->
+
 ## 0.15.5
 
 <!-- release:v0.15.5 -->

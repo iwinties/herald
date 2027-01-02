@@ -1693,6 +1693,10 @@ public final class PureTest {
         Map<String, Object> playReq = Json.parse(PlayVerify.requestBody("co.tbrkr.herald", "herald_pro", "tok-1234567890abcdef"));
         eq("co.tbrkr.herald", playReq.get("package_name"), "playVerify package_name");
         eq("herald_pro", playReq.get("product_id"), "playVerify product_id");
+        // Each purchase is verified under the product it was sold as, or Google Play does not know it.
+        eq("herald_pro", PlayVerify.soldProduct(List.of("herald_pro")), "Pro purchase");
+        eq("herald_supporter", PlayVerify.soldProduct(List.of("herald_supporter")), "Supporter purchase");
+        eq(null, PlayVerify.soldProduct(List.of("other")), "unknown purchase");
         eq("tok-1234567890abcdef", playReq.get("purchase_token"), "playVerify purchase_token");
         PlayVerify.Result okPlay = PlayVerify.fromResponse(Json.fields("ok", true, "token", "HRLD1.a.b", "id", "gp_0123"));
         eq(PlayVerify.Outcome.ACTIVATED, okPlay.outcome, "playVerify activated");
@@ -2796,6 +2800,16 @@ public final class PureTest {
                     "code", "ABCD-2345", "poll_token", dummyPoll,
                     "url", "https://herald.tbrkr.co/activate?code=ABCD-2345", "price", price)).price, "price " + price);
         }
+        String supporterPage = "https://herald.tbrkr.co/activate?code=ABCD-2345&edition=supporter";
+        for (String[] offer : new String[][]{{supporterPage, "$19.99", "sold"}, {supporterPage, "19.99", null},
+                {"https://evil.example/activate?code=ABCD-2345", "$19.99", null}, {null, "$19.99", null}, {supporterPage, null, null}}) {
+            ProClient.StartResult start = ProClient.parseStartResult(Json.fields("code", "ABCD-2345", "poll_token", dummyPoll,
+                    "url", "https://herald.tbrkr.co/activate?code=ABCD-2345", "price", "$7.99",
+                    "supporter_url", offer[0], "supporter_price", offer[1]));
+            eq(offer[2] == null ? null : offer[0], start.supporterUrl, "Supporter address from " + Arrays.toString(offer));
+            eq(offer[2] == null ? null : offer[1], start.supporterPrice, "Supporter price from " + Arrays.toString(offer));
+            eq("$7.99", start.price, "Pro stays available with " + Arrays.toString(offer));
+        }
         boolean rejectedBadUrl = false;
         try {
             ProClient.parseStartResult(Json.fields(
@@ -2901,24 +2915,41 @@ public final class PureTest {
                 Json.fields("title", "Metrics", "metrics", List.of(Json.fields("label", "CPU", "progress", 40)))).code, "metrics card requires Pro");
         eq(402, freeTv.route("POST", "cards",
                 Json.fields("title", "Web", "web", Json.fields("url", "https://example.com"))).code, "web card requires Pro");
-        eq(402, freeTv.route("POST", "cards",
-                Json.fields("title", "Ember", "look", "ember")).code, "pro look requires Pro");
+        // A Pro Look in the request must not cost the household the card.
+        Reply ember = freeTv.route("POST", "cards", Json.fields("id", "ember", "title", "Ember", "look", "ember"));
+        eq(200, ember.code, "a card with a Pro look still shows");
+        eq("ember", Json.parse(ember.body).get("look_replaced"), "the answer names the look that was left out");
+        CardSpec named = new CardSpec(Json.fields("title", "Ember", "look", "ember"), freeTv.settings);
+        eq(new CardSpec(Json.fields("title", "Ember"), freeTv.settings).style.fields, named.style.fields, "the category look is used");
+        check(!new CardSpec(Json.fields("title", "Ember", "look", "classic"), freeTv.settings).style.fields.equals(named.style.fields),
+                "not Classic, which a saved Pro look falls back to");
+        check(!Json.parse(freeTv.route("POST", "cards", Json.fields("id", "ember", "title", "Ember", "look", "minimal")).body)
+                .containsKey("look_replaced"), "a Free look is kept");
+        eq(402, freeTv.route("POST", "cards", Json.fields("title", "Ember", "look", "ember",
+                "style", Json.fields("blur", "soft"))).code, "paid effects next to a Pro look still require Pro");
         eq(402, freeTv.route("POST", "cards",
                 Json.fields("title", "Blur", "style", Json.fields("blur", "soft"))).code, "v3 style override requires Pro");
-        eq(402, freeTv.route("POST", "announce", Json.fields(
-                "text", "Hello", "card", Json.fields("title", "Pro nested", "look", "ember"))).code, "announce nested Pro look blocked");
+        Reply spoken = freeTv.route("POST", "announce", Json.fields(
+                "text", "Hello", "card", Json.fields("title", "Pro nested", "look", "ember")));
+        eq(200, spoken.code, "announcement with a Pro look in its card is accepted");
+        eq("ember", Json.parse(spoken.body).get("look_replaced"), "announce names the look that was left out");
         eq(402, freeTv.route("POST", "announce", Json.fields(
                 "text", "Hello", "card", Json.fields("title", "Pro nested style", "style", Json.fields("blur", "soft")))).code, "announce nested Pro style blocked");
         eq(200, freeTv.route("POST", "monitors", Json.fields(
                 "streams", List.of("rtsp://cam.local/live"))).code, "free camera monitor allowed");
-        eq(402, freeTv.route("POST", "monitors", Json.fields(
-                "streams", List.of("rtsp://cam.local/live"), "look", "ember")).code, "monitor with Pro look blocked");
+        Reply look = freeTv.route("POST", "monitors", Json.fields("streams", List.of("rtsp://cam.local/live"), "look", "ember"));
+        eq(200, look.code, "monitor with a Pro look still shows");
+        eq("ember", Json.parse(look.body).get("look_replaced"), "monitor names the look that was left out");
         eq(402, freeTv.route("POST", "monitors", Json.fields(
                 "streams", List.of("rtsp://cam.local/live"), "style", Json.fields("blur", "soft"))).code, "monitor with Pro style blocked");
-        failure(() -> MqttTopics.run("card",
-                Json.stringify(Json.fields("title", "MQTT Pro", "look", "ember")).getBytes(StandardCharsets.UTF_8),
-                freeTv, freeTv.settings, freeTv.cards, freeTv.chips, freeTv.requestIds),
-                402, "Herald Pro required for the ember look (https://herald.tbrkr.co)");
+        eq("ember", MqttTopics.run("card",
+                Json.stringify(Json.fields("id", "ember", "title", "MQTT Pro", "look", "ember")).getBytes(StandardCharsets.UTF_8),
+                freeTv, freeTv.settings, freeTv.cards, freeTv.chips, freeTv.requestIds).get("look_replaced"),
+                "MQTT card shows and names the look that was left out");
+        eq("ember", MqttTopics.run("announce",
+                Json.stringify(Json.fields("text", "Hi", "card", Json.fields("title", "MQTT nested", "look", "ember"))).getBytes(StandardCharsets.UTF_8),
+                freeTv, freeTv.settings, freeTv.cards, freeTv.chips, freeTv.requestIds).get("look_replaced"),
+                "MQTT announcement names the look that was left out");
         failure(() -> MqttTopics.run("announce",
                 Json.stringify(Json.fields("text", "Hi", "card", Json.fields("title", "MQTT nested", "style", Json.fields("surface", "gradient")))).getBytes(StandardCharsets.UTF_8),
                 freeTv, freeTv.settings, freeTv.cards, freeTv.chips, freeTv.requestIds),
@@ -3736,7 +3767,7 @@ public final class PureTest {
             Look.validate("copy", Json.fields("style",preset.style), "look");
             eq(effects[i], blank.preview(preset).style.fields.get("background_effect"), id + " effect preview");
             eq(shapes[i], blank.preview(preset).style.fields.get("button_style"), id + " buttons preview");
-            eq(402, f.route("POST","cards",Json.fields("title","A","look",id)).code, id + " named");
+            eq(id, lookReplaced(f, id), id + " named");
             eq(402, f.route("PUT","chips/test",Json.fields("text","A","look",id)).code, id + " chip");
             Map<String,Object> face = Json.fields("button_style",shapes[i]);
             eq(402, f.route("POST","cards",Json.fields("title","A","style",face)).code, "button alone");
@@ -3827,6 +3858,13 @@ public final class PureTest {
         pass("moving and resizing artwork, automatic axes, single patterns, restored Pro setting");
     }
 
+    /** The Look that a card left out, or null when it kept the Look. */
+    static Object lookReplaced(Fake tv, String look) throws IOException {
+        Reply reply = tv.route("POST", "cards", Json.fields("id", "named", "title", "A", "look", look));
+        eq(200, reply.code, "card with the Look " + look);
+        return Json.parse(reply.body).get("look_replaced");
+    }
+
     static void surfaceDetails() throws IOException {
         Map<String,Object> paid = Json.fields("pattern", "dots", "pattern_spacing", "wide",
                 "pattern_color", "#8055CC99", "pattern_opacity", 20, "stripe", "top",
@@ -3871,7 +3909,7 @@ public final class PureTest {
             check(Entitlements.isProBuiltinLook(sid), sid + " is Pro");
             check(LookMotif.isActive(sl.style), sid + " has active motif");
             Look.validate("copy_" + sid.replace('-', '_'), Json.fields("style", sl.style), "look");
-            eq(402, f.route("POST", "cards", Json.fields("title", "A", "look", sid)).code, "Free refused Pro Look " + sid);
+            eq(sid, lookReplaced(f, sid), "Free left out Pro Look " + sid);
             eq(402, f.route("PUT", "chips/paid_" + sid, Json.fields("text", "A", "look", sid)).code, "Free refused Pro chip Look " + sid);
             LookMotif.DrawList cardDl = LookMotif.buildCard(LookMotif.MotifPalette.resolve(sl.style, "#4FC3F7", false), sl.style, 580f, 240f, new LookMotif.LiveLevel(70, true, false));
             LookMotif.DrawList chipDl = LookMotif.buildChip(LookMotif.MotifPalette.resolve(sl.style, "#4FC3F7", true), sl.style, 220f, 56f, new LookMotif.LiveLevel(70, true, false));
@@ -3918,7 +3956,7 @@ public final class PureTest {
             Look built = Look.builtin(id);
             check(Entitlements.isProBuiltinLook(id), id + " is Pro");
             Look.validate("copy", Json.fields("style", built.style), "look");
-            eq(402, f.route("POST", "cards", Json.fields("title", "A", "look", id)).code, "Pro Look " + id);
+            eq(id, lookReplaced(f, id), "Pro Look " + id);
             eq(402, f.route("PUT", "chips/paid", Json.fields("text", "A", "look", id)).code, "Pro chip Look " + id);
             eq(built.style.get("pattern"), blank.preview(built).style.fields.get("pattern"), "local sample " + id);
             check(!SurfaceDetails.enabled(blank.style.fields), "sample never mutates a live design");
@@ -4418,7 +4456,7 @@ public final class PureTest {
                     rebootSettings.putCategory("general", Json.fields("look", "classic"));
                     rebootSettings.deleteLook("spotlight_custom");
                     CardSpec afterDelete = new CardSpec(Json.fields("title", "Motion", "look", "spotlight"), rebootSettings);
-                    eq("spotlight", afterDelete.requestedLook, "deleting custom alias restores built-in look id");
+                    eq("spotlight", afterDelete.replacedLook, "deleting custom alias restores built-in look id");
                 }
             } finally {
                 deleteTree(roDir);
@@ -14534,7 +14572,7 @@ public final class PureTest {
         List<Map<String, Object>> sent = new ArrayList<>();
         UsageReporter reporter = new UsageReporter(toggleStore, body -> sent.add(Json.parse(body)));
         UsageReporter.Snapshot snap = new UsageReporter.Snapshot(
-                "android_tv", "0.15.5", "standard", "free", "android_14", "Google", "ha", "webrtc");
+                "android_tv", "0.15.6", "standard", "free", "android_14", "Google", "ha", "webrtc");
         long t0 = java.time.Instant.parse("2026-12-10T12:00:00Z").getEpochSecond();
         toggleStore.fail = true;
         check(!reporter.setEnabled(true, snap, t0), "H01-131 failed opt-in returns false");

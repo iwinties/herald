@@ -12,6 +12,8 @@ import java.util.UUID;
 
 final class CardSpec {
     final String id, category, title, message, from, priority, requestedLook, replySession;
+    /** The Pro Look that a TV without Pro left out of this card, or null. */
+    final String replacedLook;
     final Map<String, Object> image, video, web, requestedStyle;
     final List<Map<String, Object>> buttons, metrics;
     final Style style;
@@ -355,7 +357,9 @@ final class CardSpec {
                     effectiveLook = settings.resolveExternalLookId((String) look);
                     if (!settings.hasLook(effectiveLook)) throw bad("look");
                 }
-                requestedLook = effectiveLook;
+                // A card must still arrive after Pro ends, so it takes its category's Look instead.
+                replacedLook = settings.lockedLook(effectiveLook) ? effectiveLook : null;
+                requestedLook = replacedLook == null ? effectiveLook : null;
                 Map<String, Object> rawStyle = object(doc.getOrDefault("style", Json.fields()), "style");
                 requestedStyle = rawStyle.isEmpty()
                         ? java.util.Collections.emptyMap()
@@ -372,6 +376,12 @@ final class CardSpec {
 
     private CardSpec(CardSpec source, String id, Style style, String title, Map<String, Object> video, List<CardSpec> wall) {
         this(source, id, style, title, video, wall, false);
+    }
+
+    /** Tells the sender which Look was left out. */
+    Map<String, Object> withReplacedLook(Map<String, Object> answer) {
+        if (replacedLook != null) answer.put("look_replaced", replacedLook);
+        return answer;
     }
 
     /** A Gaming glance never constructs hidden media, actions or accessibility content. */
@@ -412,6 +422,7 @@ final class CardSpec {
         from = pill ? "" : source.from;
         priority = source.priority;
         requestedLook = source.requestedLook;
+        replacedLook = source.replacedLook;
         requestedStyle = source.requestedStyle;
         previewTimestamp = wall != null ? 0 : source.previewTimestamp;
         image = (pill || wall != null) ? null : source.image;

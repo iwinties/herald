@@ -246,7 +246,7 @@ Current app and Now playing use the paired connection; MQTT, Accessibility and P
 | **Allowed · waiting** on TV | Android hasn’t connected the listener. Reopen Herald. A missing `notification_listener_allowed` on an older TV means unknown. |
 | The player is `idle` with a connected listener | No active playback. Try another app. |
 
-Hidden settings? With ADB updates, use the `usage_stats_missing` and `media_listener_missing` repairs; otherwise run `adb shell appops set co.tbrkr.herald GET_USAGE_STATS allow` and `adb shell cmd notification allow_listener co.tbrkr.herald/co.tbrkr.herald.TvStateNotificationListener`. For help, share only the TV model, Android version, Herald versions and access results.
+Hidden settings? With ADB updates, use the `usage_stats_missing` and `media_listener_missing` repairs; otherwise run `adb shell appops set --user 0 co.tbrkr.herald GET_USAGE_STATS allow` and `adb shell cmd notification allow_listener co.tbrkr.herald/co.tbrkr.herald.TvStateNotificationListener`. For help, share only the TV model, Android version, Herald versions and access results.
 
 ### Actions
 

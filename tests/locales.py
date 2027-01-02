@@ -137,7 +137,8 @@ def main():
         retry = loc["options.step.import_limit.menu_options.check_import"]
         assert "**" + retry + "**" in loc["common.pro_import_play"], lang
         assert "Google Play" in loc["common.pro_play"], lang
-        assert "Herald Complete" in loc["common.pro_purchase"], lang
+        # Both are TV licenses. Herald Complete is sold in the phone app.
+        assert "Complete" not in loc["common.pro_purchase"], lang
         assert "HRLD1" in loc["common.pro_web"], lang
         assert "Supporter" in loc["common.pro_purchase"] and "TV Pro" in loc["common.pro_purchase"], lang
         # The page behind the link names the price. An installed text would keep an old one.
@@ -222,7 +223,6 @@ def main():
         retry = catalog["options.step.import_limit.menu_options.check_import"]
         assert "**" + retry + "**" in catalog["common.pro_import_play"]
         assert "Google Play" in catalog["common.pro_play"]
-        assert "Herald Complete" in catalog["common.pro_purchase"]
         assert "HRLD1" in catalog["common.pro_web"]
         assert "herald.tbrkr.co/activate" in android["pro_manual"]
         assert "%1$d%%" in android["demo_light"].replace("\u00a0", "")

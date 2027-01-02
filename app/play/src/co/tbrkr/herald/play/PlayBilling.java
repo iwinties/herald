@@ -18,7 +18,9 @@ import com.android.billingclient.api.PurchasesUpdatedListener;
 import com.android.billingclient.api.QueryProductDetailsParams;
 import com.android.billingclient.api.QueryPurchasesParams;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -31,7 +33,7 @@ public final class PlayBilling implements PlayStore, PurchasesUpdatedListener {
     private final AtomicBoolean setupReported = new AtomicBoolean(false);
     private volatile Listener listener;
     private volatile BillingClient client;
-    private volatile ProductDetails productDetails;
+    private volatile Map<String, ProductDetails> productDetails = Map.of();
     private volatile boolean stopped;
     private int pendingAcks;
     private boolean pendingStop;
@@ -88,39 +90,45 @@ public final class PlayBilling implements PlayStore, PurchasesUpdatedListener {
     private void queryProductDetails() {
         BillingClient bc = this.client;
         if (bc == null || stopped) return;
-        QueryProductDetailsParams.Product product = QueryProductDetailsParams.Product.newBuilder()
-                .setProductId(PRODUCT_ID)
-                .setProductType(BillingClient.ProductType.INAPP)
-                .build();
         QueryProductDetailsParams params = QueryProductDetailsParams.newBuilder()
-                .setProductList(List.of(product))
+                .setProductList(List.of(product(PRODUCT_ID), product(SUPPORTER_ID)))
                 .build();
         bc.queryProductDetailsAsync(params, (result, queryResult) -> {
-            ProductDetails details = null;
+            Map<String, ProductDetails> details = new HashMap<>();
             if (result != null
                     && result.getResponseCode() == BillingClient.BillingResponseCode.OK
                     && queryResult != null) {
                 List<ProductDetails> list = queryResult.getProductDetailsList();
-                if (list != null && !list.isEmpty()) {
-                    details = list.get(0);
-                }
+                if (list != null) for (ProductDetails d : list) details.put(d.getProductId(), d);
             }
             this.productDetails = details;
-            ProductDetails.OneTimePurchaseOfferDetails offer =
-                    details == null ? null : details.getOneTimePurchaseOfferDetails();
-            String formattedPrice = offer == null ? null : offer.getFormattedPrice();
+            String proPrice = price(details.get(PRODUCT_ID));
+            String supporterPrice = price(details.get(SUPPORTER_ID));
             post(() -> {
                 Listener l = this.listener;
-                if (!stopped && l != null) l.onReady(formattedPrice);
+                if (!stopped && l != null) l.onReady(proPrice, supporterPrice);
             });
             queryOwned();
         });
     }
 
+    private static QueryProductDetailsParams.Product product(String id) {
+        return QueryProductDetailsParams.Product.newBuilder()
+                .setProductId(id)
+                .setProductType(BillingClient.ProductType.INAPP)
+                .build();
+    }
+
+    private static String price(ProductDetails details) {
+        ProductDetails.OneTimePurchaseOfferDetails offer =
+                details == null ? null : details.getOneTimePurchaseOfferDetails();
+        return offer == null ? null : offer.getFormattedPrice();
+    }
+
     @Override
-    public boolean buy(Activity activity) {
+    public boolean buy(Activity activity, String productId) {
         BillingClient bc = this.client;
-        ProductDetails details = this.productDetails;
+        ProductDetails details = this.productDetails.get(productId);
         if (bc == null || stopped || activity == null || details == null) {
             return false;
         }
@@ -255,13 +263,13 @@ public final class PlayBilling implements PlayStore, PurchasesUpdatedListener {
         if (purchases == null) return out;
         for (Purchase p : purchases) {
             if (p == null) continue;
-            List<String> products = p.getProducts();
-            if (products == null || !products.contains(PRODUCT_ID)) continue;
+            String productId = PlayStore.soldProduct(p.getProducts());
+            if (productId == null) continue;
             int state = p.getPurchaseState();
             if (state != Purchase.PurchaseState.PURCHASED && state != Purchase.PurchaseState.PENDING) continue;
             String pt = p.getPurchaseToken();
             if (pt == null || pt.isEmpty()) continue;
-            out.add(new Owned(pt, state == Purchase.PurchaseState.PENDING, p.isAcknowledged()));
+            out.add(new Owned(productId, pt, state == Purchase.PurchaseState.PENDING, p.isAcknowledged()));
         }
         return out;
     }

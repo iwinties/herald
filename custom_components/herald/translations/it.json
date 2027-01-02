@@ -368,7 +368,7 @@
     "pro_saved": "Licenza per la casa salvata. Verrà sincronizzata quando abbini una TV.",
     "pro_empty": "Nessuna TV ancora associata.",
     "pro_play": "Apri Herald sulla TV e scegli Herald Pro per acquistare Pro su Google Play o ripristinare l’acquisto. Home Assistant condivide la licenza offline di casa con le TV associate.",
-    "pro_purchase": "[Acquista Herald Supporter (include Herald Complete per dispositivi mobili) o TV Pro con un pagamento unico]({url})",
+    "pro_purchase": "[Acquista Herald TV Pro o Supporter con un pagamento unico]({url})",
     "pro_web": "{purchase}, poi incolla qui sotto la licenza di casa (HRLD1) che hai copiato. Con la versione GitHub puoi anche scegliere «Herald Pro → Attiva dal telefono» sulla TV. Home Assistant condivide la licenza con le TV associate. La licenza funziona offline.",
     "pro_import_play": "Attiva Herald Pro sulla TV, poi scegli **Ricontrolla la TV**.",
     "pro_import_web": "{purchase}, poi scegli **Herald Pro** qui sotto e incolla la licenza di casa (HRLD1) che hai copiato.",
@@ -571,7 +571,7 @@
           "camera_tours": "Crea e gestisci i tour telecamere salvati.",
           "studio": "Copia YAML o importa un design.",
           "tv_settings": "Gestisci i comandi per questa TV.",
-          "pro": "Gestisci la licenza per la casa.",
+          "pro": "Gestisci la licenza per la casa per pannelli salvati, modalità di visione, tasti del telecomando e tour telecamere.",
           "usage_stats": "Facoltativo, disattivato per impostazione predefinita."
         }
       },
@@ -1202,7 +1202,7 @@
         },
         "menu_option_descriptions": {
           "quick_controls": "Continua a modificare il tuo pannello gratuito attuale.",
-          "pro": "Gestisci la licenza per la casa."
+          "pro": "Attiva o gestisci la licenza per la casa."
         }
       },
       "panels_unavailable": {
@@ -1316,7 +1316,7 @@
         "menu_option_descriptions": {
           "tours_delete": "Rimuovi un tour salvato mentre Pro non è attivo.",
           "tours_yaml": "Controlla l’ID e lo YAML di un tour salvato.",
-          "pro": "Gestisci la licenza di casa."
+          "pro": "Attiva o gestisci la licenza per la casa."
         }
       },
       "tours_guest": {
@@ -1842,7 +1842,7 @@
     },
     "overlay_missing": {
       "title": "Permesso di sovrapposizione mancante su {name}",
-      "description": "Per mostrare schede e telecamere su {name}, Herald richiede il permesso di sovrapposizione. Su Android TV concedilo in Herald → Configurazione. Su Fire TV attiva debug ADB e Configura → Impostazioni TV → Aggiornamenti app TV (ADB), poi esegui la riparazione. In alternativa esegui dal computer adb shell appops set co.tbrkr.herald SYSTEM_ALERT_WINDOW allow."
+      "description": "Per mostrare schede e telecamere su {name}, Herald richiede il permesso di sovrapposizione. Su Android TV concedilo in Herald → Configurazione. Su Fire TV attiva debug ADB e Configura → Impostazioni TV → Aggiornamenti app TV (ADB), poi esegui la riparazione. In alternativa esegui dal computer adb shell appops set --user 0 co.tbrkr.herald SYSTEM_ALERT_WINDOW allow."
     },
     "overlay_missing_fix": {
       "title": "Permesso di sovrapposizione mancante su {name}",
@@ -1869,7 +1869,7 @@
         "step": {
           "init": {
             "title": "Consentire l’accesso ai dati di utilizzo via ADB?",
-            "description": "Per indicare l’app attiva Herald richiede i dati di utilizzo. Home Assistant concederà l’accesso via ADB. Puoi anche eseguire adb shell appops set co.tbrkr.herald GET_USAGE_STATS allow."
+            "description": "Per indicare l’app attiva Herald richiede i dati di utilizzo. Home Assistant concederà l’accesso via ADB. Puoi anche eseguire adb shell appops set --user 0 co.tbrkr.herald GET_USAGE_STATS allow."
           }
         },
         "error": {

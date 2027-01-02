@@ -2265,8 +2265,9 @@ def camera_receipt(url, icons):
              "ridgeline soundcheck atlas orbit weave aurora-glass tidal-glass fluted-glass glass-orchid "
              "liquid-pearl levitate").split()
     for look in looks:
-        code, _ = call("cards", "POST", {"id": "sample", "title": "Example", "look": look})
-        require(code == 402, f"Free {look} returned HTTP {code}")
+        code, answer = call("cards", "POST", {"id": "sample", "title": "Example", "look": look})
+        require(code == 200 and answer.get("look_replaced") == look, f"Free {look} returned HTTP {code} {answer}")
+    request("cards/clear", "POST", {"all": True})
     code, _ = call("cards", "POST", {"id": "arrival", "video": {"mjpeg": url},
                                      "reply_session": "r_" + os.urandom(16).hex(), "buttons": icons[:1]})
     require(code == 402, f"Free shared reply returned HTTP {code}")
@@ -2297,7 +2298,7 @@ def camera_receipt(url, icons):
     require(confirm() is False, "second confirmation accepted")
     events = request(f"events?after={cursor}&wait=0")["events"]
     require(sum(1 for event in events if matches(event)) == 1, "confirmation repeated the press")
-    return f"floating icon confirmed ({green} green pixels), duplicate ignored, 20 paid Looks and shared reply gated"
+    return f"floating icon confirmed ({green} green pixels), duplicate ignored, 20 paid Looks left out and shared reply gated"
 
 def camera_icons():
     # iwinties/herald#8 (PLAN-20261209-camera-icons-and-rtsp-setup T01): icon-only on_focus buttons are
@@ -2689,8 +2690,12 @@ def reminder():
         goto_section("Herald Pro")
         key("DPAD_RIGHT")
         found = focused()
-        require(found == "Turn on Pro reminders", f"Herald Pro opened on {found!r} after Don’t remind me")
-        notes.append("no reminder the month after; Herald Pro offers Turn on Pro reminders")
+        require(found == "Buy Herald Pro", f"Herald Pro opened on {found!r}")
+        key("DPAD_DOWN")
+        key("DPAD_DOWN")
+        found = focused()
+        require(found == "Turn on Pro reminders", f"two presses down from Buy Herald Pro reached {found!r} after Don’t remind me")
+        notes.append("no reminder the month after; Herald Pro opens on Buy Herald Pro and offers Turn on Pro reminders in the last row")
     finally:
         # The container's clock is the host's. Leave the guest on it for the scenes that follow.
         set_clock(time.time())

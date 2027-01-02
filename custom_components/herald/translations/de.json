@@ -368,7 +368,7 @@
     "pro_saved": "Haushaltslizenz gespeichert. Sie wird übertragen, sobald du einen Fernseher koppelst.",
     "pro_empty": "Noch kein Fernseher gekoppelt.",
     "pro_play": "Öffne Herald auf dem Fernseher und wähle „Herald Pro“, um Pro über Google Play zu kaufen oder den Kauf wiederherzustellen. Home Assistant überträgt eine vorhandene Offline-Lizenz auf deine gekoppelten Fernseher.",
-    "pro_purchase": "[Herald Supporter (inkl. Herald Complete für Mobilgeräte) oder TV Pro einmalig kaufen]({url})",
+    "pro_purchase": "[Herald TV Pro oder Supporter einmalig kaufen]({url})",
     "pro_web": "{purchase}. Füge dann unten die kopierte Haushaltslizenz (HRLD1) ein. Bei der GitHub-Version kannst du auf dem Fernseher auch „Herald Pro → Per Smartphone aktivieren“ wählen. Home Assistant überträgt die Lizenz auf deine gekoppelten Fernseher. Sie funktioniert offline.",
     "pro_import_play": "Aktiviere Herald Pro auf deinem Fernseher und wähle dann **TV erneut prüfen**.",
     "pro_import_web": "{purchase}. Wähle unten **Herald Pro** und füge die kopierte Haushaltslizenz (HRLD1) ein.",
@@ -571,7 +571,7 @@
           "camera_tours": "Gespeicherte Kameratouren erstellen und verwalten.",
           "studio": "YAML kopieren oder Design importieren.",
           "tv_settings": "Steuerung für diesen TV verwalten.",
-          "pro": "Haushaltslizenz verwalten.",
+          "pro": "Verwalte deine Haushaltslizenz für gespeicherte Panels, Anzeigemodi, Fernbedienungstasten und Kameratouren.",
           "usage_stats": "Optional, standardmäßig aus."
         }
       },
@@ -1202,7 +1202,7 @@
         },
         "menu_option_descriptions": {
           "quick_controls": "Dein vorhandenes kostenloses Panel weiter bearbeiten.",
-          "pro": "Haushaltslizenz verwalten."
+          "pro": "Haushaltslizenz aktivieren oder verwalten."
         }
       },
       "panels_unavailable": {
@@ -1316,7 +1316,7 @@
         "menu_option_descriptions": {
           "tours_delete": "Eine gespeicherte Tour entfernen, solange Pro inaktiv ist.",
           "tours_yaml": "ID und Automations-YAML einer gespeicherten Tour ansehen.",
-          "pro": "Haushaltslizenz verwalten."
+          "pro": "Haushaltslizenz aktivieren oder verwalten."
         }
       },
       "tours_guest": {
@@ -1842,7 +1842,7 @@
     },
     "overlay_missing": {
       "title": "Berechtigung für Einblendungen auf {name} fehlt",
-      "description": "Für Karten und Kameras auf {name} braucht Herald die Berechtigung für Einblendungen. Erlaube sie auf Android TV unter Herald → Einrichtung. Auf Fire TV aktiviere ADB-Debugging und Konfigurieren → TV-Einstellungen → TV-App-Updates (ADB). Nutze dann diese Reparatur. Alternativ am Computer ausführen: adb shell appops set co.tbrkr.herald SYSTEM_ALERT_WINDOW allow."
+      "description": "Für Karten und Kameras auf {name} braucht Herald die Berechtigung für Einblendungen. Erlaube sie auf Android TV unter Herald → Einrichtung. Auf Fire TV aktiviere ADB-Debugging und Konfigurieren → TV-Einstellungen → TV-App-Updates (ADB). Nutze dann diese Reparatur. Alternativ am Computer ausführen: adb shell appops set --user 0 co.tbrkr.herald SYSTEM_ALERT_WINDOW allow."
     },
     "overlay_missing_fix": {
       "title": "Berechtigung für Einblendungen auf {name} fehlt",
@@ -1869,7 +1869,7 @@
         "step": {
           "init": {
             "title": "Nutzungszugriff über ADB erlauben?",
-            "description": "Zum Melden der aktuellen App braucht Herald Nutzungszugriff. Home Assistant gewährt ihn über ADB. Alternativ kannst du adb shell appops set co.tbrkr.herald GET_USAGE_STATS allow ausführen."
+            "description": "Zum Melden der aktuellen App braucht Herald Nutzungszugriff. Home Assistant gewährt ihn über ADB. Alternativ kannst du adb shell appops set --user 0 co.tbrkr.herald GET_USAGE_STATS allow ausführen."
           }
         },
         "error": {

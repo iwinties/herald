@@ -102,7 +102,7 @@ python3 tizen/installer/apps2samsung/generate_repo.py keygen \
 ### Step 2: Build and sign the Format v1 repository files
 
 ```bash
-VERSION=0.6.7  # The Samsung receiver version you publish
+VERSION=0.6.8  # The Samsung receiver version you publish
 RELEASE_TAG="v<Herald release version>"
 python3 tizen/installer/apps2samsung/generate_repo.py build \
   --tpk "HeraldReceiver-${VERSION}-unsigned.tpk" \

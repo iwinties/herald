@@ -368,7 +368,7 @@
     "pro_saved": "Household license saved. It will sync when you pair a TV.",
     "pro_empty": "No paired TVs yet.",
     "pro_play": "On a Google Play TV, open Herald and choose Herald Pro to buy or restore your purchase. Home Assistant shares an existing offline household license with your paired TVs.",
-    "pro_purchase": "[Buy Herald Supporter (includes mobile Herald Complete) or TV Pro once]({url})",
+    "pro_purchase": "[Buy Herald TV Pro or Supporter once]({url})",
     "pro_web": "Unlock every paired TV offline: {purchase}, then paste your copied HRLD1 household license below. Or on a TV with the GitHub edition, choose Herald Pro → Activate by phone. Home Assistant shares the license with your paired TVs.",
     "pro_import_play": "Activate Herald Pro on your TV, then choose **Check this TV again**.",
     "pro_import_web": "{purchase}, then choose **Herald Pro** below to paste your copied HRLD1 household license.",
@@ -571,7 +571,7 @@
           "camera_tours": "Create and manage saved camera tours.",
           "studio": "Copy YAML or import a design.",
           "tv_settings": "Manage controls for this TV.",
-          "pro": "Manage your household license.",
+          "pro": "Manage your household license for saved panels, viewing modes, remote keys and camera tours.",
           "usage_stats": "Optional, off by default."
         }
       },
@@ -1202,7 +1202,7 @@
         },
         "menu_option_descriptions": {
           "quick_controls": "Keep editing your existing Free panel.",
-          "pro": "Manage your household license."
+          "pro": "Activate or manage your household license."
         }
       },
       "panels_unavailable": {
@@ -1316,7 +1316,7 @@
         "menu_option_descriptions": {
           "tours_delete": "Remove a saved tour while Pro is inactive.",
           "tours_yaml": "Review a saved tour’s ID and automation YAML.",
-          "pro": "Manage your household license."
+          "pro": "Activate or manage your household license."
         }
       },
       "tours_guest": {
@@ -1842,7 +1842,7 @@
     },
     "overlay_missing": {
       "title": "Overlay permission is missing on {name}",
-      "description": "Herald needs overlay permission to show cards and cameras on {name}. On Android TV, turn on Show cards over other apps in Herald → Setup. On Fire TV, enable ADB Debugging and Configure → TV settings → TV app updates (ADB), then use the fix here. Or run adb shell appops set co.tbrkr.herald SYSTEM_ALERT_WINDOW allow from a computer."
+      "description": "Herald needs overlay permission to show cards and cameras on {name}. On Android TV, turn on Show cards over other apps in Herald → Setup. On Fire TV, enable ADB Debugging and Configure → TV settings → TV app updates (ADB), then use the fix here. Or run adb shell appops set --user 0 co.tbrkr.herald SYSTEM_ALERT_WINDOW allow from a computer."
     },
     "overlay_missing_fix": {
       "title": "Overlay permission is missing on {name}",
@@ -1869,7 +1869,7 @@
         "step": {
           "init": {
             "title": "Allow Usage Access over ADB?",
-            "description": "Herald needs Usage Access to report the current app. Home Assistant will grant it over ADB. You can also run adb shell appops set co.tbrkr.herald GET_USAGE_STATS allow."
+            "description": "Herald needs Usage Access to report the current app. Home Assistant will grant it over ADB. You can also run adb shell appops set --user 0 co.tbrkr.herald GET_USAGE_STATS allow."
           }
         },
         "error": {

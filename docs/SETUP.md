@@ -49,7 +49,7 @@ Keep **Google Play Protect** on. It checks APKs separately from **Install unknow
 
 Open **Herald → Setup**. Turn on **Show cards over other apps**, choose **Test card**, then **Start receiving**. The TV shows its address. Receiving stays on after restarts and updates. If cards don’t appear, check the overlay permission here first.
 
-On Fire TV, if there’s no overlay setting, choose **Start receiving**, then **Pairing & clients → Pair an app or script**. Pair in Home Assistant and use its [ADB repair](HOME_ASSISTANT.md#what-the-integration-provides) to allow overlays. You can also run `adb shell appops set co.tbrkr.herald SYSTEM_ALERT_WINDOW allow` from a connected computer.
+On Fire TV, if there’s no overlay setting, choose **Start receiving**, then **Pairing & clients → Pair an app or script**. Pair in Home Assistant and use its [ADB repair](HOME_ASSISTANT.md#what-the-integration-provides) to allow overlays. You can also run `adb shell appops set --user 0 co.tbrkr.herald SYSTEM_ALERT_WINDOW allow` from a connected computer.
 
 When the test card appears over your show, [pair your phone](#connect-a-phone) or [add the TV to Home Assistant](HOME_ASSISTANT.md#install).
 
@@ -132,7 +132,7 @@ Fire TV has no Settings toggle for **Display over other apps** (`SYSTEM_ALERT_WI
 If you prefer to grant overlay permission from a computer over ADB instead:
 
 ```sh
-adb shell appops set co.tbrkr.herald SYSTEM_ALERT_WINDOW allow
+adb shell appops set --user 0 co.tbrkr.herald SYSTEM_ALERT_WINDOW allow
 adb shell cmd appops write-settings
 ```
 
@@ -145,7 +145,7 @@ Open **Herald → Setup → Test card**. When you see the card over your show, [
 Some TCL TVs close apps in the background and stop them from starting with the TV. If alerts stop after a while or after a restart, allow Herald to start by itself in the TV’s own settings (the name differs by model, for example **Auto start** or **Safety Guard → App permissions**). From a computer you can use:
 
 ```sh
-adb shell cmd appops set co.tbrkr.herald android:auto_start allow
+adb shell cmd appops set --user 0 co.tbrkr.herald android:auto_start allow
 adb shell dumpsys deviceidle whitelist +co.tbrkr.herald
 ```
 
@@ -164,11 +164,11 @@ adb shell dumpsys deviceidle whitelist +co.tbrkr.herald
 
 ### Herald Pro on Fire TV
 
-Sideloaded Fire TV APKs activate Herald Pro through web checkout at `herald.tbrkr.co` ($7.99 one-time for your whole household, verified offline on the TV), with no Google Play Billing or Amazon In-App Purchasing required. Open **Herald → Herald Pro → Activate by phone** on the Fire TV and scan the QR code (or enter the code at `herald.tbrkr.co/activate`). If you already activated Herald Pro on another TV or in Home Assistant, Home Assistant automatically syncs your household license to the Fire TV after pairing.
+Sideloaded Fire TV APKs activate Herald Pro through web checkout at `herald.tbrkr.co` ($7.99 one-time for your whole household, verified offline on the TV), with no Google Play Billing or Amazon In-App Purchasing required. Open **Herald → Herald Pro**, choose **Buy Herald Pro**, **Buy Supporter Edition** or **Activate by phone** on the Fire TV and scan the QR code (or enter the code at `herald.tbrkr.co/activate`). If you already activated Herald Pro on another TV or in Home Assistant, Home Assistant automatically syncs your household license to the Fire TV after pairing.
 
 ## Samsung Tizen
 
-**Preview** · Tizen 4.0 or later (2018+) · Herald `0.6.7` · Installer `0.1.8`
+**Preview** · Tizen 4.0 or later (2018+) · Herald `0.6.8` · Installer `0.1.8`
 
 You’ll need a free Samsung account and a TV on the same network as the installer.
 
@@ -237,7 +237,7 @@ Some sets can decode only one video stream at a time. If an image freezes when y
 
 <a id="lg-webos-preview"></a>
 
-**Preview** · webOS TV 22 or later · Herald `0.5.5` · Installer `0.1.11`
+**Preview** · webOS TV 22 or later · Herald `0.5.6` · Installer `0.1.11`
 
 Use the **Overlay** package for alerts, cameras and pairing. It’s the default. **Store Preview** is a separate gallery that replaces the receiver and can’t receive alerts.
 
@@ -314,7 +314,7 @@ Listing installed apps and showing the current app need a [rooted TV](#rooted-lg
 
 Android ADB updates and restarts, Now Playing artwork, Apple Bluetooth alerts and live backdrop blur are unavailable on webOS.
 
-To use **Herald Pro**, choose **Herald Pro → Activate by phone** and scan the QR code, or let Home Assistant sync your household license.
+To use **Herald Pro**, open **Herald Pro**, choose **Buy Herald Pro**, **Buy Supporter Edition** or **Activate by phone** and scan the QR code, or let Home Assistant sync your household license.
 
 </details>
 
@@ -335,9 +335,9 @@ Check that the fingerprint matches the one on the TV before you enter the six-di
 Update in place to keep your pairings, settings and [original Free limits](MIGRATION.md#keep-your-original-free-limits).
 
 - Use the installer for [Samsung](#update-samsung) or [LG](#update-lg). [Check daily updates](#samsung-tizen-and-lg-webos-installers).
-- Update the **Home Assistant** integration to `0.15.5` in **Settings → Updates** (2026.11+) or HACS (2026.10), then restart Home Assistant. Updating the integration alone leaves your TV app unchanged.
+- Update the **Home Assistant** integration to `0.15.6` in **Settings → Updates** (2026.11+) or HACS (2026.10), then restart Home Assistant. Updating the integration alone leaves your TV app unchanged.
 
-[What changed in 0.15.5](../CHANGELOG.md#0155)
+[What changed in 0.15.6](../CHANGELOG.md#0156)
 
 ### Android and Fire TV updates
 

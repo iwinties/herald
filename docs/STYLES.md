@@ -195,7 +195,7 @@ Leave `motif_navigation` at its default to switch freely between Look layout and
 
 ### TV classics · Pro
 
-All 14 classics have Studio presets. A named Pro Look requires Pro on the TV. Some editable copies use only Free settings, as shown in Studio.
+All 14 classics have Studio presets. A named Pro Look requires Pro on the TV. Without Pro, a card that names one [appears in its category's Look](API.md#card-looks-without-pro). Some editable copies use only Free settings, as shown in Studio.
 
 | Look | Studio preview | Theme code |
 |---|---|---|

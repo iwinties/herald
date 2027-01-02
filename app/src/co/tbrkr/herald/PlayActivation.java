@@ -35,7 +35,7 @@ final class PlayActivation {
         }
         String packageName = ctx.getPackageName();
         EXEC.execute(() -> {
-            PlayVerify.Result result = ProClient.playVerify(packageName, PlayStore.PRODUCT_ID, owned.purchaseToken);
+            PlayVerify.Result result = ProClient.playVerify(packageName, owned.productId, owned.purchaseToken);
             PlayVerify.Outcome outcome = result.outcome;
             if (outcome == PlayVerify.Outcome.ACTIVATED) {
                 try {
@@ -69,7 +69,7 @@ final class PlayActivation {
         PlayStore store = PlayStore.load();
         if (store == null) return;
         store.start(ctx, new PlayStore.Listener() {
-            @Override public void onReady(String formattedPrice) {
+            @Override public void onReady(String proPrice, String supporterPrice) {
                 // PlayBilling.start automatically queries owned purchases next.
             }
 

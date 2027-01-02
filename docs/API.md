@@ -8,9 +8,9 @@ Home Assistant and script clients pair with full access. [Herald Companion](COMP
 
 | Platform | Version | `edition` in `GET /v1/info` | Notes |
 |---|---|---|---|
-| Android TV, Google TV, Fire TV | `0.15.5` | `standard`, `remote_shortcut` or `play` | [Saved Looks](#looks) use this TV’s storage limit. |
-| Samsung Tizen 9.0+ and 4.0-8.x | `0.6.7` | `tizen` | Preview. `ancs_v1: false`. `camera_crop_v1: false` on Tizen 4.0-8.x. [Free Look import and storage](#looks). |
-| LG webOS overlay receiver | `0.5.5` | `webos` | Preview. No ANCS. Remote keys only on rooted TVs. [Free Look import and storage](#looks). |
+| Android TV, Google TV, Fire TV | `0.15.6` | `standard`, `remote_shortcut` or `play` | [Saved Looks](#looks) use this TV’s storage limit. |
+| Samsung Tizen 9.0+ and 4.0-8.x | `0.6.8` | `tizen` | Preview. `ancs_v1: false`. `camera_crop_v1: false` on Tizen 4.0-8.x. [Free Look import and storage](#looks). |
+| LG webOS overlay receiver | `0.5.6` | `webos` | Preview. No ANCS. Remote keys only on rooted TVs. [Free Look import and storage](#looks). |
 
 Check capability flags in [`GET /v1/status`](#get-v1status) rather than the platform. Every platform uses the same pairing, lockout and error rules.
 
@@ -159,7 +159,7 @@ Send a single URL or an ordered list to `POST /v1/monitors`. A monitor defaults 
 - Sources accept `tcp`, `timeout`, `muted`, `decoder`, `buffer_ms`, `cert_sha256` and a timestamped `preview`. Only MJPEG and snapshots accept `headers`. Check receiver support before adding a [backup](#camera-recovery-on-lg-webos).
 - Prefer `cert_sha256` to `tls_insecure`. Samsung Tizen and LG webOS accept self-signed HTTPS or RTSPS certificates with `tls_insecure` only for private, link-local, loopback or `.local` hosts (other hosts return `400 bad video`). Android TV and Fire TV ignore `tls_insecure` and require system trust or `cert_sha256` (on `rtsps://`).
 - Set `name` and `crop` per source. Pro also supports per-feed `buttons`. Source names override the shared title.
-- Card fields `id` (default `monitor`), `category`, `title`, `look`, `icon`, `style` and `wake` are optional. All sources must validate before an existing card is replaced.
+- Card fields `id` (default `monitor`), `category`, `title`, `look`, `icon`, `style` and `wake` are optional. A Pro Look on a TV without Pro [keeps the category appearance](#card-looks-without-pro). All sources must validate before an existing card is replaced.
 
 A monitor shows its feeds in one of three modes.
 
@@ -642,11 +642,15 @@ The probe runs strictly offline with zero external network or camera traffic and
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| Card object described below. At least one nonblank `title` or `message`, or an `image`, `video`, `metrics` or `web` body. | `ok`, `id`, effective `category`, `state` (showing, queued, waiting, skipped, ended or pending_voice), `reason` (null or lifecycle reason), optional [`event_seq`](#camera-framing-and-button-events) for buttons. | 400 `bad json`, `bad id`, `bad category`, `empty card`, `bad image`, `bad video`, `bad metrics`, `bad web`, `bad buttons`, `bad priority`, `bad look`, `bad style`, then the spoken-card checks below when applicable. 402 Herald Pro required (for an over-limit button layout, deferred delivery, `metrics`, `web`, Pro Looks, individual typography or paid visual effects). Board refusals are 409 `overlay not allowed` or [`playback unavailable`](#holding-a-routine-card), 429 `too many cards`. |
+| Card object described below. At least one nonblank `title` or `message`, or an `image`, `video`, `metrics` or `web` body. | `ok`, `id`, effective `category`, `state` (showing, queued, waiting, skipped, ended or pending_voice), `reason` (null or lifecycle reason), optional [`event_seq`](#camera-framing-and-button-events) for buttons, optional [`look_replaced`](#card-looks-without-pro). | 400 `bad json`, `bad id`, `bad category`, `empty card`, `bad image`, `bad video`, `bad metrics`, `bad web`, `bad buttons`, `bad priority`, `bad look`, `bad style`, then the spoken-card checks below when applicable. 402 Herald Pro required (for an over-limit button layout, deferred delivery, `metrics`, `web`, individual typography or paid visual effects). Board refusals are 409 `overlay not allowed` or [`playback unavailable`](#holding-a-routine-card), 429 `too many cards`. |
 
 ```bash
 herald -sS -H @<(auth) -X POST "$box/v1/cards" --json '{"id":"notice","message":"Update ready"}'
 ```
+
+#### Card Looks without Pro
+
+A card, monitor or announcement card that names a built-in Pro Look still appears when Pro is inactive on the TV, for example after a trial or subscription ends. Herald draws it in its category's Look and adds the ID it left out to the answer: `"look_replaced":"prism"`. The field is absent when the card keeps its Look. The named Look returns when Pro is active again, with no change to your automation. Paid effects in the card's own `style` still return 402. TV apps up to 0.15.5 (LG 0.5.5, Samsung 0.6.7) refuse the whole card with 402.
 
 ### `GET /v1/cards`
 
@@ -724,7 +728,7 @@ herald -sS -H @<(auth) -X PUT "$box/v1/images/badge" --data-binary @badge.png
 | `web` | Optional web page (mutually exclusive with `video` and `wall`): required `url` (`http://` or `https://`), optional `height`, `zoom` (50–200 %, default 100) and `interactive` (boolean, default false: touch and pointer input reach the page, while the remote’s arrows stay with the card’s buttons). See [Web cards](#web-cards). |
 | `buttons` | Up to two buttons on New Free, four on Original Free or six on Pro. Check [installation limits](#installation-limits) on older TVs. Each has a unique key `id`, string `label` (1–24 UTF-16 units) and `action` (`event` default, `expand`, `dismiss`). Optional `icon` (`mdi:<name>` or `emoji:<1–8 code points>`) draws before the label; with an icon the label may be omitted, which makes a compact icon-only button. `keep: true` on an event button reports `card.button` without ending the card. Optional `style` accepts `background`, `text_color`, `focus_background` and `focus_text_color` as `#RRGGBB`, or `#AARRGGBB` on TV app 0.7.4 or newer. With `button_border_v1` it also accepts `border_color` and `focus_border_color`; a border color alone draws a thin border. Omitted colors inherit from the card. An `expand` action becomes **Minimize** in fullscreen. Selecting it again returns the card to its compact placement and restores the supplied label. |
 | `priority` | low, normal (default), high, critical |
-| `look` | Optional existing look ID. Omit to keep the category appearance. An unknown ID, null or a non-string returns 400 `bad look`. |
+| `look` | Optional existing look ID. Omit to keep the category appearance. A Pro Look on a TV without Pro [also keeps the category appearance](#card-looks-without-pro). An unknown ID, null or a non-string returns 400 `bad look`. |
 | `announce` | Boolean or speech options. See [Spoken cards](#spoken-cards). |
 | `style`, `icon` | Partial style object. Top-level icon takes precedence over style.icon. [Style fields](#style-fields) and [Looks](STYLES.md). |
 
@@ -1090,7 +1094,7 @@ herald -sS -H @<(auth) -X PUT "$box/v1/clips/tone" --data-binary @tone.wav
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| Exactly one source plus optional playback fields below. | `ok`, `job` (UUID). Repeat returns original job, `duplicate:true` and `outcome`. | 400 `bad json`, `bad source`, `bad output`, `bad key`, `text is empty`, `bad audio`, `bad url`, `bad card`, `bad request id`, 402 Herald Pro required (when optional `card` uses Pro features), 413 `audio too large`. After id lookup (409 `request id conflict` if the ID belongs to a spoken card): 409 `privacy`, `quiet` or `dnd` (viewing-mode or Do Not Disturb audio silence), 404 `not cached`, 409 `output not available`, `quiet hours`, 503 `speech engine not ready`, 429 `too many request ids`, `busy`, 500 `store failed`. Loading unavailable id history can also return `store failed` before admission. |
+| Exactly one source plus optional playback fields below. | `ok`, `job` (UUID), optional [`look_replaced`](#card-looks-without-pro) for its card. Repeat returns original job, `duplicate:true` and `outcome`. | 400 `bad json`, `bad source`, `bad output`, `bad key`, `text is empty`, `bad audio`, `bad url`, `bad card`, `bad request id`, 402 Herald Pro required (when optional `card` uses Pro features), 413 `audio too large`. After id lookup (409 `request id conflict` if the ID belongs to a spoken card): 409 `privacy`, `quiet` or `dnd` (viewing-mode or Do Not Disturb audio silence), 404 `not cached`, 409 `output not available`, `quiet hours`, 503 `speech engine not ready`, 429 `too many request ids`, `busy`, 500 `store failed`. Loading unavailable id history can also return `store failed` before admission. |
 
 ```bash
 herald -sS -H @<(auth) -X POST "$box/v1/announce" --json '{"text":"Update ready","request_id":"update-1"}'

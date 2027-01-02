@@ -368,7 +368,7 @@
     "pro_saved": "Licence du foyer enregistrée. Elle sera synchronisée dès que vous associerez une télé.",
     "pro_empty": "Aucune télé associée pour le moment.",
     "pro_play": "Sur votre télé, ouvrez Herald et sélectionnez Herald Pro pour acheter ou restaurer l’achat via Google Play. Home Assistant partage la licence hors ligne de votre foyer avec les télés associées.",
-    "pro_purchase": "[Acheter Herald Supporter (Herald Complete sur mobile inclus) ou TV Pro en un seul paiement]({url})",
+    "pro_purchase": "[Acheter Herald TV Pro ou Supporter en un seul paiement]({url})",
     "pro_web": "{purchase}, puis collez ci-dessous la licence du foyer (HRLD1). Avec la version GitHub, vous pouvez aussi choisir « Herald Pro → Activer par téléphone » sur la télé. Home Assistant partage la licence avec les télés associées. Elle fonctionne hors ligne.",
     "pro_import_play": "Activez Herald Pro sur la télé, puis choisissez **Revérifier cette télé**.",
     "pro_import_web": "{purchase}, puis choisissez **Herald Pro** ci-dessous pour coller la licence du foyer (HRLD1).",
@@ -571,7 +571,7 @@
           "camera_tours": "Créer et gérer les rondes de caméras enregistrées.",
           "studio": "Copier le YAML ou importer un modèle.",
           "tv_settings": "Gérer les commandes de cette télé.",
-          "pro": "Gérer la licence du foyer.",
+          "pro": "Gérer la licence du foyer pour les panneaux enregistrés, les modes de visionnage, les touches de la télécommande et les rondes de caméras.",
           "usage_stats": "Facultatif, désactivé par défaut."
         }
       },
@@ -1202,7 +1202,7 @@
         },
         "menu_option_descriptions": {
           "quick_controls": "Continuer à modifier votre panneau gratuit actuel.",
-          "pro": "Gérer la licence du foyer."
+          "pro": "Activer ou gérer la licence du foyer."
         }
       },
       "panels_unavailable": {
@@ -1316,7 +1316,7 @@
         "menu_option_descriptions": {
           "tours_delete": "Supprimer une ronde enregistrée tant que Pro est inactif.",
           "tours_yaml": "Consulter l’identifiant et le YAML d’une ronde enregistrée.",
-          "pro": "Gérer la licence du foyer."
+          "pro": "Activer ou gérer la licence du foyer."
         }
       },
       "tours_guest": {
@@ -1842,7 +1842,7 @@
     },
     "overlay_missing": {
       "title": "Autorisation de superposition manquante sur {name}",
-      "description": "Herald a besoin de l’autorisation de superposition sur {name} pour les cartes et caméras. Sur Android TV, accordez-la dans Herald → Configuration. Sur Fire TV, activez le débogage ADB et Configurer → Réglages TV → Mises à jour de l’appli TV (ADB), puis lancez cette réparation. Sur ordinateur, vous pouvez aussi exécuter adb shell appops set co.tbrkr.herald SYSTEM_ALERT_WINDOW allow."
+      "description": "Herald a besoin de l’autorisation de superposition sur {name} pour les cartes et caméras. Sur Android TV, accordez-la dans Herald → Configuration. Sur Fire TV, activez le débogage ADB et Configurer → Réglages TV → Mises à jour de l’appli TV (ADB), puis lancez cette réparation. Sur ordinateur, vous pouvez aussi exécuter adb shell appops set --user 0 co.tbrkr.herald SYSTEM_ALERT_WINDOW allow."
     },
     "overlay_missing_fix": {
       "title": "Autorisation de superposition manquante sur {name}",
@@ -1869,7 +1869,7 @@
         "step": {
           "init": {
             "title": "Autoriser l’accès aux données d’utilisation via ADB ?",
-            "description": "Herald a besoin des données d’utilisation pour identifier l’appli active. Home Assistant autorisera l’accès via ADB. Vous pouvez aussi exécuter adb shell appops set co.tbrkr.herald GET_USAGE_STATS allow."
+            "description": "Herald a besoin des données d’utilisation pour identifier l’appli active. Home Assistant autorisera l’accès via ADB. Vous pouvez aussi exécuter adb shell appops set --user 0 co.tbrkr.herald GET_USAGE_STATS allow."
           }
         },
         "error": {

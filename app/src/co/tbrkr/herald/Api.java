@@ -403,7 +403,8 @@ final class Api {
                         settings.enforceCard(announcement.card);
                     }
                     if (announcement.card != null && !cameras.keys.isEmpty()) announcement.cameras = cameras;
-                    return backend.announce(announcement);
+                    Map<String,Object> queued = backend.announce(announcement);
+                    return announcement.card == null ? queued : announcement.card.withReplacedLook(queued);
                 } finally { cards.settle(cameras); }
             case "/v1/stop":
                 method(req, "POST");
@@ -464,7 +465,7 @@ final class Api {
                     MonitorSpec spec = new MonitorSpec(monitor, settings);
                     for (CardSpec source : spec.streams) source.owner = client.opaqueId();
                     settings.enforceMonitor(spec);
-                    return cards.postMonitor(spec);
+                    return spec.streams.get(0).withReplacedLook(cards.postMonitor(spec));
                 }
                 finally { cards.settle(streams); }
             case "/v1/cards":
@@ -475,8 +476,8 @@ final class Api {
                         CardSpec spec = new CardSpec(doc, settings);
                         spec.owner = client.opaqueId();
                         settings.enforceCard(spec);
-                        return SpokenCards.post(spec, doc.containsKey("announce"), doc.get("announce"),
-                                settings, backend, cards, ids);
+                        return spec.withReplacedLook(SpokenCards.post(spec, doc.containsKey("announce"), doc.get("announce"),
+                                settings, backend, cards, ids));
                     } finally { cards.settle(camera); }
                 }
                 method(req, "GET");

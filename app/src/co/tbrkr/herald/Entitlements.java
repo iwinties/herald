@@ -285,7 +285,6 @@ final class Entitlements {
             requirePro(policy.existing ? "more than four buttons" : "more than two buttons");
         if (!spec.metrics.isEmpty()) requirePro("metrics cards");
         if (spec.web != null) requirePro("web cards");
-        if (isProBuiltinLook(spec.requestedLook)) requirePro("the " + spec.requestedLook + " look");
         enforceStyle(null, spec.requestedStyle, "advanced visual effects");
         if (spec.wall != null) {
             if (!policy.existing && spec.wall.size() > 4) requirePro("more than four wall feeds");

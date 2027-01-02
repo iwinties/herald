@@ -368,7 +368,7 @@
     "pro_saved": "Licencia del hogar guardada. Se sincronizará cuando vincules un televisor.",
     "pro_empty": "Aún no hay televisores vinculados.",
     "pro_play": "En un televisor con Google Play, abre Herald y elige Herald Pro para comprar o restaurar tu compra. Home Assistant comparte una licencia del hogar sin conexión existente con tus televisores vinculados.",
-    "pro_purchase": "[Comprar Herald Supporter (incluye Herald Complete móvil) o TV Pro en un pago único]({url})",
+    "pro_purchase": "[Comprar Herald TV Pro o Supporter en un pago único]({url})",
     "pro_web": "Desbloquea todos los televisores vinculados sin conexión: {purchase} y pega abajo la licencia del hogar (HRLD1) copiada. También puedes elegir Herald Pro → Activate by phone en un televisor con la edición de GitHub. Home Assistant comparte la licencia con tus televisores vinculados.",
     "pro_import_play": "Activa Herald Pro en el televisor y elige **Volver a comprobar este televisor**.",
     "pro_import_web": "{purchase} y elige **Herald Pro** abajo para pegar la licencia del hogar (HRLD1) copiada.",
@@ -571,7 +571,7 @@
           "camera_tours": "Crea y gestiona recorridos de cámaras guardados.",
           "studio": "Copia el YAML o importa un diseño.",
           "tv_settings": "Gestiona los controles de este televisor.",
-          "pro": "Gestiona la licencia de tu hogar.",
+          "pro": "Gestiona la licencia de tu hogar para paneles guardados, modos de visualización, botones del mando y recorridos de cámaras.",
           "usage_stats": "Opcional, desactivado por defecto."
         }
       },
@@ -1202,7 +1202,7 @@
         },
         "menu_option_descriptions": {
           "quick_controls": "Sigue editando tu panel gratuito actual.",
-          "pro": "Gestiona la licencia de tu hogar."
+          "pro": "Activa o gestiona la licencia de tu hogar."
         }
       },
       "panels_unavailable": {
@@ -1316,7 +1316,7 @@
         "menu_option_descriptions": {
           "tours_delete": "Elimina un recorrido guardado mientras Pro está inactivo.",
           "tours_yaml": "Consulta el ID y el YAML de un recorrido guardado.",
-          "pro": "Gestiona la licencia del hogar."
+          "pro": "Activa o gestiona la licencia de tu hogar."
         }
       },
       "tours_guest": {
@@ -1842,7 +1842,7 @@
     },
     "overlay_missing": {
       "title": "Falta el permiso de superposición en {name}",
-      "description": "Herald necesita el permiso de superposición para mostrar tarjetas y cámaras en {name}. En Android TV, activa Show cards over other apps en Herald → Setup. En Fire TV, activa la depuración ADB y la opción Configurar → Ajustes del televisor → Actualizaciones de la aplicación del televisor (ADB). Después, usa esta reparación. También puedes ejecutar adb shell appops set co.tbrkr.herald SYSTEM_ALERT_WINDOW allow desde un ordenador."
+      "description": "Herald necesita el permiso de superposición para mostrar tarjetas y cámaras en {name}. En Android TV, activa Show cards over other apps en Herald → Setup. En Fire TV, activa la depuración ADB y la opción Configurar → Ajustes del televisor → Actualizaciones de la aplicación del televisor (ADB). Después, usa esta reparación. También puedes ejecutar adb shell appops set --user 0 co.tbrkr.herald SYSTEM_ALERT_WINDOW allow desde un ordenador."
     },
     "overlay_missing_fix": {
       "title": "Falta el permiso de superposición en {name}",
@@ -1869,7 +1869,7 @@
         "step": {
           "init": {
             "title": "¿Permitir el acceso a los datos de uso mediante ADB?",
-            "description": "Herald necesita acceso a los datos de uso para indicar qué aplicación está abierta. Home Assistant lo concederá mediante ADB. También puedes ejecutar adb shell appops set co.tbrkr.herald GET_USAGE_STATS allow."
+            "description": "Herald necesita acceso a los datos de uso para indicar qué aplicación está abierta. Home Assistant lo concederá mediante ADB. También puedes ejecutar adb shell appops set --user 0 co.tbrkr.herald GET_USAGE_STATS allow."
           }
         },
         "error": {

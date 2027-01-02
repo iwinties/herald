@@ -61,11 +61,13 @@ final class MqttTopics {
                 Map<String,Object> answer = SpokenCards.post(spec,
                         name.equals("card") && body.containsKey("announce"), body.get("announce"), settings, backend, cards, ids);
                 if (name.equals("card") && answer.containsKey("announce")) result.put("announce", answer.get("announce"));
+                spec.withReplacedLook(result);
                 break;
             case "announce":
                 AnnounceSpec announcement = new AnnounceSpec(body, settings);
                 if (announcement.card != null) settings.enforceCard(announcement.card);
                 backend.announce(announcement);
+                if (announcement.card != null) announcement.card.withReplacedLook(result);
                 break;
             case "clear":
                 if (body.size() != 1) throw CardSpec.bad("json");
