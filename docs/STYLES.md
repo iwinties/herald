@@ -38,7 +38,7 @@ Herald applies the category’s Look and customizations, then the card’s Look 
 
 ## Named Looks
 
-[Try the interactive preview](https://herald.tbrkr.co/#looks) with the same lamps on a card, a chip and a Quick Controls panel. All **84 Looks** are free to preview and edit. **10 are Free** on TV. **Herald Pro** ($5.99 once) adds the other **74**.
+[Try the interactive preview](https://herald.tbrkr.co/#looks) with the same lamps on a card, a chip and a Quick Controls panel. All **84 Looks** are free to preview and edit. **10 are Free** on TV. **Herald Pro** ($7.99 once) adds the other **74**.
 
 ### Featured
 

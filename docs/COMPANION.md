@@ -39,7 +39,7 @@ All three versions support photos, voice notes and shared cameras. Bluetooth ale
 - **Herald Complete** adds the reply inbox, multi-TV sending, [fuller phone alerts](#forward-phone-alerts) and advanced mobile editing. One plan covers everyone at home: every phone you pair with a TV that has your plan gets Herald Complete. Your role still controls what you can do on each TV.
 - **[Herald Anywhere](ANYWHERE.md)** is optional and included with the monthly and yearly plan while the plan is active (not with Lifetime, Supporter or TV Pro). It lets phones paired to a covered Android TV, Google TV or Fire TV send sealed text messages and get replies while away, without a VPN.
 
-TV Pro purchases before January 1, 2027 (00:00 UTC) include Complete. Supporter always includes it. Pair the eligible TV or restore the purchase through the store where you bought it. Check your recipients before sending a saved draft.
+TV Pro purchases before January 1, 2027 (00:00 UTC) include Complete. Otherwise, get it as a subscription or a one-time Lifetime purchase in the phone app. Pair the eligible TV or restore the purchase through the store where you bought it. Check your recipients before sending a saved draft.
 
 [Send from away](#send-from-away-and-check-replies) · [Herald Anywhere](ANYWHERE.md) · [TV shortcuts](#switch-modes-panels-and-camera-tours) · [Share a camera](#share-a-camera-on-the-tv) · [Phone alerts](#forward-phone-alerts) · [Phone permissions](#what-a-phone-can-do) · [Troubleshooting](#troubleshooting) · [API](#local-api)
 

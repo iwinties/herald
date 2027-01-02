@@ -7,7 +7,7 @@ Dim the lights, check the garage or open a live camera with your TV remote. Quic
 ![Two columns of Quick Controls (Herald Pro) with room temperature, fan, dimmer and a live porch camera](images/quick-controls-panel.webp)
 
 - **Free** has 2 controls per TV, as square tiles, control tiles, icons or chips in a row or column. TVs that ran Herald before `0.11.0` keep the [original Free limit](MIGRATION.md#keep-your-original-free-limits) of 3. This guide calls the two **New Free** and **Original Free**.
-- **[Herald Pro](https://herald.tbrkr.co/#pro)** has up to 10 controls per TV. It adds filled cards in a grid, [pictures and graphs](#pictures-and-graphs-pro) on tiles, [saved panels](#saved-panels) and [panel changes from automations](#change-the-panel-from-an-automation). Pro costs $5.99 once for the household.
+- **[Herald Pro](https://herald.tbrkr.co/#pro)** has up to 10 controls per TV. It adds filled cards in a grid, [pictures and graphs](#pictures-and-graphs-pro) on tiles, [saved panels](#saved-panels) and [panel changes from automations](#change-the-panel-from-an-automation). Pro costs $7.99 once for the household.
 
 No TV app or integration yet? Start with [Setup](SETUP.md). To try colors and layouts first, [design a panel in your browser](#design-a-layout-in-your-browser).
 

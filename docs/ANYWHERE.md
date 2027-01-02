@@ -28,7 +28,7 @@ Turn it on once at home, with your existing pairing (no new pairing needed):
 2. **Allow it on the TV:** a **Manager** phone turns Herald Anywhere on for that TV.
 3. **Join on each phone:** each paired phone turns Herald Anywhere on for itself.
 
-Already own Herald Complete without a subscription (Lifetime, Supporter or TV Pro bought before 2027)?
+Already own Herald Complete without a subscription (Lifetime, or included with an earlier TV purchase)?
 
 > Herald Anywhere comes with the monthly and yearly plan. Your purchase keeps everything it has. A way to add Herald Anywhere to it is planned.
 

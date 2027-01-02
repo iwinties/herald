@@ -107,9 +107,9 @@ Keep your current edition when updating. Downloader codes: **`7352769`** (Standa
 
 **Free** includes unlimited local alerts, live cameras, animated GIFs and announcements on TVs and Cast speakers.
 
-**[Herald Pro](https://herald.tbrkr.co/?ref=github#pro)** costs **$5.99 once for your household**. Try [Cinema](https://herald.tbrkr.co/recipes#cinema), [Quick Controls](https://herald.tbrkr.co/recipes#controls) or a [camera tour](https://herald.tbrkr.co/recipes#watch) with sample data.
+**[Herald Pro](https://herald.tbrkr.co/?ref=github#pro)** costs **$7.99 once for your household**. Try [Cinema](https://herald.tbrkr.co/recipes#cinema), [Quick Controls](https://herald.tbrkr.co/recipes#controls) or a [camera tour](https://herald.tbrkr.co/recipes#watch) with sample data.
 
-**Herald Complete** adds a reply inbox, multi-TV sending and advanced editing on mobile. TV Pro purchases before January 1, 2027 (00:00 UTC) include Complete. Supporter Edition ($19.99 once, where offered) always includes both. [Check your access](https://herald.tbrkr.co/support?ref=github).
+**Herald Complete** adds a reply inbox, multi-TV sending and advanced editing on mobile. TV Pro purchases before January 1, 2027 (00:00 UTC) include Complete. Supporter Edition ($19.99 once, where offered) has the same TV features as Pro and helps fund Herald. [Check your access](https://herald.tbrkr.co/support?ref=github).
 
 <details>
 <summary>Compare Free and Pro features</summary>

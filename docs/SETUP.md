@@ -164,7 +164,7 @@ adb shell dumpsys deviceidle whitelist +co.tbrkr.herald
 
 ### Herald Pro on Fire TV
 
-Sideloaded Fire TV APKs activate Herald Pro through web checkout at `herald.tbrkr.co` ($5.99 one-time for your whole household, verified offline on the TV), with no Google Play Billing or Amazon In-App Purchasing required. Open **Herald → Herald Pro → Activate by phone** on the Fire TV and scan the QR code (or enter the code at `herald.tbrkr.co/activate`). If you already activated Herald Pro on another TV or in Home Assistant, Home Assistant automatically syncs your household license to the Fire TV after pairing.
+Sideloaded Fire TV APKs activate Herald Pro through web checkout at `herald.tbrkr.co` ($7.99 one-time for your whole household, verified offline on the TV), with no Google Play Billing or Amazon In-App Purchasing required. Open **Herald → Herald Pro → Activate by phone** on the Fire TV and scan the QR code (or enter the code at `herald.tbrkr.co/activate`). If you already activated Herald Pro on another TV or in Home Assistant, Home Assistant automatically syncs your household license to the Fire TV after pairing.
 
 ## Samsung Tizen
 
